@@ -473,6 +473,7 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 | `jmespath` | `(expr)` | — | `dict` / `dest` |
 | `jsonpath` | `(expr)` | — | `dict` / `dest` |
 | `json_schema` | `(schema, strict=true, error_key="_schema_errors")` | — | Validates / writes errors |
+| `format_metadata` | `(profile="common", source_key="meta", target_key="")` | — | Reshapes `meta` into standard profiles |
 | `json_parse` | `(objname="", allow_comments=false, allow_trailing_comma=false, allow_inf_and_nan=false, lossless_number=false, max_nesting_depth=1024, strict=true, lenient=false)` | `json` | Writes `dict`, clears `values` |
 | `json_dump` | `(pretty=false, indent=2, source_key="")` | — | Replaces `values` |
 | `csv_parse` | `(objname="", assume_header=true, delimiter=",", trim=true, strict=true)` | — | Writes `dict`, clears `values` |
@@ -568,6 +569,11 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
   - `strict=false`: leaves document intact and writes error strings array to `error_key` (if `error_key != ""` and root is an object).
 - **Example**: `json_schema({type: "object", required: ["title"]})`
 
+### `format_metadata(profile="common", source_key="meta", target_key="")`
+- **Behavior**: Post-processes extracted metadata at `dict[source_key]` (default `"meta"`) into a normalized profile and writes to `dict[target_key]` (or overwrites `dict[source_key]` when `target_key == ""`).
+  - `profile`: `"common"` (default), `"spec"`, `"ogp"`, `"dublin_core"`, `"citation"`, `"robots"`.
+- **Example**: `format_metadata(profile="citation", source_key="meta", target_key="citation")`
+
 ### `json_parse(...)` / `json`
 - **Signature**: `json_parse(objname="", allow_comments=false, allow_trailing_comma=false, allow_inf_and_nan=false, lossless_number=false, max_nesting_depth=1024, strict=true, lenient=false)`
 - **Behavior**: Joins `values` with `\n`, clears `values`, parses JSON, and writes to `dict[objname]` (or merges into `dict` if `objname == ""`).
@@ -595,11 +601,14 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 | `table` | `(key="", header=true, normalize_headers=false, trim_cells=true)` | `values` (or `dict[key]` + clears `values`) | `colspan` up to 64 |
 | `dl` | `(key="", normalize_keys=false, trim_values=true, collapse_single=true)` | `values` (or `dict[key]` + clears `values`) | `<dl>/<dt>/<dd>` key-value extraction |
 | `forms` | `(key="", include_hidden=true, include_options=true, base_url="")` | `values` (or `dict[key]` + clears `values`) | `<form>` action, method & fields |
-| `microdata` | `(key="", resolve_urls=false, base_url="")` | `values` (or `dict[key]` + clears `values`) | HTML5 `itemscope`/`itemprop` + `itemref` |
-| `extract_links` | `(key="", base_url="", unique=true, include_rel_links=true)` | `values` (or `dict[key]` + clears `values`) | `<a>` links + `pagination` (`next`/`prev`) |
+| `microdata` | `(key="", resolve_urls=false, base_url="", format="raw")` | `values` (or `dict[key]` + clears `values`) | HTML5 `itemscope`/`itemprop` + `itemref` (`raw`/`spec`/`common`) |
+| `extract_links` | `(key="", base_url="", unique=true, include_rel_links=true, format="raw")` | `values` (or `dict[key]` + clears `values`) | `<a>` links + `pagination` + `discovery` (`raw`/`spec`/`common`) |
 | `extract_media` | `(key="", base_url="", parse_srcset=true)` | `values` (or `dict[key]` + clears `values`) | `<img>`/`<source>`/`<video>`/`<audio>` + `srcset` |
 | `readability` | `(key="", include_html=false, include_headings=true, min_text_len=25)` | `values` (or `dict[key]` + clears `values`) | Main article text, title, excerpt & headings |
-| `extract_meta` | `(key="meta", include_json_ld=true, index_json_ld=false)` | Writes to `dict` | `<title>`, `<meta>`, canonical, JSON-LD (`+ json_ld_by_type`) |
+| `extract_meta` | `(key="meta", include_json_ld=true, index_json_ld=false, format="raw", resolve_urls=false, base_url="")` | Writes to `dict` | `<title>`, `<meta>`, OGP, DC, citations, JSON-LD (`raw`/`spec`/`common`) |
+| `rdfa` | `(key="", resolve_urls=false, base_url="", format="spec")` | `values` (or `dict[key]` + clears `values`) | W3C RDFa 1.1 Core/Lite (`spec`/`common`) |
+| `microformats` | `(key="", base_url="", format="spec")` | `values` (or `dict[key]` + clears `values`) | Microformats2 `h-*` + `rels` (`spec`/`common`) |
+| `coins` | `(key="", format="spec")` | `values` (or `dict[key]` + clears `values`) | OpenURL COinS Z39.88 KEV (`spec`/`common`) |
 | `parse_date` | `(fmt="", output="iso", key="", tz="UTC", now="")` | `values` (or `dict[key]` + clears `values`) | `absl::Time` + relative dates |
 | `unicode_normalize` | `(form="NFC")` | `values` | `NFC`, `NFD`, `NFKC`, `NFKD` |
 | `strip_accents` | `()` | `values` | Strips combining marks (`Mn`) |
@@ -648,21 +657,23 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
   - If `key == ""`: pushes serialized JSON string into `values`.
 - **Example**: `$("body") { forms(key="forms", base_url="https://example.com") }`
 
-### `microdata(key="", resolve_urls=false, base_url="")`
+### `microdata(key="", resolve_urls=false, base_url="", format="raw")`
 - **Behavior**: Extracts top-level `[itemscope]` items into a JSON array of objects (`@type`, `@id`, and `itemprop` fields), recursively nesting child `itemscope` properties, smart-collapsing repeated `itemprop` values into arrays, and resolving `itemref` IDs across the document.
   - Evaluates property values per the HTML5 Microdata spec (`content` on `<meta>`, `src` on media elements, `href` on `<a>`/`<link>`, `data` on `<object>`, `value` on `<data>`/`<meter>`, `datetime` on `<time>`, otherwise trimmed text).
   - `resolve_urls=true` resolves URLs against `base_url`.
-  - If `key != ""`: writes native JSON array to `dict[key]` and **clears `values`**.
+  - `format`: `"raw"` (default), `"spec"` (W3C Microdata JSON `{"items": [{"type", "id", "properties"}]}`), or `"common"` (simplified objects).
+  - If `key != ""`: writes native JSON to `dict[key]` and **clears `values`**.
   - If `key == ""`: pushes serialized JSON string into `values`.
-- **Example**: `$("body") { microdata(key="microdata", resolve_urls=true, base_url="https://shop.example.com") }`
+- **Example**: `$("body") { microdata(key="microdata", resolve_urls=true, base_url="https://shop.example.com", format="spec") }`
 
-### `extract_links(key="", base_url="", unique=true, include_rel_links=true)`
+### `extract_links(key="", base_url="", unique=true, include_rel_links=true, format="raw")`
 - **Behavior**: Extracts `<a href>` elements into `{ links: [...], pagination: { ... } }` (each link has `href`, `text`, and optional `rel`, `title`, `target`).
   - `pagination` collects `next`, `prev`, `first`, `last`, `canonical`, and `alternate` from `<a>` and (when `include_rel_links=true`) `<link rel>` tags.
+  - `format`: `"raw"` (default), or `"spec"` / `"common"` (adds `discovery` with `feeds`, `oembed`, `webmention`, `manifest`, `opensearch`, and structured IANA link relations).
   - Resolves URLs against `base_url` if non-empty; deduplicates `links` by resolved `href` when `unique=true`.
   - If `key != ""`: writes native JSON object to `dict[key]` and **clears `values`**.
   - If `key == ""`: pushes serialized JSON string into `values`.
-- **Example**: `$("html") { extract_links(key="links_info", base_url="https://example.com") }`
+- **Example**: `$("html") { extract_links(key="links_info", base_url="https://example.com", format="spec") }`
 
 ### `extract_media(key="", base_url="", parse_srcset=true)`
 - **Behavior**: Extracts `<img>`, `<source>`, `<video>`, and `<audio>` elements into a JSON array of media objects (`tag`, `src`, `alt`, `width`, `height`, `type`, `media`, `poster`, `controls`, `srcset`).
@@ -677,11 +688,32 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
   - If `key == ""`: pushes serialized JSON string into `values`.
 - **Example**: `$("html") { readability(key="article", include_headings=true) }`
 
-### `extract_meta(key="meta", include_json_ld=true, index_json_ld=false)`
+### `extract_meta(key="meta", include_json_ld=true, index_json_ld=false, format="raw", resolve_urls=false, base_url="")`
 - **Behavior**: Searches the current node for `<title>`, `<link rel="canonical" href="...">`, `<meta name|property|http-equiv="..." content="...">` (first occurrence wins per key), and `<script type="application/ld+json">` (parsed into `json_ld` array; malformed JSON-LD blocks are skipped silently).
   - `index_json_ld` (`bool`, default `false`): When `true` (and `include_json_ld=true`), recursively indexes JSON-LD objects and `@graph` entries by `@type` under `json_ld_by_type` (a single object for one match, or an array for multiple).
+  - `format`: `"raw"` (default), `"spec"` (structured `open_graph`, `twitter`, `dublin_core`, `citation`, `robots`, `geo`, `security`, `monetization`), or `"common"` (normalized summary object).
+  - `resolve_urls=true` resolves relative URLs against `base_url`.
   - Writes into `dict[key]` (or directly into `dict` root if `key == ""`).
-- **Example**: `Scraper().extract_meta(index_json_ld=true)`
+- **Example**: `Scraper().extract_meta(format="spec", resolve_urls=true, base_url="https://example.com")`
+
+### `rdfa(key="", resolve_urls=false, base_url="", format="spec")`
+- **Behavior**: Extracts W3C RDFa 1.1 Core & Lite structured data (`vocab`, `prefix`, `typeof`, `property`, `resource`, `about`, `content`, `datatype`, `rel`, `rev`).
+  - `format`: `"spec"` (default, JSON-LD-compatible graph nodes with `@id`, `@type`, expanded IRIs, and typed literals) or `"common"` (compact objects with short property/type names).
+  - `resolve_urls=true` resolves URLs against `base_url`.
+  - If `key != ""`: writes native JSON to `dict[key]` and **clears `values`**.
+- **Example**: `$("body") { rdfa(key="rdfa", resolve_urls=true, base_url="https://example.com", format="common") }`
+
+### `microformats(key="", base_url="", format="spec")`
+- **Behavior**: Extracts Microformats2 (`h-*`, `p-*`, `u-*`, `dt-*`, `e-*`, `value-class-pattern`) and document `rels` / `rel-urls`.
+  - `format`: `"spec"` (default, canonical `mf2json` `{"items", "rels", "rel-urls"}`) or `"common"` (unwraps single-element property arrays).
+  - If `key != ""`: writes native JSON to `dict[key]` and **clears `values`**.
+- **Example**: `$("body") { microformats(key="mf2", base_url="https://example.com", format="spec") }`
+
+### `coins(key="", format="spec")`
+- **Behavior**: Parses ANSI/NISO Z39.88-2004 (R2010) OpenURL COinS KEV payloads from `<span class="Z3988" title="...">` elements.
+  - `format`: `"spec"` (default, ContextObject JSON with `ctx_ver`, `rft_val_fmt`, `rfr_id`, `rft_id`, `rft`) or `"common"` (normalized bibliographic citation objects).
+  - If `key != ""`: writes native JSON to `dict[key]` and **clears `values`**.
+- **Example**: `$("body") { coins(key="coins", format="common") }`
 
 ### `parse_date(fmt="", output="iso", key="", tz="UTC", now="")`
 - **Behavior**: Parses each trimmed non-empty string in `values` via `absl::Time` (using `fmt` if provided, or auto-detecting 15 common ISO/RFC/slash/month-name formats). When `fmt == ""` and auto-formats fail, falls back to relative expressions (`"just now"`, `"now"`, `"today"`, `"yesterday"`, `"tomorrow"`, `"last/next <unit>"`, `"<N|a|an> <unit> ago"`, `"in <N|a|an> <unit>"`). Unparseable strings are dropped.

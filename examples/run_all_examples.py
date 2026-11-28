@@ -20,6 +20,9 @@ TOPIC_SCRIPTS = [
     "slicing_ordering_and_types.py",
     "js_digger_json_csv_queries.py",
     "dict_transforms_and_merging.py",
+    "structured_extraction.py",
+    "deobfuscation_and_hydration.py",
+    "open_metadata_standards.py",
     "cli_all_modes.py",
 ]
 
