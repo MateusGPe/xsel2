@@ -1,7 +1,9 @@
 #include "common/number_parse.hpp"
 #include "scraper/steps/dom_steps.hpp"
+#include "scraper/steps/metadata_steps.hpp"
 #include "scraper/steps/regex_steps.hpp"
 #include "scraper/steps/text_steps.hpp"
+#include "scraper/steps/xml_helpers.hpp"
 #include <absl/container/flat_hash_set.h>
 #include <absl/strings/ascii.h>
 #include <absl/strings/match.h>
@@ -1136,6 +1138,87 @@ void ExtractMetaStep::apply(Node node, std::vector<std::string> &,
         }
       }
       meta.insert_or_assign("json_ld_by_type", std::move(by_type_obj));
+    }
+  }
+
+  if (absl::EqualsIgnoreCase(format_, "spec") ||
+      absl::EqualsIgnoreCase(format_, "common")) {
+    metadata_detail::RawMetaInput raw_in;
+    if (meta.contains("title") && meta["title"].is_string()) {
+      raw_in.title = meta["title"].as_string();
+    }
+    if (meta.contains("json_ld")) {
+      raw_in.json_ld = meta["json_ld"];
+    }
+    if (meta.contains("json_ld_by_type")) {
+      raw_in.json_ld_by_type = meta["json_ld_by_type"];
+    }
+
+    auto html_els = select_css(node, "html");
+    if (!html_els.empty() && html_els.front()) {
+      if (auto l = html_els.front()->Attribute("lang")) {
+        raw_in.lang = trim_ws(*l);
+      }
+      if (auto d = html_els.front()->Attribute("dir")) {
+        raw_in.dir = trim_ws(*d);
+      }
+    }
+    auto base_els = select_css(node, "base[href]");
+    if (!base_els.empty() && base_els.front()) {
+      if (auto bh = base_els.front()->Attribute("href")) {
+        raw_in.base_href = trim_ws(*bh);
+      }
+    }
+    for (const auto &m : select_css(node, "meta")) {
+      if (auto cs = m.Attribute("charset")) {
+        if (raw_in.charset.empty()) {
+          raw_in.charset = absl::AsciiStrToLower(trim_ws(*cs));
+        }
+        continue;
+      }
+      auto content = m.Attribute("content");
+      if (!content) {
+        continue;
+      }
+      std::optional<std::string> mk = m.Attribute("name");
+      if (!mk || mk->empty()) mk = m.Attribute("property");
+      if (!mk || mk->empty()) mk = m.Attribute("http-equiv");
+      if (!mk || mk->empty()) continue;
+      raw_in.meta_tags.emplace_back(*mk, trim_ws(*content));
+    }
+
+    std::string effective_base =
+        !base_url_.empty() ? base_url_ : raw_in.base_href;
+    for (const auto &lk : select_css(node, "link[rel][href]")) {
+      auto rel = lk.Attribute("rel");
+      auto href = lk.Attribute("href");
+      if (!rel || !href) continue;
+      std::string h = trim_ws(*href);
+      if (h.empty()) continue;
+      if (resolve_urls_ && !effective_base.empty()) {
+        h = xml_helpers::resolve_url_against(h, effective_base);
+      }
+      jsoncons::json lobj = jsoncons::json::object();
+      lobj.insert_or_assign("href", std::move(h));
+      jsoncons::json rarr = jsoncons::json::array();
+      std::string rel_s = *rel;
+      size_t p = 0;
+      while (p < rel_s.size()) {
+        while (p < rel_s.size() && std::isspace(static_cast<unsigned char>(rel_s[p]))) ++p;
+        size_t s = p;
+        while (p < rel_s.size() && !std::isspace(static_cast<unsigned char>(rel_s[p]))) ++p;
+        if (p > s) rarr.push_back(absl::AsciiStrToLower(rel_s.substr(s, p - s)));
+      }
+      lobj.insert_or_assign("rels", std::move(rarr));
+      if (auto t = lk.Attribute("type")) lobj.insert_or_assign("type", trim_ws(*t));
+      if (auto hl = lk.Attribute("hreflang")) lobj.insert_or_assign("hreflang", trim_ws(*hl));
+      if (auto ti = lk.Attribute("title")) lobj.insert_or_assign("title", trim_ws(*ti));
+      raw_in.links_list.push_back(std::move(lobj));
+    }
+
+    meta = metadata_detail::build_spec_meta(raw_in, resolve_urls_, effective_base);
+    if (absl::EqualsIgnoreCase(format_, "common")) {
+      meta = metadata_detail::spec_meta_to_common(meta);
     }
   }
 

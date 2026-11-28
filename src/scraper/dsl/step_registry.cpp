@@ -718,14 +718,18 @@ get_method_registry() {
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
          b.Microdata(opt_str(args, 0, "key", ""),
                      opt_bool(args, 1, "resolve_urls", false),
-                     opt_str(args, 2, "base_url", ""));
+                     opt_str(args, 2, "base_url", ""),
+                     scraper::InsertOptions{},
+                     opt_str(args, 3, "format", "raw"));
        }},
       {"extract_links",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
          b.ExtractLinks(opt_str(args, 0, "key", ""),
                         opt_str(args, 1, "base_url", ""),
                         opt_bool(args, 2, "unique", true),
-                        opt_bool(args, 3, "include_rel_links", true));
+                        opt_bool(args, 3, "include_rel_links", true),
+                        scraper::InsertOptions{},
+                        opt_str(args, 4, "format", "raw"));
        }},
       {"extract_media",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
@@ -746,7 +750,37 @@ get_method_registry() {
          b.ExtractMeta(opt_str(args, 0, "key", "meta"),
                        opt_bool(args, 1, "include_json_ld", true),
                        scraper::InsertOptions{},
-                       opt_bool(args, 2, "index_json_ld", false));
+                       opt_bool(args, 2, "index_json_ld", false),
+                       opt_str(args, 3, "format", "raw"),
+                       opt_bool(args, 4, "resolve_urls", false),
+                       opt_str(args, 5, "base_url", ""));
+       }},
+      {"rdfa",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.Rdfa(opt_str(args, 0, "key", ""),
+                opt_bool(args, 1, "resolve_urls", false),
+                opt_str(args, 2, "base_url", ""),
+                scraper::InsertOptions{},
+                opt_str(args, 3, "format", "spec"));
+       }},
+      {"microformats",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.Microformats(opt_str(args, 0, "key", ""),
+                        opt_str(args, 1, "base_url", ""),
+                        scraper::InsertOptions{},
+                        opt_str(args, 2, "format", "spec"));
+       }},
+      {"coins",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.Coins(opt_str(args, 0, "key", ""),
+                 scraper::InsertOptions{},
+                 opt_str(args, 1, "format", "spec"));
+       }},
+      {"format_metadata",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.FormatMetadata(opt_str(args, 0, "profile", "common"),
+                          opt_str(args, 1, "source_key", "meta"),
+                          opt_str(args, 2, "target_key", ""));
        }},
       {"parse_date",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {

@@ -818,3 +818,54 @@ a.ts</pre>
   CHECK(out["rsc"]["ready"].as<bool>() == true);
   CHECK(out["hls"]["segments"][0]["uri"].as<std::string>() == "a.ts");
 }
+
+TEST_CASE("DSL metadata standards steps and format_metadata post-processor",
+          "[dsl][metadata][dsl_metadata]") {
+  const std::string dsl_src = R"(
+    meta_all = Scraper()
+      | $("html") {
+          extract_meta(key="meta", format="spec", resolve_urls=true, base_url="https://example.com/")
+          | microdata(key="microdata", resolve_urls=true, base_url="https://example.com/", format="spec")
+          | extract_links(key="links", base_url="https://example.com/", format="spec")
+          | rdfa(key="rdfa", resolve_urls=true, base_url="https://example.com/", format="common")
+          | microformats(key="mf2", base_url="https://example.com/", format="spec")
+          | coins(key="coins", format="common")
+        }
+      | format_metadata(profile="citation", source_key="meta", target_key="citation")
+  )";
+
+  scraper::dsl::DslParser parser;
+  auto scrapers = parser.parse(dsl_src);
+  const std::string html = R"(
+    <html lang="en">
+      <head>
+        <title>DSL Meta</title>
+        <meta property="og:title" content="OG DSL">
+        <meta property="og:image" content="/img.png">
+        <meta name="citation_title" content="Paper Title">
+        <meta name="citation_doi" content="10.1000/dsl">
+        <link rel="alternate" type="application/rss+xml" href="/rss.xml">
+      </head>
+      <body vocab="https://schema.org/">
+        <div itemscope itemtype="https://schema.org/Thing"><span itemprop="name">MD</span></div>
+        <div typeof="Person"><span property="name">Ada</span></div>
+        <article class="h-entry"><h1 class="p-name">MF2</h1></article>
+        <span class="Z3988" title="ctx_ver=Z39.88-2004&amp;rft_val_fmt=info%3Aofi%2Ffmt%3Akev%3Amtx%3Ajournal&amp;rft.atitle=COinS+Title"></span>
+      </body>
+    </html>
+  )";
+
+  const auto out = scrapers["meta_all"].scrape_from_string(html);
+  CHECK(out["meta"]["open_graph"]["images"][0]["url"].as<std::string>() ==
+        "https://example.com/img.png");
+  CHECK(out["microdata"]["items"][0]["properties"]["name"][0].as<std::string>() ==
+        "MD");
+  CHECK(out["links"]["discovery"]["feeds"][0]["href"].as<std::string>() ==
+        "https://example.com/rss.xml");
+  CHECK(out["rdfa"][0]["name"].as<std::string>() == "Ada");
+  CHECK(out["mf2"]["items"][0]["properties"]["name"][0].as<std::string>() ==
+        "MF2");
+  CHECK(out["coins"][0]["title"].as<std::string>() == "COinS Title");
+  CHECK(out["citation"]["title"].as<std::string>() == "Paper Title");
+  CHECK(out["citation"]["doi"].as<std::string>() == "10.1000/dsl");
+}

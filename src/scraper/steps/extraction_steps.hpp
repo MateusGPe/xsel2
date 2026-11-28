@@ -49,9 +49,10 @@ private:
 class MicrodataStep final : public Step {
 public:
   MicrodataStep(std::string_view key = "", bool resolve_urls = false,
-                std::string_view base_url = "", InsertOptions opts = {})
+                std::string_view base_url = "", InsertOptions opts = {},
+                std::string_view format = "raw")
       : key_(key), resolve_urls_(resolve_urls), base_url_(base_url),
-        opts_(opts) {}
+        opts_(opts), format_(format.empty() ? "raw" : format) {}
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
@@ -61,15 +62,17 @@ private:
   bool resolve_urls_;
   std::string base_url_;
   InsertOptions opts_;
+  std::string format_;
 };
 
 class ExtractLinksStep final : public Step {
 public:
   ExtractLinksStep(std::string_view key = "", std::string_view base_url = "",
                    bool unique = true, bool include_rel_links = true,
-                   InsertOptions opts = {})
+                   InsertOptions opts = {}, std::string_view format = "raw")
       : key_(key), base_url_(base_url), unique_(unique),
-        include_rel_links_(include_rel_links), opts_(opts) {}
+        include_rel_links_(include_rel_links), opts_(opts),
+        format_(format.empty() ? "raw" : format) {}
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
@@ -80,6 +83,7 @@ private:
   bool unique_;
   bool include_rel_links_;
   InsertOptions opts_;
+  std::string format_;
 };
 
 class ExtractMediaStep final : public Step {

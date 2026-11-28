@@ -705,3 +705,46 @@ seg.ts</pre>
         .parse_m3u8("m3u8_bad", strict=False)
     )
     assert s_lenient.from_string('<div class="bad">invalid</div>') == {}
+
+
+def test_metadata_standards_and_post_processor():
+    html = """
+    <html lang="en">
+      <head>
+        <title>Py Meta</title>
+        <meta property="og:title" content="OG Py">
+        <meta property="og:image" content="/og.png">
+        <meta name="citation_title" content="Py Paper">
+        <meta name="citation_author" content="Ada Lovelace">
+        <meta name="citation_doi" content="10.1000/py">
+        <link rel="webmention" href="/wm">
+      </head>
+      <body vocab="https://schema.org/">
+        <div itemscope itemtype="https://schema.org/Person"><span itemprop="name">Bob</span></div>
+        <div typeof="Person"><span property="name">Ada</span></div>
+        <article class="h-entry"><h1 class="p-name">Indie</h1></article>
+        <span class="Z3988" title="ctx_ver=Z39.88-2004&amp;rft_val_fmt=info%3Aofi%2Ffmt%3Akev%3Amtx%3Ajournal&amp;rft.atitle=Z39"></span>
+      </body>
+    </html>
+    """
+    s = (
+        sp.ScraperPy()
+        .select("html")
+        .extract_meta(key="meta", format="spec", resolve_urls=True, base_url="https://example.com/")
+        .microdata(key="md", resolve_urls=True, base_url="https://example.com/", format="spec")
+        .extract_links(key="links", base_url="https://example.com/", format="spec")
+        .rdfa(key="rdfa", resolve_urls=True, base_url="https://example.com/", format="common")
+        .microformats(key="mf2", base_url="https://example.com/", format="spec")
+        .coins(key="coins", format="common")
+        .format_metadata(profile="citation", source_key="meta", target_key="citation")
+    )
+    out = s.from_string(html)
+    assert out["meta"]["open_graph"]["images"][0]["url"] == "https://example.com/og.png"
+    assert out["md"]["items"][0]["properties"]["name"] == ["Bob"]
+    assert out["links"]["discovery"]["webmention"] == "https://example.com/wm"
+    assert out["rdfa"][0]["name"] == "Ada"
+    assert out["mf2"]["items"][0]["properties"]["name"] == ["Indie"]
+    assert out["coins"][0]["title"] == "Z39"
+    assert out["citation"]["title"] == "Py Paper"
+    assert out["citation"]["authors"] == ["Ada Lovelace"]
+    assert out["citation"]["doi"] == "10.1000/py"

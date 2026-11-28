@@ -221,6 +221,7 @@ add_library(scraper STATIC
   src/scraper/steps/block_steps.cpp
   src/scraper/steps/dict_steps.cpp
   src/scraper/steps/json_steps.cpp
+  src/scraper/steps/metadata_steps.cpp
   src/scraper/steps/type_steps.cpp
   src/scraper/steps/url_steps.cpp)
 

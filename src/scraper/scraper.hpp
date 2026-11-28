@@ -6,6 +6,7 @@
 #include "scraper/steps/dom_steps.hpp"
 #include "scraper/steps/extraction_steps.hpp"
 #include "scraper/steps/json_steps.hpp"
+#include "scraper/steps/metadata_steps.hpp"
 #include "scraper/steps/regex_steps.hpp"
 #include "scraper/steps/text_steps.hpp"
 #include "scraper/steps/type_steps.hpp"
@@ -627,17 +628,19 @@ public:
   }
 
   Derived &Microdata(std::string_view key = "", bool resolve_urls = false,
-                     std::string_view base_url = "", InsertOptions opts = {}) {
-    add_step(std::make_shared<MicrodataStep>(key, resolve_urls, base_url, opts));
+                     std::string_view base_url = "", InsertOptions opts = {},
+                     std::string_view format = "raw") {
+    add_step(std::make_shared<MicrodataStep>(key, resolve_urls, base_url, opts,
+                                             format));
     return self();
   }
 
   Derived &ExtractLinks(std::string_view key = "",
                         std::string_view base_url = "", bool unique = true,
-                        bool include_rel_links = true,
-                        InsertOptions opts = {}) {
-    add_step(std::make_shared<ExtractLinksStep>(key, base_url, unique,
-                                                include_rel_links, opts));
+                        bool include_rel_links = true, InsertOptions opts = {},
+                        std::string_view format = "raw") {
+    add_step(std::make_shared<ExtractLinksStep>(
+        key, base_url, unique, include_rel_links, opts, format));
     return self();
   }
 
@@ -660,9 +663,42 @@ public:
 
   Derived &ExtractMeta(std::string_view key = "meta",
                        bool include_json_ld = true, InsertOptions opts = {},
-                       bool index_json_ld = false) {
+                       bool index_json_ld = false,
+                       std::string_view format = "raw",
+                       bool resolve_urls = false,
+                       std::string_view base_url = "") {
     add_step(std::make_shared<ExtractMetaStep>(key, include_json_ld, opts,
-                                               index_json_ld));
+                                               index_json_ld, format,
+                                               resolve_urls, base_url));
+    return self();
+  }
+
+  Derived &Rdfa(std::string_view key = "", bool resolve_urls = false,
+                std::string_view base_url = "", InsertOptions opts = {},
+                std::string_view format = "spec") {
+    add_step(std::make_shared<RdfaStep>(key, resolve_urls, base_url, opts,
+                                        format));
+    return self();
+  }
+
+  Derived &Microformats(std::string_view key = "",
+                        std::string_view base_url = "", InsertOptions opts = {},
+                        std::string_view format = "spec") {
+    add_step(std::make_shared<MicroformatsStep>(key, base_url, opts, format));
+    return self();
+  }
+
+  Derived &Coins(std::string_view key = "", InsertOptions opts = {},
+                 std::string_view format = "spec") {
+    add_step(std::make_shared<CoinsStep>(key, opts, format));
+    return self();
+  }
+
+  Derived &FormatMetadata(std::string_view profile = "common",
+                          std::string_view source_key = "meta",
+                          std::string_view target_key = "") {
+    add_dict_step(
+        std::make_shared<FormatMetadataStep>(profile, source_key, target_key));
     return self();
   }
 
