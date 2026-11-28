@@ -22,6 +22,9 @@ EXPECTED_MODULES = [
     "slicing_ordering_and_types.py",
     "js_digger_json_csv_queries.py",
     "dict_transforms_and_merging.py",
+    "structured_extraction.py",
+    "deobfuscation_and_hydration.py",
+    "open_metadata_standards.py",
     "cli_all_modes.py",
 ]
 
@@ -47,6 +50,13 @@ SPLIT_DSL_FILES = [
     "jmespath_projection.dsl",
     "dict_transforms.dsl",
     "dict_flatten_and_pick.dsl",
+    "extraction_dl_and_forms.dsl",
+    "extraction_links_and_media.dsl",
+    "extraction_readability_and_microdata.dsl",
+    "deobfuscation_text_and_aes.dsl",
+    "hydration_devalue_rsc_m3u8.dsl",
+    "metadata_rdfa_mf2_coins.dsl",
+    "metadata_spec_and_profiles.dsl",
 ]
 
 # DSL `include(base)` requires declaring the base scraper in the same file.

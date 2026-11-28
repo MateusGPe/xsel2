@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Structured Extraction Showcase — xsel2</title>
+  <link rel="canonical" href="https://shop.example.com/catalog/kb-pro">
+  <link rel="next" href="/catalog?page=2">
+</head>
+<body>
+  <nav class="site-nav">
+    <a href="/">Home</a>
+    <a href="/catalog">Catalog</a>
+    <a href="/catalog?page=2" rel="next">Next Page</a>
+  </nav>
+
+  <main>
+    <article class="product-review">
+      <h1>Mechanical Keyboard Pro Review</h1>
+      <p>The Mechanical Keyboard Pro combines a machined aluminum chassis with hot-swappable tactile switches and low-latency wireless connectivity for daily coding and writing.</p>
+      <h2>Build Quality and Acoustics</h2>
+      <p>Gasket-mounted plates dampen hollow resonance while PBT keycaps resist shine after months of heavy typing across desktop and laptop setups.</p>
+    </article>
+
+    <dl class="specs">
+      <div><dt>Switch Type</dt><dd>Tactile Brown</dd></div>
+      <div><dt>Connectivity</dt><dd>USB-C</dd><dd>Bluetooth 5.3</dd></div>
+    </dl>
+
+    <form id="notify-form" name="notify" action="/api/notify" method="POST">
+      <input type="hidden" name="sku" value="MK-PRO-75">
+      <input type="email" name="email" value="buyer@example.com">
+      <select name="variant">
+        <option value="brown" selected>Tactile Brown</option>
+        <option value="red">Linear Red</option>
+      </select>
+      <textarea name="notes">Gift wrap please</textarea>
+      <button type="submit">Notify Me</button>
+    </form>
+
+    <section class="media-gallery">
+      <img src="/img/kb-main.webp" alt="Keyboard Front" width="800" height="600" srcset="/img/kb-400.webp 400w, /img/kb-800.webp 800w">
+      <video poster="/img/kb-poster.jpg" controls>
+        <source src="/video/kb-sound.mp4" type="video/mp4">
+      </video>
+    </section>
+
+    <div itemscope itemtype="https://schema.org/Product" itemref="shared-brand">
+      <span itemprop="name">Mechanical Keyboard Pro</span>
+      <a itemprop="url" href="/catalog/kb-pro">Product Page</a>
+    </div>
+    <span id="shared-brand" itemprop="brand">KeyCraft</span>
+  </main>
+
+  <footer class="site-footer">Copyright 2026 KeyCraft</footer>
+</body>
+</html>

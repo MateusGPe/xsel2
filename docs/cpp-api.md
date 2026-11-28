@@ -45,7 +45,7 @@ Use `builder.scrape_from_file("page.html")` to parse directly from disk.
 - `ErrorPolicy::ThrowOnError`: rethrows the first step exception immediately.
 - `ErrorPolicy::CollectErrors`: appends formatted errors to `scraper.errors()` without printing.
 
-`InsertOptions` (`mode`: `Default`, `Overwrite`, `AppendToList`, `UniqueSuffix`, `Merge`; `allow_empty`; `nested_path`) is accepted by `Set`, `Count`, `ParseJs`, `ExtractFields`, `RegexGroups`, `JsonParse`, `CsvParse`, `ParseNumber`, `ParseDuration`, `ToInt`, `ToFloat`, `ToBool`, `Attrs`, `Table`, `ExtractMeta`, `ParseDate`, and `QueryParams`.
+`InsertOptions` (`mode`: `Default`, `Overwrite`, `AppendToList`, `UniqueSuffix`, `Merge`; `allow_empty`; `nested_path`) is accepted by `Set`, `Count`, `ParseJs`, `ExtractFields`, `RegexGroups`, `JsonParse`, `CsvParse`, `ParseNumber`, `ParseDuration`, `ToInt`, `ToFloat`, `ToBool`, `Attrs`, `Table`, `Dl`, `Forms`, `Microdata`, `ExtractLinks`, `ExtractMedia`, `Readability`, `ExtractMeta`, `Rdfa`, `Microformats`, `Coins`, `ParseDate`, and `QueryParams`. `DecryptAes128` is available when built with `-DXSEL_USE_AES=ON` (default).
 
 ### Single-Parse `Document` Reuse, Single-Pass Extraction & Composition
 
