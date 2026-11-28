@@ -92,4 +92,52 @@ private:
   std::string error_key_;
 };
 
+/// Base class for steps that parse text values into structured JSON and store
+/// or merge the result into `dict`.
+class StructuredParseStep : public Step {
+public:
+  StructuredParseStep(std::string_view objname = "", bool strict = true,
+                      InsertOptions insert_opts = {})
+      : objname_(objname), strict_(strict), insert_opts_(insert_opts) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) final;
+
+protected:
+  [[nodiscard]] virtual jsoncons::json
+  parse(std::string_view input) const = 0;
+
+private:
+  std::string objname_;
+  bool strict_;
+  InsertOptions insert_opts_;
+};
+
+/// Resolves Nuxt 3 `devalue` flat-array hydration payloads (`__NUXT_DATA__`).
+class ParseDevalueStep final : public StructuredParseStep {
+public:
+  using StructuredParseStep::StructuredParseStep;
+
+protected:
+  [[nodiscard]] jsoncons::json parse(std::string_view input) const override;
+};
+
+/// Reassembles Next.js App Router RSC Flight payloads (`self.__next_f.push`).
+class ParseRscStep final : public StructuredParseStep {
+public:
+  using StructuredParseStep::StructuredParseStep;
+
+protected:
+  [[nodiscard]] jsoncons::json parse(std::string_view input) const override;
+};
+
+/// Parses HLS `.m3u8` master or media playlists into structured JSON.
+class ParseM3u8Step final : public StructuredParseStep {
+public:
+  using StructuredParseStep::StructuredParseStep;
+
+protected:
+  [[nodiscard]] jsoncons::json parse(std::string_view input) const override;
+};
+
 } // namespace scraper

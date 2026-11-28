@@ -395,6 +395,21 @@ def test_xpath3_python(capfd):
     assert "FOTY0014" in capfd.readouterr().err
 
 
+def test_decode_cf_email_python():
+    html = """
+    <html><body>
+      <span class="__cf_email__" data-cfemail="f1989f979eb19489909c819d94df929e9c">[email&#160;protected]</span>
+      <a class="mail" href="/cdn-cgi/l/email-protection#f1989f979eb19489909c819d94df929e9c">Mail</a>
+    </body></html>
+    """
+    s = sp.ScraperPy()
+    s.select("span.__cf_email__").attr("data-cfemail").decode_cf_email().set("email")
+    s.select("a.mail").attr("href").decode_cf_email().set("href_email")
+    out = s.from_string(html)
+    assert out["email"] == "info@example.com"
+    assert out["href_email"] == "info@example.com"
+
+
 def test_python_bridge_edge_cases():
     # bool vs int distinction & 64-bit integer boundaries
     payload = {
@@ -619,3 +634,74 @@ def test_python_outer_html_rename_and_merge_keys():
 
     with pytest.raises(RuntimeError):
         sp.ScraperPy().rename_keys(["unpaired"])
+
+
+def test_deobfuscation_and_hydration_steps():
+    html = """
+    <html>
+      <head><style>.em::before { content: attr(data-u) "\\0040"; }</style></head>
+      <body>
+        <span class="rot">uryyb@rknzcyr.pbz</span>
+        <span class="rev">moc.olleh@ih</span>
+        <div class="vis">a<span style="display:none">noise</span><span class="em" data-u="b"></span>c</div>
+        <script id="__NUXT_DATA__">[{"title": 1}, "NuxtOK"]</script>
+        <script>self.__next_f.push([1, "0:{\\"msg\\":\\"RscOK\\"}\\n"])</script>
+        <pre class="m3u8">#EXTM3U
+#EXT-X-MEDIA-SEQUENCE:10
+#EXT-X-KEY:METHOD=AES-128,URI="https://example.com/k"
+#EXTINF:4.0,
+seg.ts</pre>
+      </body>
+    </html>
+    """
+    s = (
+        sp.ScraperPy()
+        .select("body")
+        .find("span.rot").rot13().set("rot")
+        .find("span.rev").reverse_text().set("rev")
+        .find("script#__NUXT_DATA__").parse_devalue("nuxt")
+        .find_all("script").parse_rsc("rsc")
+        .find("pre.m3u8", squish=False).parse_m3u8("hls")
+    )
+    out = s.from_string(html)
+    assert out["rot"] == "hello@example.com"
+    assert out["rev"] == "hi@hello.com"
+    assert out["nuxt"] == {"title": "NuxtOK"}
+    assert out["rsc"] == {"msg": "RscOK"}
+    assert out["hls"]["segments"][0]["sequence"] == 10
+    assert out["hls"]["segments"][0]["derived_iv"] == "0x0000000000000000000000000000000a"
+
+    out_vis = sp.ScraperPy().select("div.vis").visible_text().set("vis").from_string(html)
+    assert out_vis["vis"] == "ab@c"
+
+    if hasattr(sp.ScraperPy, "decrypt_aes128"):
+        import base64
+
+        s_aes = (
+            sp.ScraperPy()
+            .select("span")
+            .text()
+            .decrypt_aes128(
+                "2b7e151628aed2a6abf7158809cf4f3c",
+                "000102030405060708090a0b0c0d0e0f",
+                encoding="hex",
+                unpad=False,
+            )
+            .base64_encode()
+            .set("b64")
+        )
+        res = s_aes.from_string("<span>7649abac8119b246cee98e9b12e9197d</span>")
+        assert base64.b64decode(res["b64"]) == bytes.fromhex(
+            "6bc1bee22e409f96e93d7e117393172a"
+        )
+
+    # strict=False ignores malformed devalue/rsc/m3u8 payloads
+    s_lenient = (
+        sp.ScraperPy()
+        .select("div.bad")
+        .text()
+        .parse_devalue("deval", strict=False)
+        .parse_rsc("rsc_bad", strict=False)
+        .parse_m3u8("m3u8_bad", strict=False)
+    )
+    assert s_lenient.from_string('<div class="bad">invalid</div>') == {}

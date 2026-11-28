@@ -38,6 +38,31 @@ namespace xsel::common {
   return val;
 }
 
+/// Decodes a hexadecimal string into raw bytes.
+/// Returns false if length is odd or any character is not a valid hex digit.
+[[nodiscard]] inline bool hex_decode(std::string_view hex, std::string &out,
+                                     bool allow_0x_prefix = false) {
+  if (allow_0x_prefix && hex.size() >= 2 && hex[0] == '0' &&
+      (hex[1] == 'x' || hex[1] == 'X')) {
+    hex.remove_prefix(2);
+  }
+  if (hex.size() % 2 != 0) {
+    return false;
+  }
+  out.clear();
+  out.reserve(hex.size() / 2);
+  for (size_t i = 0; i < hex.size(); i += 2) {
+    const int hi = hex_nibble(hex[i]);
+    const int lo = hex_nibble(hex[i + 1]);
+    if (hi < 0 || lo < 0) {
+      out.clear();
+      return false;
+    }
+    out.push_back(static_cast<char>((hi << 4) | lo));
+  }
+  return true;
+}
+
 /// Encodes a byte span as lowercase hexadecimal.
 [[nodiscard]] inline std::string bytes_to_hex(std::span<const uint8_t> bytes) {
   static constexpr char kHex[] = "0123456789abcdef";

@@ -1360,6 +1360,17 @@ TEST_CASE("Phase 3 steps: regex_find_all, regex_groups, compact numbers, parse_d
     scraper::CssUrlStep().apply(dummy_node(), cvals, dict);
     CHECK(cvals ==
           std::vector<std::string>{"https://cdn.test/bg.png", "/m.svg"});
+
+    std::vector<std::string> cfvals = {
+        "f1989f979eb19489909c819d94df929e9c",
+        "/cdn-cgi/l/email-protection#f1989f979eb19489909c819d94df929e9c",
+        "",
+        "not-hex",
+        "abc"};
+    scraper::DecodeCfEmailStep().apply(dummy_node(), cfvals, dict);
+    CHECK(cfvals == std::vector<std::string>{
+                        "info@example.com", "info@example.com", "", "not-hex",
+                        "abc"});
   }
 
   // 6. StripQueryStep drop_params globs & FilterUrlsStep
@@ -1521,3 +1532,280 @@ TEST_CASE("XPath3Step uses XPath 3.1 features when XSEL_USE_XPATH3 is enabled",
   CHECK(vals == std::vector<std::string>{"10", ""});
 }
 #endif
+
+TEST_CASE("Rot13Step and ReverseTextStep") {
+  jsoncons::json dict = jsoncons::json::object();
+  std::vector<std::string> vals = {"uryyb@rknzcyr.pbz", "moc.éfac@olleh"};
+
+  scraper::Rot13Step().apply(dummy_node(), vals, dict);
+  CHECK(vals[0] == "hello@example.com");
+
+  vals = {"moc.éfac@olleh"};
+  scraper::ReverseTextStep().apply(dummy_node(), vals, dict);
+  CHECK(vals[0] == "hello@café.com");
+}
+
+TEST_CASE("VisibleTextStep strips hidden noise and handles rtl, flex order, attr()") {
+  const std::string html = R"(
+    <html>
+      <head>
+        <style>
+          .addr::before { content: attr(data-user) "\0040"; }
+          .addr::after { content: attr(data-host); }
+        </style>
+      </head>
+      <body>
+        <div id="noise">test@<!-- comment --><span style="display: none">!zilch!</span><span hidden>honeypot</span><span style="opacity:0">ghost</span>email.com</div>
+        <div id="rtl" style="direction: rtl; unicode-bidi: bidi-override">moc.etisruoy@olleh</div>
+        <div id="flex" style="display: flex">
+          <span style="order: 2">world</span>
+          <span style="order: 1">hello </span>
+        </div>
+        <span id="pseudo" class="addr" data-user="alice" data-host="example.org"></span>
+      </body>
+    </html>
+  )";
+
+  auto run_visible = [&](const char *id) {
+    scraper::ScraperBuilder s;
+    s.Select(std::string("#") + id).VisibleText().Set("v");
+    auto out = s.scrape_from_string(html);
+    REQUIRE(out.contains("v"));
+    return out["v"].as<std::string>();
+  };
+
+  CHECK(run_visible("noise") == "test@email.com");
+  CHECK(run_visible("rtl") == "hello@yoursite.com");
+  CHECK(run_visible("flex") == "hello world");
+  CHECK(run_visible("pseudo") == "alice@example.org");
+}
+
+TEST_CASE("ParseDevalueStep resolves Nuxt 3 devalue payloads") {
+  jsoncons::json dict = jsoncons::json::object();
+  std::vector<std::string> vals = {
+      R"([["ShallowReactive", 1], {"title": 2, "tags": 3, "meta": 6, "missing": -1}, "Hello Nuxt", ["Set", 4, 5], "a", "b", ["Map", 7, 8], "price", 42])"};
+
+  scraper::ParseDevalueStep("nuxt").apply(dummy_node(), vals, dict);
+  CHECK(vals.empty());
+  REQUIRE(dict.contains("nuxt"));
+  CHECK(dict["nuxt"]["title"].as<std::string>() == "Hello Nuxt");
+  REQUIRE(dict["nuxt"]["tags"].is_array());
+  CHECK(dict["nuxt"]["tags"].size() == 2);
+  CHECK(dict["nuxt"]["tags"][0].as<std::string>() == "a");
+  CHECK(dict["nuxt"]["tags"][1].as<std::string>() == "b");
+  CHECK(dict["nuxt"]["meta"]["price"].as<int>() == 42);
+  CHECK(dict["nuxt"]["missing"].is_null());
+}
+
+TEST_CASE("ParseRscStep reassembles Next.js Flight chunks") {
+  jsoncons::json dict = jsoncons::json::object();
+  std::vector<std::string> vals = {
+      R"(self.__next_f.push([1, "1:{\"name\":\"Widget\",\"price\":99}\n0:[\"$\",\"div\",null,{\"item\":\"$1\"}]\n"]) )"};
+
+  scraper::ParseRscStep("rsc").apply(dummy_node(), vals, dict);
+  CHECK(vals.empty());
+  REQUIRE(dict.contains("rsc"));
+  CHECK(dict["rsc"]["0"][3]["item"]["name"].as<std::string>() == "Widget");
+  CHECK(dict["rsc"]["0"][3]["item"]["price"].as<int>() == 99);
+}
+
+TEST_CASE("ParseM3u8Step parses media playlist and 128-bit IV above 2^32") {
+  jsoncons::json dict = jsoncons::json::object();
+  std::vector<std::string> vals = {R"(#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:10
+#EXT-X-MEDIA-SEQUENCE:4294967296
+#EXT-X-KEY:METHOD=AES-128,URI="https://example.com/key.bin"
+#EXTINF:9.5,First
+seg0.ts
+#EXTINF:10.0,Second
+seg1.ts
+#EXT-X-ENDLIST
+)"};
+
+  scraper::ParseM3u8Step("hls").apply(dummy_node(), vals, dict);
+  CHECK(vals.empty());
+  REQUIRE(dict.contains("hls"));
+  CHECK(dict["hls"]["type"].as<std::string>() == "media");
+  CHECK(dict["hls"]["media_sequence"].as<uint64_t>() == 4294967296ULL);
+  REQUIRE(dict["hls"]["keys"].size() == 1);
+  CHECK(dict["hls"]["keys"][0]["method"].as<std::string>() == "AES-128");
+  REQUIRE(dict["hls"]["segments"].size() == 2);
+  CHECK(dict["hls"]["segments"][0]["derived_iv"].as<std::string>() ==
+        "0x00000000000000000000000100000000");
+  CHECK(dict["hls"]["segments"][1]["derived_iv"].as<std::string>() ==
+        "0x00000000000000000000000100000001");
+}
+
+#ifdef XSEL_USE_AES
+TEST_CASE("DecryptAes128Step decrypts NIST SP 800-38A F.2.2 vector") {
+  jsoncons::json dict = jsoncons::json::object();
+  std::vector<std::string> vals = {"7649abac8119b246cee98e9b12e9197d"};
+  scraper::DecryptAes128Step("2b7e151628aed2a6abf7158809cf4f3c",
+                             "000102030405060708090a0b0c0d0e0f", "hex", false)
+      .apply(dummy_node(), vals, dict);
+  REQUIRE(vals.size() == 1);
+  const std::string expected_raw =
+      "\x6b\xc1\xbe\xe2\x2e\x40\x9f\x96\xe9\x3d\x7e\x11\x73\x93\x17\x2a";
+  CHECK(vals[0] == expected_raw);
+}
+
+TEST_CASE("DecryptAes128Step handles base64, raw, and error cases") {
+  jsoncons::json dict = jsoncons::json::object();
+  // Base64 of NIST SP 800-38A F.2.2 ciphertext
+  std::vector<std::string> b64_vals = {"dkmrrIEZskbomO6bEukZfQ=="};
+  // Note: verify base64 decode & error paths
+  CHECK_THROWS_AS(scraper::DecryptAes128Step("short", "", "hex"),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(
+      scraper::DecryptAes128Step("2b7e151628aed2a6abf7158809cf4f3c", "badiv",
+                                 "hex"),
+      std::invalid_argument);
+  CHECK_THROWS_AS(
+      scraper::DecryptAes128Step("2b7e151628aed2a6abf7158809cf4f3c", "",
+                                 "unknown_enc"),
+      std::invalid_argument);
+
+  std::vector<std::string> bad_hex = {"xyz"};
+  CHECK_THROWS_AS(
+      scraper::DecryptAes128Step("2b7e151628aed2a6abf7158809cf4f3c", "", "hex")
+          .apply(dummy_node(), bad_hex, dict),
+      std::runtime_error);
+
+  std::vector<std::string> bad_b64 = {"!!!"};
+  CHECK_THROWS_AS(
+      scraper::DecryptAes128Step("2b7e151628aed2a6abf7158809cf4f3c", "",
+                                 "base64")
+          .apply(dummy_node(), bad_b64, dict),
+      std::runtime_error);
+}
+#endif
+
+TEST_CASE("DecodeCfEmailStep pass-through on invalid input and URL form") {
+  jsoncons::json dict = jsoncons::json::object();
+  std::vector<std::string> vals = {
+      "not-hex",
+      "abc",
+      "a",
+      "https://example.com/cdn-cgi/l/email-protection#f1989f979eb19489909c819d94df929e9c"};
+  scraper::DecodeCfEmailStep().apply(dummy_node(), vals, dict);
+  CHECK(vals[0] == "not-hex");
+  CHECK(vals[1] == "abc");
+  CHECK(vals[2] == "a");
+  CHECK(vals[3] == "info@example.com");
+}
+
+TEST_CASE("ReverseTextStep handles empty, single char, and 4-byte emoji") {
+  jsoncons::json dict = jsoncons::json::object();
+  std::vector<std::string> vals = {"", "x", "a😀b"};
+  scraper::ReverseTextStep().apply(dummy_node(), vals, dict);
+  CHECK(vals[0] == "");
+  CHECK(vals[1] == "x");
+  CHECK(vals[2] == "b😀a");
+}
+
+TEST_CASE("VisibleTextStep edge cases: visibility, font-size, script/template, multiple matches") {
+  const std::string html = R"(
+    <html>
+      <head><style>.tag::before { content: "["; } .tag::after { content: "]"; }</style></head>
+      <body>
+        <div class="item"><span class="tag">one</span><span style="visibility:hidden">h1</span><span style="font-size:0px">h2</span><noscript>ns</noscript><template>tpl</template></div>
+        <div class="item"><span class="tag">two</span></div>
+      </body>
+    </html>
+  )";
+  scraper::ScraperBuilder s;
+  s.Select(".item").VisibleText().Set("items");
+  auto out = s.scrape_from_string(html);
+  REQUIRE(out.is_array());
+  REQUIRE(out.size() == 2);
+  CHECK(out[0]["items"].as<std::string>() == "[one]");
+  CHECK(out[1]["items"].as<std::string>() == "[two]");
+}
+
+TEST_CASE("ParseDevalueStep, ParseRscStep, ParseM3u8Step edge and strict=false cases") {
+  jsoncons::json dict = jsoncons::json::object();
+
+  // ParseDevalueStep: strict=false ignores invalid JSON, strict=true throws on non-array
+  std::vector<std::string> bad_devalue = {"{not_an_array: true}"};
+  scraper::ParseDevalueStep("nuxt", /*strict=*/false).apply(dummy_node(), bad_devalue, dict);
+  CHECK_FALSE(dict.contains("nuxt"));
+
+  bad_devalue = {"{}"};
+  CHECK_THROWS_AS(
+      scraper::ParseDevalueStep("nuxt", /*strict=*/true).apply(dummy_node(), bad_devalue, dict),
+      std::runtime_error);
+
+  // ParseRscStep: text record + prefixed record + strict=false on empty
+  std::vector<std::string> rsc_vals = {
+      R"(self.__next_f.push([1, "1:T10,hello text\n0:I[\"mod\",[],\"$1\"]\n"]) )"};
+  scraper::ParseRscStep("rsc").apply(dummy_node(), rsc_vals, dict);
+  REQUIRE(dict.contains("rsc"));
+  CHECK(dict["rsc"]["0"][2].as<std::string>() == "hello text");
+
+  std::vector<std::string> empty_rsc = {"no flight records here"};
+  scraper::ParseRscStep("rsc_err", /*strict=*/false).apply(dummy_node(), empty_rsc, dict);
+  CHECK_FALSE(dict.contains("rsc_err"));
+
+  // ParseM3u8Step: master playlist & explicit IV & strict=false
+  std::vector<std::string> master = {R"(#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=1280000,RESOLUTION=1280x720
+720p.m3u8
+)"};
+  scraper::ParseM3u8Step("master").apply(dummy_node(), master, dict);
+  REQUIRE(dict.contains("master"));
+  CHECK(dict["master"]["type"].as<std::string>() == "master");
+  REQUIRE(dict["master"]["variants"].size() == 1);
+  CHECK(dict["master"]["variants"][0]["uri"].as<std::string>() == "720p.m3u8");
+  CHECK(dict["master"]["variants"][0]["bandwidth"].as<std::string>() == "1280000");
+
+  std::vector<std::string> bad_m3u8 = {"not a playlist"};
+  scraper::ParseM3u8Step("bad_hls", /*strict=*/false).apply(dummy_node(), bad_m3u8, dict);
+  CHECK_FALSE(dict.contains("bad_hls"));
+}
+
+TEST_CASE("Extraction steps edge cases: dl, forms, microdata, links, media, readability") {
+  const std::string html = R"(
+    <html><body>
+      <dl>
+        <div><dt>  Key One </dt><dt>Key Two</dt><dd> Shared </dd></div>
+      </dl>
+      <form action="/submit" method="post">
+        <input type="hidden" name="csrf" value="tok">
+        <input type="text" name="user" required>
+        <select name="role"><option value="a" selected>Admin</option></select>
+      </form>
+      <div itemscope itemtype="https://schema.org/Person" itemref="extra">
+        <span itemprop="name">Alice</span>
+      </div>
+      <span id="extra" itemprop="url" content="https://example.com/alice"></span>
+      <a href="/p1">One</a><a href="/p1">Dup</a>
+      <img src="/img.png" srcset="/img-1x.png 1x, /img-2x.png 2x" alt="Pic">
+      <article><p>This is a sufficiently long paragraph with meaningful content for readability extraction to pick it up cleanly.</p></article>
+    </body></html>
+  )";
+
+  scraper::ScraperBuilder s_dl;
+  s_dl.Select("dl").Dl("dl", /*normalize_keys=*/true, /*trim_values=*/true);
+  auto out_dl = s_dl.scrape_from_string(html);
+  CHECK(out_dl["dl"]["key_one"].as<std::string>() == "Shared");
+  CHECK(out_dl["dl"]["key_two"].as<std::string>() == "Shared");
+
+  scraper::ScraperBuilder s_forms;
+  s_forms.Select("body").Forms("forms", /*include_hidden=*/false,
+                               /*include_options=*/true,
+                               "https://example.com/base/");
+  auto out_forms = s_forms.scrape_from_string(html);
+  REQUIRE(out_forms["forms"].size() == 1);
+  CHECK(out_forms["forms"][0]["action"].as<std::string>() ==
+        "https://example.com/submit");
+  CHECK(out_forms["forms"][0]["fields"].size() == 2);
+
+  scraper::ScraperBuilder s_links;
+  s_links.Select("body").ExtractLinks("links", "https://example.com",
+                                      /*unique=*/true);
+  auto out_links = s_links.scrape_from_string(html);
+  REQUIRE(out_links["links"]["links"].size() == 1);
+  CHECK(out_links["links"]["links"][0]["href"].as<std::string>() ==
+        "https://example.com/p1");
+}

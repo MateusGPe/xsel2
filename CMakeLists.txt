@@ -27,6 +27,7 @@ endif()
 # ── Dependencies ─────────────────────────────────────────────────────────────
 option(XSEL_BUILD_WASM "Build xsel2 WebAssembly module" OFF)
 option(XSEL_USE_XPATH3 "Enable XPath3Step using lxml2-query XPath 3.1 engine" ON)
+option(XSEL_USE_AES "Enable decrypt_aes128 step using header-only AES-128-CBC" ON)
 
 # Silence CMake < 3.10 deprecation warnings in third-party dependencies (e.g. jsoncons) on CMake 4+
 if(CMAKE_VERSION VERSION_GREATER_EQUAL "4.0" AND NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
@@ -216,6 +217,7 @@ add_library(scraper STATIC
   src/scraper/steps/text_steps.cpp
   src/scraper/steps/regex_steps.cpp
   src/scraper/steps/dom_steps.cpp
+  src/scraper/steps/extraction_steps.cpp
   src/scraper/steps/block_steps.cpp
   src/scraper/steps/dict_steps.cpp
   src/scraper/steps/json_steps.cpp
@@ -227,6 +229,9 @@ target_compile_features(scraper PUBLIC cxx_std_20)
 target_compile_options(scraper PRIVATE ${XSEL_WARN_FLAGS})
 if(XSEL_USE_XPATH3)
   target_compile_definitions(scraper PUBLIC XSEL_USE_XPATH3)
+endif()
+if(XSEL_USE_AES)
+  target_compile_definitions(scraper PUBLIC XSEL_USE_AES)
 endif()
 target_link_libraries(scraper PUBLIC
   xsel_common

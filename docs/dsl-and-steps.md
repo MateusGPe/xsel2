@@ -473,6 +473,14 @@ All steps in this section operate in-place on `values` (except `split`, which ex
 | `unescape_html` | `()` | — | Decodes HTML entities to UTF-8 |
 | `parse_srcset` | `(mode="largest")` | — | Picks `"largest"`/`"best"`, `"smallest"`, or `"all"` URLs |
 | `css_url` | `()` | — | Extracts URLs from CSS `url(...)` declarations |
+| `decode_cf_email` | `()` | `cf_decode_email` | Decodes Cloudflare `data-cfemail` / `email-protection#...` hex strings |
+| `rot13` | `()` | — | Applies ASCII ROT13 cipher in place |
+| `reverse_text` | `()` | `str_reverse` | Reverses each string by UTF-8 codepoints |
+| `visible_text` | `()` | — | Extracts visible DOM text, stripping hidden noise and resolving `rtl`/flex `order`/`attr()` |
+| `parse_devalue` | `(objname="", strict=true)` | — | Resolves Nuxt 3 `__NUXT_DATA__` flat-array index payloads into `dict` |
+| `parse_rsc` | `(objname="", strict=true)` | — | Reassembles Next.js App Router Flight (`self.__next_f.push`) into `dict` |
+| `parse_m3u8` | `(objname="", strict=true)` | — | Parses HLS `.m3u8` master/media playlists into `dict` |
+| `decrypt_aes128` | `(key, iv="", encoding="raw", unpad=true)` | — | Decrypts AES-128-CBC values (`XSEL_USE_AES=ON`) |
 
 #### `trim()` / `strip`
 - **Behavior**: Strips leading and trailing ASCII whitespace (`" \t\n\r\f\v"`) from each string in `values`.
@@ -566,6 +574,26 @@ All steps in this section operate in-place on `values` (except `split`, which ex
 #### `css_url()`
 - **Behavior**: Runs a case-insensitive RE2 scan for `url(...)` declarations (double-quoted, single-quoted, or unquoted) across every string in `values` and replaces `values` with all extracted non-empty URLs.
 - **Example**: `$("div.hero") { @style | css_url | first -> "bg_image" }`
+
+#### `decode_cf_email()` / `cf_decode_email`
+- **Behavior**: Decodes Cloudflare email-protection XOR-obfuscated hex strings (either raw `data-cfemail` hex or `/cdn-cgi/l/email-protection#<hex>` URLs) in `values`. Invalid/non-hex inputs are preserved unchanged.
+- **Credits**: [Usama Ejaz](https://usamaejaz.com/cloudflare-email-decoding/)
+- **Example**: `$("a.__cf_email__") { @"data-cfemail" | decode_cf_email -> "email" }`
+
+#### `rot13()` & `reverse_text()` / `str_reverse`
+- **Behavior**: `rot13` rotates ASCII `[A-Za-z]` by 13 positions in-place. `reverse_text` reverses each string in `values` by UTF-8 codepoints (unlike `reverse()`, which reverses the `values` list order).
+- **Example**: `$("span.rtl") { text | reverse_text -> "email" }`
+
+#### `visible_text()`
+- **Behavior**: Extracts visible text from the current DOM node, skipping HTML comments, `<script>`/`<style>`/`<noscript>`/`<template>`, `hidden` attributes, and inline `style` hiding (`display: none`, `visibility: hidden`, `opacity: 0`, `font-size: 0`). Reverses UTF-8 codepoints for `direction: rtl; unicode-bidi: bidi-override`, reorders flex children by inline `order: <int>`, and resolves simple `<style>` `::before`/`::after` `content: attr(...)` rules.
+- **Example**: `$("span.contact") { visible_text -> "contact" }`
+
+#### `parse_devalue(objname="", strict=true)` & `parse_rsc(objname="", strict=true)`
+- **Behavior**: `parse_devalue` resolves Nuxt 3 `__NUXT_DATA__` flat-array index references (including `ShallowReactive`, `Reactive`, `Ref`, `Set`, `Map`, `Date`, `BigInt`, and negative sentinels) into `dict`. `parse_rsc` extracts and concatenates `self.__next_f.push([n, "..."])` chunks (or raw Flight lines), resolves `$` references, and stores the JSON in `dict`.
+- **Example**: `$("script#__NUXT_DATA__") { text | parse_devalue("nuxt") }`
+
+#### `parse_m3u8(objname="", strict=true)` & `decrypt_aes128(key, iv="", encoding="raw", unpad=true)`
+- **Behavior**: `parse_m3u8` parses HLS media/master `.m3u8` playlists into `dict` (`type`, `media_sequence`, `keys`, `segments` with 128-bit `derived_iv` per RFC 8216, and `variants`). `decrypt_aes128` (enabled when `XSEL_USE_AES=ON`) decrypts AES-128-CBC values using 32-char hex `key`/`iv`, `"raw"`/`"base64"`/`"hex"` `encoding`, and optional PKCS#7 unpadding.
 
 ---
 
