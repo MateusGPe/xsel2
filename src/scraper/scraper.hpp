@@ -609,6 +609,54 @@ public:
     return self();
   }
 
+  Derived &Dl(std::string_view key = "", bool normalize_keys = false,
+              bool trim_values = true, bool collapse_single = true,
+              InsertOptions opts = {}) {
+    add_step(std::make_shared<DlStep>(key, normalize_keys, trim_values,
+                                      collapse_single, opts));
+    return self();
+  }
+
+  Derived &Forms(std::string_view key = "", bool include_hidden = true,
+                 bool include_options = true, std::string_view base_url = "",
+                 InsertOptions opts = {}) {
+    add_step(std::make_shared<FormsStep>(key, include_hidden, include_options,
+                                         base_url, opts));
+    return self();
+  }
+
+  Derived &Microdata(std::string_view key = "", bool resolve_urls = false,
+                     std::string_view base_url = "", InsertOptions opts = {}) {
+    add_step(std::make_shared<MicrodataStep>(key, resolve_urls, base_url, opts));
+    return self();
+  }
+
+  Derived &ExtractLinks(std::string_view key = "",
+                        std::string_view base_url = "", bool unique = true,
+                        bool include_rel_links = true,
+                        InsertOptions opts = {}) {
+    add_step(std::make_shared<ExtractLinksStep>(key, base_url, unique,
+                                                include_rel_links, opts));
+    return self();
+  }
+
+  Derived &ExtractMedia(std::string_view key = "",
+                        std::string_view base_url = "", bool parse_srcset = true,
+                        InsertOptions opts = {}) {
+    add_step(std::make_shared<ExtractMediaStep>(key, base_url, parse_srcset,
+                                                opts));
+    return self();
+  }
+
+  Derived &Readability(std::string_view key = "", bool include_html = false,
+                       bool include_headings = true, size_t min_text_len = 25,
+                       InsertOptions opts = {}) {
+    add_step(std::make_shared<ReadabilityStep>(key, include_html,
+                                               include_headings, min_text_len,
+                                               opts));
+    return self();
+  }
+
   Derived &ExtractMeta(std::string_view key = "meta",
                        bool include_json_ld = true, InsertOptions opts = {},
                        bool index_json_ld = false) {

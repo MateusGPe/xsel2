@@ -267,6 +267,12 @@ TEST_CASE("DslParser executes Tier 2 steps", "[dsl][tier2]") {
       | $("head") { extract_meta("meta") }
       | $("#main") { xpath(".//span[@class='sku']/text()") -> "sku" }
       | $("table") { table(key="rows", header=true, normalize_headers=true) }
+      | $("dl.specs") { dl(key="dl_specs", normalize_keys=true) }
+      | $("form#login") { forms(key="login_forms", include_hidden=true, base_url="https://example.com") }
+      | $("body") { microdata(key="micro") }
+      | $("html") { extract_links(key="links_info", base_url="https://example.com") }
+      | $("body") { extract_media(key="media_info", base_url="https://example.com") }
+      | $("html") { readability(key="article", include_headings=true) }
       | $(".pub") { text | parse_date(output="iso", key="published_iso") }
       | $(".word") { text | unicode_normalize("NFD") | strip_accents() -> "plain" }
       | $(".cand") { find_all("li", "text") | fuzzy_filter("Apple", threshold=0.8) -> "matches" }
@@ -282,6 +288,12 @@ TEST_CASE("DslParser executes Tier 2 steps", "[dsl][tier2]") {
       <body>
         <div id="main"><span class="sku">SKU-42</span></div>
         <table><tr><th>Key Name</th><th>Val</th></tr><tr><td>A</td><td>1</td></tr></table>
+        <dl class="specs"><dt>OS Name</dt><dd>Linux</dd><dt>Tags</dt><dd>fast</dd><dd>native</dd></dl>
+        <form id="login" action="/auth" method="post"><input type="hidden" name="t" value="1"/><input type="text" name="user"/></form>
+        <div itemscope itemtype="https://schema.org/Thing"><span itemprop="name">Gadget</span></div>
+        <a href="/next" rel="next">Next</a>
+        <img src="/pic.png" alt="Pic" srcset="/pic-2x.png 2x" />
+        <article><h1>Main Story</h1><p>This is a sufficiently long paragraph with real article content for readability scoring.</p></article>
         <span class="pub">2026-11-19</span>
         <span class="word">São Paulo</span>
         <ul class="cand"><li>Apple</li><li>Apply</li><li>Banana</li></ul>
@@ -293,6 +305,19 @@ TEST_CASE("DslParser executes Tier 2 steps", "[dsl][tier2]") {
   CHECK(res["meta"]["title"].as<std::string>() == "Store");
   CHECK(res["meta"]["author"].as<std::string>() == "Ada");
   CHECK(res["sku"].as<std::string>() == "SKU-42");
+  CHECK(res["dl_specs"]["os_name"].as<std::string>() == "Linux");
+  REQUIRE(res["dl_specs"]["tags"].is_array());
+  CHECK(res["dl_specs"]["tags"].size() == 2);
+  REQUIRE(res["login_forms"].is_array());
+  CHECK(res["login_forms"][0]["action"].as<std::string>() == "https://example.com/auth");
+  CHECK(res["login_forms"][0]["fields"].size() == 2);
+  REQUIRE(res["micro"].is_array());
+  CHECK(res["micro"][0]["name"].as<std::string>() == "Gadget");
+  CHECK(res["links_info"]["pagination"]["next"].as<std::string>() == "https://example.com/next");
+  REQUIRE(res["media_info"].is_array());
+  CHECK(res["media_info"][0]["src"].as<std::string>() == "https://example.com/pic.png");
+  CHECK(res["article"]["title"].as<std::string>() == "Main Story");
+  CHECK(res["article"]["word_count"].as<int64_t>() >= 10);
 
 #ifdef XSEL_USE_XPATH3
   const std::string dsl_xpath3 = R"DSL(

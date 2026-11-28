@@ -260,6 +260,14 @@ public:
              jsoncons::json &dict) override;
 };
 
+namespace detail {
+struct SrcsetCandidate {
+  std::string url;
+  double weight = 1.0;
+};
+std::vector<SrcsetCandidate> parse_srcset_candidates(std::string_view input);
+} // namespace detail
+
 class ParseSrcsetStep final : public Step {
 public:
   explicit ParseSrcsetStep(std::string_view mode = "largest");

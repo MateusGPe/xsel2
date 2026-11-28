@@ -757,10 +757,9 @@ std::string decode_html_entities_str(std::string_view input) {
   return out;
 }
 
-struct SrcsetCandidate {
-  std::string url;
-  double weight = 1.0;
-};
+} // namespace
+
+namespace detail {
 
 std::vector<SrcsetCandidate> parse_srcset_candidates(std::string_view input) {
   std::vector<SrcsetCandidate> candidates;
@@ -821,7 +820,7 @@ std::vector<SrcsetCandidate> parse_srcset_candidates(std::string_view input) {
   return candidates;
 }
 
-} // namespace
+} // namespace detail
 
 void UnescapeHtmlStep::apply(Node, std::vector<std::string> &values,
                              jsoncons::json &) {
@@ -851,7 +850,7 @@ void ParseSrcsetStep::apply(Node, std::vector<std::string> &values,
                             jsoncons::json &) {
   std::vector<std::string> out;
   for (const auto &v : values) {
-    auto candidates = parse_srcset_candidates(v);
+    auto candidates = detail::parse_srcset_candidates(v);
     if (candidates.empty()) {
       continue;
     }
@@ -862,14 +861,16 @@ void ParseSrcsetStep::apply(Node, std::vector<std::string> &values,
     } else if (mode_ == Mode::Largest) {
       auto best = std::max_element(
           candidates.begin(), candidates.end(),
-          [](const SrcsetCandidate &a, const SrcsetCandidate &b) {
+          [](const detail::SrcsetCandidate &a,
+             const detail::SrcsetCandidate &b) {
             return a.weight < b.weight;
           });
       out.push_back(std::move(best->url));
     } else {
       auto best = std::min_element(
           candidates.begin(), candidates.end(),
-          [](const SrcsetCandidate &a, const SrcsetCandidate &b) {
+          [](const detail::SrcsetCandidate &a,
+             const detail::SrcsetCandidate &b) {
             return a.weight < b.weight;
           });
       out.push_back(std::move(best->url));
