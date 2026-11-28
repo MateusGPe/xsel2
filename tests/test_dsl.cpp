@@ -1,6 +1,8 @@
 #include "scraper/dsl_parser.hpp"
 #include "scraper/dsl/value.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -868,4 +870,137 @@ TEST_CASE("DSL metadata standards steps and format_metadata post-processor",
   CHECK(out["coins"][0]["title"].as<std::string>() == "COinS Title");
   CHECK(out["citation"]["title"].as<std::string>() == "Paper Title");
   CHECK(out["citation"]["doi"].as<std::string>() == "10.1000/dsl");
+}
+
+TEST_CASE("Lexer tokenizes literals, tracks positions, and reports bad input",
+          "[dsl][lexer][edge]") {
+  using scraper::dsl::Lexer;
+  using scraper::dsl::Token;
+  Lexer lx("let x = 12;\n# comment\n// other\n  y := 1.5e3 -> \"s\\\"q\" /* c */ true null");
+  const Token::Type expected[] = {
+      Token::Type::LET,   Token::Type::IDENTIFIER, Token::Type::ASSIGN,
+      Token::Type::NUMBER, Token::Type::SEMICOLON, Token::Type::IDENTIFIER,
+      Token::Type::COLON_ASSIGN, Token::Type::FLOAT, Token::Type::ARROW,
+      Token::Type::STRING, Token::Type::BOOL, Token::Type::NULL_LIT,
+      Token::Type::END_OF_FILE};
+  for (const auto want : expected) {
+    const Token t = lx.next_token();
+    REQUIRE(t.type == want);
+    if (want == Token::Type::NUMBER) CHECK(t.value == "12");
+    if (want == Token::Type::FLOAT) CHECK(t.value == "1.5e3");
+    if (want == Token::Type::STRING) CHECK(t.value == "s\"q");
+    if (want == Token::Type::IDENTIFIER && t.value == "y") {
+      CHECK(t.line == 4);
+      CHECK(t.column == 3);
+    }
+  }
+  // EOF is sticky
+  CHECK(lx.next_token().type == Token::Type::END_OF_FILE);
+
+  Lexer unterminated("\"abc");
+  CHECK_THROWS_AS((void)unterminated.next_token(), std::runtime_error);
+  Lexer bad_char("`");
+  CHECK_THROWS_AS((void)bad_char.next_token(), std::runtime_error);
+  Lexer comment_only("/* never closed");
+  CHECK_NOTHROW((void)comment_only.next_token());
+  Lexer empty("");
+  CHECK(empty.next_token().type == Token::Type::END_OF_FILE);
+}
+
+TEST_CASE("DslParser handles empty sources and structural errors",
+          "[dsl][edge]") {
+  scraper::dsl::DslParser parser;
+  CHECK(parser.parse("").empty());
+  CHECK(parser.parse("# only a comment\n// and another\n").empty());
+
+  const char *bad_sources[] = {
+      R"(s = Scraper(;)",                                  // unbalanced paren
+      R"(s = Scraper().select("a";)",                      // unbalanced call
+      R"(let = 5;)",                                       // let w/o name
+      R"(let x;)",                                         // let w/o value
+      R"(= Scraper();)",                                   // no name
+      R"(s = Scraper().;)",                                // dangling dot
+      R"(s = Scraper().select([1, 2);)",                   // unbalanced list
+      R"(s = Scraper() | $("h1") { text | trim( };)",      // unbalanced in block
+      R"(s = Scraper() | $("h1") { text )",                // unclosed block
+  };
+  for (const char *src : bad_sources) {
+    INFO("source: " << src);
+    CHECK_THROWS_AS(parser.parse(src), std::runtime_error);
+  }
+}
+
+TEST_CASE("DslParser rejects incomplete statements and trailing junk",
+          "[dsl][edge]") {
+  scraper::dsl::DslParser parser;
+  CHECK_NOTHROW(parser.parse(R"(s = Scraper())"));
+  for (const char *bad : {R"(s = ;)",
+                          R"(s = Scraper().select("a", "b") extra;)"}) {
+    INFO("source: " << bad);
+    CHECK_THROWS_AS(parser.parse(bad), std::runtime_error);
+  }
+}
+
+TEST_CASE("DslParser parse_file reads files and rejects directories and corrupt content",
+          "[dsl][edge]") {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "xsel_dsl_parse_file_test";
+  fs::create_directories(dir);
+  const fs::path good = dir / "good.dsl";
+  const fs::path bad = dir / "bad.dsl";
+  const fs::path empty = dir / "empty.dsl";
+  { std::ofstream(good) << R"(t := Scraper().select("h1").text().set("title");)"; }
+  { std::ofstream(bad, std::ios::binary) << std::string("s = \xFF\xFE\x00 Scraper();", 17); }
+  { std::ofstream touch(empty); }
+
+  scraper::dsl::DslParser parser;
+  auto scrapers = parser.parse_file(good.string());
+  REQUIRE(scrapers.contains("t"));
+  const auto out = scrapers["t"].scrape_from_string("<h1>Hi</h1>");
+  CHECK(out["title"].as<std::string>() == "Hi");
+
+  CHECK(parser.parse_file(empty.string()).empty());
+  CHECK_THROWS_AS(parser.parse_file(bad.string()), std::runtime_error);
+  CHECK_THROWS_AS(parser.parse_file(dir.string()), std::runtime_error);
+
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+
+TEST_CASE("DSL step registry rejects bad arities, types, and unknown enums",
+          "[dsl][registry][edge]") {
+  scraper::dsl::DslParser parser;
+  const char *bad_sources[] = {
+      R"(s = Scraper().select();)",
+      R"(s = Scraper().select(1, 2, 3, 4, 5, 6, 7, 8);)",
+      R"(s = Scraper().find(".a", Value.Bogus);)",
+      R"(s = Scraper().find(".a", "nope");)",
+      R"(s = Scraper().first("x");)",
+      R"(s = Scraper().first(-1);)",
+      R"(s = Scraper().set();)",
+      R"(s = Scraper().set(1);)",
+      R"(s = Scraper().merge_keys("a", "b");)",
+      R"(s = Scraper().regex_replace("a");)",
+      R"(s = Scraper().rename_keys(["a", "b", "c"]);)",
+      R"(s = Scraper().unknown_step();)",
+  };
+  for (const char *src : bad_sources) {
+    INFO("source: " << src);
+    CHECK_THROWS_AS(parser.parse(src), std::runtime_error);
+  }
+}
+
+TEST_CASE("DslParser rejects undefined variables and keeps variables per parser",
+          "[dsl][edge]") {
+  scraper::dsl::DslParser defined;
+  auto first = defined.parse(R"(let a = "h1"; s := Scraper().select(a).text().set("t");)");
+  REQUIRE(first.contains("s"));
+  const auto ok = first.at("s").scrape_from_string("<h1>x</h1>");
+  REQUIRE(ok.contains("t"));
+  CHECK(ok["t"].as<std::string>() == "x");
+
+  // A fresh parser has no variable `a`; using `a` must throw instead of silently matching nothing.
+  scraper::dsl::DslParser fresh;
+  CHECK_THROWS_AS(fresh.parse(R"(s := Scraper().select(a).text().set("t");)"),
+                  std::runtime_error);
 }

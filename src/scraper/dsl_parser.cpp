@@ -3,6 +3,7 @@
 #include "scraper/dsl/step_registry.hpp"
 #include <charconv>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -299,6 +300,8 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
         DslValue attr_name = parse_arg(depth + 1);
         if (attr_name.is_list()) {
           builder.AttrFallback(as_str_list(attr_name));
+        } else if (attr_name.is_identifier()) {
+          builder.Attr(attr_name.get_identifier());
         } else {
           builder.Attr(as_str(attr_name));
         }
@@ -422,7 +425,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
 
     if (method == "use") {
       const std::string pipe_name =
-          as_str(require_arg(args, 0, "name", method));
+          as_enum_str(require_arg(args, 0, "name", method));
       validate_args_consumed(args, method);
       const auto it = pipes_.find(pipe_name);
       if (it == pipes_.end()) {
@@ -436,7 +439,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
 
     if (method == "include") {
       const std::string scraper_name =
-          as_str(require_arg(args, 0, "scraper", method));
+          as_enum_str(require_arg(args, 0, "scraper", method));
       validate_args_consumed(args, method);
       const auto it = scrapers_.find(scraper_name);
       if (it == scrapers_.end()) {
@@ -518,13 +521,20 @@ DslParser::parse(const std::string &dsl_source) {
           current_.type == Token::Type::COLON ||
           current_.type == Token::Type::COLON_ASSIGN) {
         advance_token();
+      } else {
+        throw std::runtime_error(
+            "Expected '=', ':', or ':=' after scraper name '" + name +
+            "' at line " + std::to_string(current_.line));
       }
-      if (current_.type == Token::Type::IDENTIFIER &&
-          (current_.value == "Scraper" || current_.value == "ScraperPy")) {
-        advance_token();
-        if (current_.type == Token::Type::LPAREN) {
-          (void)parse_arg_list();
-        }
+      if (current_.type != Token::Type::IDENTIFIER ||
+          (current_.value != "Scraper" && current_.value != "ScraperPy")) {
+        throw std::runtime_error("Expected 'Scraper()' or 'ScraperPy()' at line " +
+                                 std::to_string(current_.line) + ", got '" +
+                                 current_.value + "'");
+      }
+      advance_token();
+      if (current_.type == Token::Type::LPAREN) {
+        (void)parse_arg_list();
       }
       ScraperBuilder builder;
       parse_chain(builder);
@@ -547,6 +557,11 @@ DslParser::parse(const std::string &dsl_source) {
 
 absl::flat_hash_map<std::string, ScraperBuilder>
 DslParser::parse_file(const std::string &filepath) {
+  std::error_code ec;
+  if (std::filesystem::is_directory(filepath, ec)) {
+    throw std::runtime_error("Failed to open DSL file (path is a directory): " +
+                             filepath);
+  }
   std::ifstream file(filepath);
   if (!file.is_open()) {
     throw std::runtime_error("Failed to open DSL file: " + filepath);

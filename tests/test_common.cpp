@@ -380,3 +380,74 @@ TEST_CASE("append_utf8_codepoint encodes valid and rejects invalid codepoints",
   CHECK_FALSE(xsel::common::append_utf8_codepoint(0xD800, out));
   CHECK_FALSE(xsel::common::append_utf8_codepoint(0x110000, out));
 }
+
+TEST_CASE("utf8_iterate rejects invalid sequences instead of reading out of bounds",
+          "[common][utf][edge]") {
+  struct Case { std::string bytes; const char *what; };
+  const Case cases[] = {
+      {std::string("\xC0\xAF", 2), "overlong 2-byte"},
+      {std::string("\xE0\x80\xAF", 3), "overlong 3-byte"},
+      {std::string("\xED\xA0\x80", 3), "UTF-16 surrogate"},
+      {std::string("\xF4\x90\x80\x80", 4), "above U+10FFFF"},
+      {std::string("\xE2\x82", 2), "truncated 3-byte"},
+      {std::string("\xF0\x9F\x98", 3), "truncated 4-byte"},
+      {std::string("\x80", 1), "stray continuation"},
+      {std::string("\xFF", 1), "invalid lead byte"},
+  };
+  for (const auto &c : cases) {
+    INFO(c.what);
+    int32_t cp = 0x7FFF;
+    // Exact-size heap copy lets ASan flag any over-read.
+    std::vector<char> buf(c.bytes.begin(), c.bytes.end());
+    const char *next = utf8_iterate(buf.data(), buf.size(), &cp);
+    CHECK(next == nullptr);
+    CHECK(utf8_check_string(buf.data(), buf.size()) == 0);
+  }
+}
+
+TEST_CASE("fuzzy functions treat invalid UTF-8 bytes as individual code points",
+          "[common][fuzzy][edge]") {
+  const std::string bad("ab\xFF\xFE", 4);
+  const auto cps = xsel::common::decode_codepoints(bad);
+  REQUIRE(cps.size() == 4);
+  CHECK(cps[0] == 'a');
+  CHECK(cps[2] == 0xFF);
+  CHECK(cps[3] == 0xFE);
+  CHECK(xsel::common::levenshtein_distance(bad, bad) == 0);
+  CHECK(xsel::common::levenshtein_distance(bad, "ab") == 2);
+  CHECK(xsel::common::jaro_winkler_similarity(bad, bad) == 1.0);
+  CHECK(xsel::common::levenshtein_similarity("", "") == 1.0);
+  CHECK(xsel::common::jaro_winkler_similarity("", "x") == 0.0);
+  CHECK(xsel::common::levenshtein_distance("ABC", "abc", true) == 3);
+  CHECK(xsel::common::levenshtein_distance("ABC", "abc", false) == 0);
+}
+
+TEST_CASE("parse_double rejects malformed numeric text", "[common][number][edge]") {
+  double out = 123.0;
+  for (const char *s : {"", "-", ".", "e5", "1e", "1e+", "nan", "inf", "-inf",
+                        "1e999", " 1", "1 ", "0x10", "1,5", "--1"}) {
+    INFO("input='" << s << "'");
+    CHECK_FALSE(xsel::common::parse_double(s, out));
+  }
+  CHECK(out == 123.0); // untouched on failure
+  REQUIRE(xsel::common::parse_double("-0.5e1", out));
+  CHECK(out == -5.0);
+}
+
+TEST_CASE("hex helpers reject odd length, non-hex digits, and short input",
+          "[common][hex][edge]") {
+  std::string out = "stale";
+  CHECK_FALSE(xsel::common::hex_decode("abc", out));
+  CHECK_FALSE(xsel::common::hex_decode("zz", out));
+  CHECK(out.empty()); // failed decodes clear the output
+  out = "stale";
+  CHECK(xsel::common::hex_decode("0x", out, true)); // prefix only -> empty payload
+  CHECK(out.empty());
+  CHECK(xsel::common::parse_hex_4("12", 0) == -1);
+  CHECK(xsel::common::parse_hex_4("1234", 1) == -1);
+  CHECK(xsel::common::parse_hex_4("1234", 100) == -1);
+  CHECK(xsel::common::parse_hex_4("00FF", 0) == 0xFF);
+  const std::vector<uint8_t> bytes{0x00, 0x0F, 0xA5, 0xFF};
+  CHECK(xsel::common::bytes_to_hex(bytes) == "000fa5ff");
+  CHECK(xsel::common::bytes_to_hex({}).empty());
+}

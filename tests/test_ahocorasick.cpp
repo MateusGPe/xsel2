@@ -2,6 +2,8 @@
 
 #include "common/ahocorasick.hpp"
 
+#include <cstdint>
+#include <stdexcept>
 #include <string>
 
 TEST_CASE("AhoCorasick basic AddPattern, Find, and FindAny", "[ahocorasick]") {
@@ -189,4 +191,70 @@ TEST_CASE("AhoCorasick handles overlapping prefix/suffix chains and embedded NUL
   CHECK(nul_matches[0].pattern_id == id_nul);
   CHECK(nul_matches[0].start == 2u);
   CHECK(nul_matches[0].length == 3u);
+}
+
+TEST_CASE("AhoCorasick searching before Compile or after Clear throws logic_error",
+          "[ahocorasick][edge]") {
+  AhoCorasick ac;
+  REQUIRE(ac.AddPattern("abc") == 0u);
+  AhoCorasick::MatchList matches;
+  CHECK_THROWS_AS(ac.Find("abc", matches), std::logic_error);
+  CHECK_THROWS_AS(ac.FindAny("abc", matches), std::logic_error);
+  CHECK_THROWS_AS(ac.HasAnyPattern("abc"), std::logic_error);
+  CHECK(matches.empty());
+
+  ac.Compile();
+  REQUIRE(ac.Find("abc", matches));
+  CHECK(matches.size() == 1u);
+
+  ac.Clear();
+  CHECK_THROWS_AS(ac.Find("abc", matches), std::logic_error);
+}
+
+TEST_CASE("AhoCorasick reports every overlapping occurrence of one pattern",
+          "[ahocorasick][edge]") {
+  AhoCorasick ac;
+  const uint32_t id = ac.AddPattern("aa");
+  ac.Compile();
+
+  AhoCorasick::MatchList matches;
+  REQUIRE(ac.Find("aaaa", matches));
+  REQUIRE(matches.size() == 3u);
+  for (size_t i = 0; i < matches.size(); ++i) {
+    CHECK(matches[i].pattern_id == id);
+    CHECK(matches[i].start == i);
+    CHECK(matches[i].length == 2u);
+  }
+}
+
+TEST_CASE("AhoCorasick returns no matches for empty or non-matching haystacks",
+          "[ahocorasick][edge]") {
+  AhoCorasick ac;
+  ac.AddPattern("needle");
+  ac.Compile();
+
+  AhoCorasick::MatchList matches;
+  CHECK_FALSE(ac.Find("", matches));
+  CHECK(matches.empty());
+  CHECK_FALSE(ac.Find("needl", matches));
+  CHECK(matches.empty());
+  CHECK_FALSE(ac.FindAny("haystack without it", matches));
+  CHECK(matches.empty());
+  CHECK_FALSE(ac.HasAnyPattern("needl"));
+}
+
+TEST_CASE("AhoCorasick matches raw non-UTF-8 byte patterns",
+          "[ahocorasick][edge]") {
+  AhoCorasick ac;
+  const std::string bad_pat("\xFF\xFE\x80", 3);
+  const uint32_t id = ac.AddPattern(bad_pat);
+  ac.Compile();
+
+  const std::string hay = std::string("ok") + bad_pat + "\xC3";
+  AhoCorasick::MatchList matches;
+  REQUIRE(ac.Find(hay, matches));
+  REQUIRE(matches.size() == 1u);
+  CHECK(matches[0].pattern_id == id);
+  CHECK(matches[0].start == 2u);
+  CHECK(matches[0].length == 3u);
 }

@@ -179,6 +179,36 @@ std::optional<std::string> extract_number_string(std::string_view input,
     digits_out.pop_back();
   }
 
+  bool has_exponent = false;
+  if (allow_float && i < trimmed.size() &&
+      (trimmed[i] == 'e' || trimmed[i] == 'E')) {
+    size_t exp_pos = i + 1;
+    if (exp_pos < trimmed.size() &&
+        (trimmed[exp_pos] == '+' || trimmed[exp_pos] == '-')) {
+      ++exp_pos;
+    }
+    if (exp_pos < trimmed.size() && is_digit_char(trimmed[exp_pos])) {
+      has_exponent = true;
+      digits_out.push_back('e');
+      if (trimmed[i + 1] == '+' || trimmed[i + 1] == '-') {
+        digits_out.push_back(trimmed[i + 1]);
+      }
+      while (exp_pos < trimmed.size() && is_digit_char(trimmed[exp_pos])) {
+        digits_out.push_back(trimmed[exp_pos]);
+        ++exp_pos;
+      }
+      i = exp_pos;
+    }
+  }
+
+  if (has_exponent) {
+    double exp_val = 0.0;
+    if (!xsel::common::parse_double(digits_out, exp_val) ||
+        !std::isfinite(exp_val)) {
+      return std::nullopt;
+    }
+  }
+
   double compact_mult = 1.0;
   size_t paren_search_start = i;
   if (compact) {
@@ -218,6 +248,9 @@ std::optional<std::string> extract_number_string(std::string_view input,
     double val = 0.0;
     if (xsel::common::parse_double(digits_out, val)) {
       val *= compact_mult;
+      if (!std::isfinite(val)) {
+        return std::nullopt;
+      }
       if (is_neg) {
         val = -val;
       }

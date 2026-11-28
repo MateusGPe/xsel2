@@ -1,5 +1,6 @@
 #include "common/json_utils.hpp"
 #include "digger/digger.hpp"
+#include "scraper/dsl_parser.hpp"
 #include "scraper/scraper.hpp"
 #include "scraper/steps/block_steps.hpp"
 #include "scraper/steps/dict_steps.hpp"
@@ -1654,8 +1655,6 @@ TEST_CASE("DecryptAes128Step decrypts NIST SP 800-38A F.2.2 vector") {
 TEST_CASE("DecryptAes128Step handles base64, raw, and error cases") {
   jsoncons::json dict = jsoncons::json::object();
   // Base64 of NIST SP 800-38A F.2.2 ciphertext
-  std::vector<std::string> b64_vals = {"dkmrrIEZskbomO6bEukZfQ=="};
-  // Note: verify base64 decode & error paths
   CHECK_THROWS_AS(scraper::DecryptAes128Step("short", "", "hex"),
                   std::invalid_argument);
   CHECK_THROWS_AS(
@@ -2323,4 +2322,140 @@ TEST_CASE("FormatMetadataStep post-processes metadata into spec/common/domain pr
     CHECK(d["rob"]["directives"]["noindex"].as<bool>() == true);
     CHECK(d["rob"]["directives"]["noai"].as<bool>() == true);
   }
+}
+
+namespace {
+
+// Runs a one-step DSL pipeline over `<p>value</p>` and returns the JSON result.
+jsoncons::json run_pipeline(const std::string &step_dsl, const std::string &value) {
+  scraper::dsl::DslParser parser;
+  auto scrapers = parser.parse("s = Scraper() | $(\"p\") { text | " + step_dsl +
+                               " -> \"out\" };");
+  return scrapers.at("s").scrape_from_string("<p>" + value + "</p>");
+}
+
+} // namespace
+
+TEST_CASE("regex steps reject invalid RE2 patterns at construction", "[steps][regex][edge]") {
+  scraper::dsl::DslParser parser;
+  for (const char *pat : {"(", "[a-", "a{2,1}", "\\\\1", "*a"}) {
+    INFO("pattern=" << pat);
+    const std::string src = std::string("s = Scraper() | $(\"p\") { text | regex_replace(\"") +
+                            pat + "\", \"x\") };";
+    CHECK_THROWS_AS(parser.parse(src), std::exception);
+  }
+  CHECK_THROWS_AS(parser.parse(R"(s = Scraper() | $("p") { text | regex_extract("(") };)"),
+                  std::exception);
+  CHECK_THROWS_AS(parser.parse(R"(s = Scraper() | $("p") { text | regex_filter("[") };)"),
+                  std::exception);
+}
+
+TEST_CASE("regex steps: group bounds, no match, empty match, and invalid UTF-8",
+          "[steps][regex][edge]") {
+  CHECK(run_pipeline(R"x(regex_extract("(\\d+)-(\\d+)", 2))x", "10-20")["out"].as<std::string>() == "20");
+  CHECK(run_pipeline(R"x(regex_replace("a*", "-"))x", "baac")["out"].as<std::string>() ==
+        "-b-c-");
+  // No match: replace is identity
+  CHECK(run_pipeline(R"x(regex_replace("z+", "-"))x", "abc")["out"].as<std::string>() == "abc");
+  // Non-UTF-8 input must not crash RE2 matching
+  CHECK_NOTHROW((void)run_pipeline(R"x(regex_replace("\\w+", "x"))x", "\xFF\xFE ok \xC3"));
+}
+
+TEST_CASE("url steps: relative resolution, odd bases, and malformed URLs",
+          "[steps][url][edge]") {
+  const auto join = [](const std::string &rel) {
+    scraper::dsl::DslParser parser;
+    auto s = parser.parse("s = Scraper() | $(\"p\") { text | resolve_url(\"https://ex.test/a/b/c\") -> \"u\" };");
+    return s.at("s").scrape_from_string("<p>" + rel + "</p>");
+  };
+  CHECK(join("../x")["u"].as<std::string>() == "https://ex.test/a/x");
+  CHECK(join("/root")["u"].as<std::string>() == "https://ex.test/root");
+  CHECK(join("//cdn.test/y")["u"].as<std::string>() == "https://cdn.test/y");
+  CHECK(join("https://abs.test/z")["u"].as<std::string>() == "https://abs.test/z");
+  CHECK(join("?q=1")["u"].as<std::string>() == "https://ex.test/a/b/c?q=1");
+  CHECK(join("#frag")["u"].as<std::string>() == "https://ex.test/a/b/c#frag");
+  // Unparseable or non-hierarchical inputs pass through unchanged.
+  CHECK(join("http://[::1")["u"].as<std::string>() == "http://[::1");
+  CHECK(join("javascript:void(0)")["u"].as<std::string>() == "javascript:void(0)");
+  CHECK_NOTHROW((void)join("\xFF\xFE"));
+}
+
+TEST_CASE("type steps: parse_number normalises valid text and drops unparseable values",
+          "[steps][type][edge]") {
+  const auto r1 = run_pipeline("parse_number()", "1,234.50");
+  REQUIRE(r1.contains("out"));
+  CHECK(r1["out"].as<std::string>() == "1234.50");
+  CHECK(run_pipeline("parse_number()", "-7")["out"].as<std::string>() == "-7");
+
+  for (const char *bad : {"", "abc", "--", "NaN", "1e999999"}) {
+    INFO("input='" << bad << "'");
+    CHECK(run_pipeline("parse_number()", bad) == jsoncons::json::object());
+  }
+}
+
+TEST_CASE("type steps: parse_date emits ISO-8601 and drops impossible dates",
+          "[steps][type][date][edge]") {
+  const auto iso = [](const std::string &v) {
+    return run_pipeline("parse_date(\"%Y-%m-%d\", output=\"iso\")", v);
+  };
+  CHECK(iso("2024-02-29")["out"].as<std::string>() == "2024-02-29T00:00:00Z");
+  // Non-leap-year Feb 29, month 13, month 0, garbage and empty input yield no
+  // value (and in particular are not rolled over to a neighbouring date).
+  for (const char *bad : {"2023-02-29", "2024-13-01", "2024-00-10", "not a date", ""}) {
+    INFO("date='" << bad << "'");
+    CHECK(iso(bad) == jsoncons::json::object());
+  }
+}
+
+TEST_CASE("json steps: malformed JSON fails under ThrowOnError",
+          "[steps][json][edge]") {
+  scraper::dsl::DslParser parser;
+  auto s = parser.parse(R"(s = Scraper() | $("p") { text | json_parse() -> "j" };)");
+  auto &sc = s.at("s");
+  sc.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+  CHECK_THROWS_AS((void)sc.scrape_from_string("<p>{bad</p>"), std::exception);
+  CHECK_THROWS_AS((void)sc.scrape_from_string("<p>[1,2,</p>"), std::exception);
+  // A parsed object result is merged into the top-level dict.
+  const auto good = sc.scrape_from_string(R"(<p>{"a":[1,2]}</p>)");
+  REQUIRE(good.contains("a"));
+  REQUIRE(good["a"].is_array());
+  CHECK(good["a"][1].as<int>() == 2);
+}
+
+TEST_CASE("block steps: unclosed, nested, and string-embedded delimiters",
+          "[steps][block][edge]") {
+  scraper::dsl::DslParser parser;
+  auto s = parser.parse(R"(s = Scraper() | $("script") { text | js_block("cfg") -> "c" };)");
+  auto &sc = s.at("s");
+  const auto nested = sc.scrape_from_string(
+      R"(<script>var cfg = {a: {b: "}"}, c: [1, {d: 2}]};</script>)");
+  // js_block returns the raw balanced block text; the "}" inside the string
+  // literal must not terminate it early.
+  REQUIRE(nested.contains("c"));
+  CHECK(nested["c"].as<std::string>() == R"({a: {b: "}"}, c: [1, {d: 2}]})");
+
+  CHECK_NOTHROW((void)sc.scrape_from_string("<script>var cfg = {a: {b: </script>"));
+  CHECK_NOTHROW((void)sc.scrape_from_string("<script></script>"));
+  CHECK_NOTHROW((void)sc.scrape_from_string("<script>var cfg = </script>"));
+}
+
+TEST_CASE("metadata steps tolerate empty and malformed documents", "[steps][metadata][edge]") {
+  for (const char *step : {"extract_meta()", "microdata()", "extract_links()"}) {
+    INFO("step=" << step);
+    scraper::dsl::DslParser parser;
+    auto s = parser.parse(std::string("s = Scraper() | $(\"body\") { html | ") + step + " -> \"m\" };");
+    auto &sc = s.at("s");
+    CHECK_NOTHROW((void)sc.scrape_from_string(""));
+    CHECK_NOTHROW((void)sc.scrape_from_string("<body><meta itemprop=></body>"));
+    CHECK_NOTHROW((void)sc.scrape_from_string("<body><a href='http://[bad'>x</a></body>"));
+  }
+}
+
+TEST_CASE("dict steps tolerate missing keys and non-object inputs", "[steps][dict][edge]") {
+  scraper::ScraperBuilder sb;
+  sb.Select("p").Text().Set("v").RenameKeys({{"missing", "other"}}).OmitKeys({"nope"});
+  const auto out = sb.scrape_from_string("<p>x</p>");
+  CHECK(out["v"].as<std::string>() == "x");
+  CHECK(out.size() == 1);
+  CHECK_NOTHROW((void)sb.scrape_from_string(""));
 }

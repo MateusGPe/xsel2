@@ -81,6 +81,10 @@ std::string read_stream(std::istream &in) {
 }
 
 std::string read_file_strict(const std::string &path) {
+  std::error_code ec;
+  if (fs::is_directory(path, ec)) {
+    throw std::runtime_error("Path is a directory, not a file: " + path);
+  }
   std::ifstream ifs{path};
   if (!ifs.is_open()) {
     throw std::runtime_error("Cannot open file: " + path);

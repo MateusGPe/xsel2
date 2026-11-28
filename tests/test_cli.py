@@ -288,3 +288,95 @@ def test_product_dsl_runs_via_cli():
     assert parsed["product"]["title"] == "Widget"
     assert parsed["product"]["price"] == "19.99"
     assert parsed["product"]["currency"] == "USD"
+
+
+# ── Additional edge cases: stdin, bad DSL/selectors, threading ───────────────
+
+def test_empty_stdin_yields_no_matches():
+    res = run_cli(["-s", "h1", "-c"], stdin_text="")
+    assert res.returncode == 0
+    assert json.loads(res.stdout) == {"matches": {}} or json.loads(res.stdout) == {}
+
+
+def test_malformed_html_on_stdin_does_not_crash():
+    res = run_cli(["-s", "p", "-c"], stdin_text="<div><p>unclosed <b>bold")
+    assert res.returncode == 0
+    assert "unclosed" in res.stdout
+
+
+def test_large_stdin_pipe(tmp_path):
+    body = "".join(f"<li>{i}</li>" for i in range(50000))
+    res = run_cli(["-s", "li", "-c"], stdin_text=f"<ul>{body}</ul>")
+    assert res.returncode == 0
+    assert res.stdout.strip()
+
+
+def test_invalid_selector_reports_error():
+    res = run_cli(["-s", "div[", "--html", "<div></div>"])
+    assert res.returncode == 1
+    assert res.stderr.strip() != ""
+
+
+def test_missing_dsl_file_and_syntax_error(tmp_path):
+    res = run_cli(["-d", str(tmp_path / "nope.dsl"), "--html", "<p>x</p>"])
+    assert res.returncode == 1
+    assert res.stderr.strip() != ""
+
+    bad = tmp_path / "bad.dsl"
+    bad.write_text('s = Scraper().select("unterminated);\n', encoding="utf-8")
+    res = run_cli(["-d", str(bad), "--html", "<p>x</p>"])
+    assert res.returncode == 1
+    assert res.stderr.strip() != ""
+
+    unknown = tmp_path / "unknown.dsl"
+    unknown.write_text("s = Scraper().no_such_step();\n", encoding="utf-8")
+    res = run_cli(["-d", str(unknown), "--html", "<p>x</p>"])
+    assert res.returncode == 1
+    assert res.stderr.strip() != ""
+
+
+def test_batch_all_files_missing_with_threads(tmp_path):
+    files = [str(tmp_path / f"missing_{i}.html") for i in range(8)]
+    res = run_cli(["-s", "h1", "--batch", *files, "-j", "4", "--json-array", "-c"])
+    assert res.returncode == 1
+    arr = json.loads(res.stdout)
+    assert [item["file"] for item in arr] == files
+    assert all("Cannot open file" in item["error"] for item in arr)
+
+
+def test_batch_threads_zero_and_more_threads_than_files(tmp_path):
+    files = []
+    for i in range(3):
+        p = tmp_path / f"d{i}.html"
+        p.write_text(f"<h1>{i}</h1>", encoding="utf-8")
+        files.append(str(p))
+    for threads in ("0", "16"):
+        res = run_cli(["-s", "h1", "--batch", *files, "-j", threads, "--json-array", "-c"])
+        assert res.returncode == 0, res.stderr
+        arr = json.loads(res.stdout)
+        assert [item["file"] for item in arr] == files
+        assert [item["result"]["matches"]["text"] for item in arr] == ["0", "1", "2"]
+
+
+def test_batch_mixed_corrupt_and_valid_files_threaded(tmp_path):
+    good = tmp_path / "good.html"
+    good.write_text("<h1>OK</h1>", encoding="utf-8")
+    binary = tmp_path / "binary.html"
+    binary.write_bytes(b"\xff\xfe\x00<h1>\xc3</h1>\x00")
+    empty = tmp_path / "empty.html"
+    empty.write_bytes(b"")
+    files = [str(good), str(binary), str(empty), str(good)]
+    res = run_cli(["-s", "h1", "--batch", *files, "-j", "3", "--json-array", "-c"])
+    assert res.returncode == 0, res.stderr
+    arr = json.loads(res.stdout)
+    assert [item["file"] for item in arr] == files
+    assert arr[0]["result"] == {"matches": {"text": "OK"}}
+    assert arr[3]["result"] == {"matches": {"text": "OK"}}
+
+
+def test_batch_directory_argument_is_reported_as_error(tmp_path):
+    res = run_cli(["-s", "h1", "--batch", str(tmp_path), "--ndjson"])
+    assert res.returncode == 1
+    line = json.loads(res.stdout.strip().splitlines()[0])
+    assert line["file"] == str(tmp_path)
+    assert "error" in line

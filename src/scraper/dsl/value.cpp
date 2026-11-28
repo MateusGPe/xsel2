@@ -62,7 +62,8 @@ std::string as_str(const DslValue &v) {
     return v.get_string();
   }
   if (v.is_identifier()) {
-    return v.get_identifier();
+    throw std::runtime_error("Undefined DSL variable or unexpected identifier: '" +
+                             v.get_identifier() + "'");
   }
   if (v.is_int()) {
     return std::to_string(v.get_int());
@@ -78,7 +79,17 @@ std::string as_str(const DslValue &v) {
   if (v.is_null()) {
     return "null";
   }
-  throw std::runtime_error("Expected scalar string/identifier in DSL");
+  throw std::runtime_error("Expected scalar string in DSL");
+}
+
+std::string as_enum_str(const DslValue &v) {
+  if (v.is_string()) {
+    return v.get_string();
+  }
+  if (v.is_identifier()) {
+    return v.get_identifier();
+  }
+  throw std::runtime_error("Expected enum identifier or string in DSL");
 }
 
 bool as_bool(const DslValue &v) {

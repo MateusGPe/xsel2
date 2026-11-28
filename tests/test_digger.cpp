@@ -141,7 +141,7 @@ TEST_CASE("digger handles malformed numbers, empty inputs, and unbalanced bracke
 
   // Unbalanced closing bracket at root should not crash
   const auto unbal = digger::parse_object("} ] {a: 1}", true);
-  CHECK((unbal.is_null() || unbal.is_object()));
+  CHECK(unbal.is_null());
 
   // Surrogate codepoints in \u{...} or unpaired \uD800 produce valid UTF-8 (U+FFFD)
   const auto sur = digger::parse_object(R"({a: "\u{D800}", b: "\uD800"})", true);
@@ -211,4 +211,72 @@ TEST_CASE("Hardening: digger does not execute quoted 'JSON.parse' and allows lea
   REQUIRE(leading_zeros.is_object());
   CHECK(leading_zeros["a"].as<std::string>() == "A");
   CHECK(leading_zeros["huge"].as<std::string>() == "\xEF\xBF\xBD");
+}
+
+TEST_CASE("digger parses an embedded <script> assignment with concatenated literals",
+          "[digger][edge]") {
+  const auto res = digger::parse_object(R"(
+    window.__DATA__ = {
+      name: "a" + 'b' + `c`,
+      parts: ["x" + "y", "z"],
+      n: 1 + 2
+    };
+  )", true);
+  REQUIRE(res.is_object());
+  // Dotted assignment targets are kept verbatim as the key.
+  REQUIRE(res.contains("window.__DATA__"));
+  const auto &d = res["window.__DATA__"];
+  CHECK(d["name"].as<std::string>() == "abc");
+  REQUIRE(d["parts"].is_array());
+  CHECK(d["parts"][0].as<std::string>() == "xy");
+  CHECK(d["parts"][1].as<std::string>() == "z");
+  CHECK(d["n"].as<int64_t>() == 1); // arithmetic is not evaluated; first operand wins
+}
+
+TEST_CASE("digger recovers truncated nested objects and arrays", "[digger][edge]") {
+  const auto res = digger::parse_object("{a: {b: [1, 2, {c: 3", true);
+  REQUIRE(res.is_object());
+  REQUIRE(res["a"].is_object());
+  REQUIRE(res["a"]["b"].is_array());
+  CHECK(res["a"]["b"][0].as<int64_t>() == 1);
+  CHECK(res["a"]["b"][1].as<int64_t>() == 2);
+  CHECK(res["a"]["b"][2]["c"].as<int64_t>() == 3);
+}
+
+TEST_CASE("digger keeps quoted keys, trailing commas, and string-wrapped comment markers",
+          "[digger][edge]") {
+  const auto res = digger::parse_object(
+      R"({"url": "http://x.test/a//b", 'k': "/* not a comment */", n: 1,})", true);
+  REQUIRE(res.is_object());
+  CHECK(res["url"].as<std::string>() == "http://x.test/a//b");
+  CHECK(res["k"].as<std::string>() == "/* not a comment */");
+  CHECK(res["n"].as<int64_t>() == 1);
+}
+
+TEST_CASE("digger scalar edge cases: lone signs are dropped and zero is typed",
+          "[digger][edge]") {
+  const auto res = digger::parse_object(R"({b: -, d: 0, e: -0, g: 7})", true);
+  REQUIRE(res.is_object());
+  CHECK_FALSE(res.contains("b"));
+  CHECK(res["d"].is_int64());
+  CHECK(res["d"].as<int64_t>() == 0);
+  CHECK(res["e"].is_number());
+  CHECK(res["e"].as<double>() == Catch::Approx(0.0));
+  CHECK(res["g"].as<int64_t>() == 7);
+}
+
+TEST_CASE("digger malformed numeric tokens are emitted as strings and keep valid siblings",
+          "[digger][edge]") {
+  const auto res = digger::parse_object(R"({a: 1e, c: 1.2.3, f: 12abc, ok: "yes"})", true);
+  REQUIRE(res.is_object());
+  CHECK(res["a"].as<std::string>() == "1e");
+  CHECK(res["c"].as<std::string>() == "1.2.3");
+  CHECK(res["f"].as<std::string>() == "12abc");
+  CHECK(res["ok"].as<std::string>() == "yes");
+}
+
+TEST_CASE("digger handles deeply nested arrays beyond MAX_PARSE_DEPTH without crashing",
+          "[digger][edge]") {
+  const std::string deep = std::string(5000, '[') + "1" + std::string(5000, ']');
+  CHECK_NOTHROW((void)digger::parse_object(deep, true));
 }

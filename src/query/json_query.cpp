@@ -21,6 +21,78 @@ jsoncons::csv::csv_options make_csv_options(const CsvOptions &opts) {
   return copts;
 }
 
+bool contains_line_break(const jsoncons::json &val) {
+  if (val.is_string()) {
+    const auto sv = val.as_string_view();
+    return sv.find('\n') != std::string_view::npos ||
+           sv.find('\r') != std::string_view::npos;
+  }
+  if (val.is_array()) {
+    for (const auto &elem : val.array_range()) {
+      if (contains_line_break(elem)) {
+        return true;
+      }
+    }
+  } else if (val.is_object()) {
+    for (const auto &kv : val.object_range()) {
+      const auto key = kv.key();
+      if (key.find('\n') != std::string_view::npos ||
+          key.find('\r') != std::string_view::npos ||
+          contains_line_break(kv.value())) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool is_valid_json_schema_type_name(std::string_view t) {
+  return t == "null" || t == "boolean" || t == "object" || t == "array" ||
+         t == "number" || t == "string" || t == "integer";
+}
+
+void validate_schema_keywords(const jsoncons::json &schema) {
+  if (!schema.is_object()) {
+    return;
+  }
+  if (schema.contains("type")) {
+    const auto &t = schema["type"];
+    if (t.is_string()) {
+      if (!is_valid_json_schema_type_name(t.as_string_view())) {
+        throw std::runtime_error("JSON Schema error: invalid 'type' value");
+      }
+    } else if (t.is_array()) {
+      for (const auto &elem : t.array_range()) {
+        if (!elem.is_string() ||
+            !is_valid_json_schema_type_name(elem.as_string_view())) {
+          throw std::runtime_error("JSON Schema error: invalid 'type' array element");
+        }
+      }
+    } else {
+      throw std::runtime_error("JSON Schema error: 'type' must be a string or array of strings");
+    }
+  }
+  for (const char *map_kw : {"properties", "$defs", "definitions"}) {
+    if (schema.contains(map_kw) && schema[map_kw].is_object()) {
+      for (const auto &kv : schema[map_kw].object_range()) {
+        validate_schema_keywords(kv.value());
+      }
+    }
+  }
+  for (const char *sub_kw : {"items", "additionalProperties", "not"}) {
+    if (schema.contains(sub_kw)) {
+      validate_schema_keywords(schema[sub_kw]);
+    }
+  }
+  for (const char *arr_kw : {"allOf", "anyOf", "oneOf"}) {
+    if (schema.contains(arr_kw) && schema[arr_kw].is_array()) {
+      for (const auto &elem : schema[arr_kw].array_range()) {
+        validate_schema_keywords(elem);
+      }
+    }
+  }
+}
+
 } // namespace
 
 jsoncons::json evaluate_jmespath(const jsoncons::json &doc,
@@ -90,6 +162,7 @@ std::string dump_json(const jsoncons::json &doc, bool pretty, int indent) {
 bool validate_json_schema(const jsoncons::json &doc,
                           const jsoncons::json &schema,
                           std::vector<std::string> *errors_out) {
+  validate_schema_keywords(schema);
   try {
     auto compiled = jsoncons::jsonschema::make_json_schema(schema);
     bool valid = true;
@@ -120,7 +193,13 @@ jsoncons::json decode_csv(std::string_view input, const CsvOptions &opts) {
 std::string encode_csv(const jsoncons::json &doc, const CsvOptions &opts) {
   try {
     std::string out;
-    jsoncons::csv::encode_csv(doc, out, make_csv_options(opts));
+    auto copts = make_csv_options(opts);
+    if (contains_line_break(doc)) {
+      // jsoncons quote_style_kind::minimal only quotes delimiter and quote_char,
+      // leaving embedded line breaks unquoted; force quoting for strings here.
+      copts.quote_style(jsoncons::csv::quote_style_kind::nonnumeric);
+    }
+    jsoncons::csv::encode_csv(doc, out, copts);
     return out;
   } catch (const std::exception &e) {
     throw std::runtime_error(std::string("CSV encode error: ") + e.what());

@@ -138,3 +138,68 @@ TEST_CASE("merge handles path edge cases, allow_empty, @key/@value variants, and
   CHECK_THROWS_AS(scraper::merge_into(target, std::move(deep)),
                   std::runtime_error);
 }
+
+TEST_CASE("merge_into handles nested @key/@value and Merge mode conflicts",
+          "[merge][edge]") {
+  // @key/@value pairs nested inside arrays are expanded
+  jsoncons::json dest = jsoncons::json::object();
+  jsoncons::json item = jsoncons::json::parse(
+      R"({"list": [{"@key": "a", "@value": 1}, {"@key": "b", "@value": 2}]})");
+  scraper::merge_into(dest, std::move(item));
+  REQUIRE(dest.contains("list"));
+  REQUIRE(dest["list"].is_array());
+  CHECK(dest["list"].size() == 2);
+  CHECK(dest["list"][0]["a"].as<int>() == 1);
+  CHECK(dest["list"][1]["b"].as<int>() == 2);
+
+  // Merge mode: scalar vs object conflict does not drop data or crash
+  jsoncons::json d = jsoncons::json::parse(R"({"x": 1})");
+  scraper::merge_into(d, jsoncons::json::parse(R"({"x": {"y": 2}})"),
+                      scraper::InsertMode::Merge);
+  CHECK(d.contains("x"));
+  CHECK(d.size() == 1);
+
+  // Merge of null / empty object leaves destination unchanged
+  jsoncons::json keep = jsoncons::json::parse(R"({"k": 1})");
+  scraper::merge_into(keep, jsoncons::json::object(), scraper::InsertMode::Merge);
+  CHECK(keep == jsoncons::json::parse(R"({"k": 1})"));
+}
+
+TEST_CASE("split_dict_path edge cases: empty, leading/trailing/double dots",
+          "[merge][edge]") {
+  CHECK(scraper::split_dict_path("", true).size() <= 1);
+  const auto dbl = scraper::split_dict_path("a..b", true);
+  CHECK(dbl.front() == "a");
+  CHECK(dbl.back() == "b");
+  const auto esc_end = scraper::split_dict_path(R"(a\.b\.)", true);
+  REQUIRE(esc_end.size() == 1);
+  CHECK(esc_end[0] == "a.b.");
+}
+
+TEST_CASE("merge_item_at_path rejects excessive path depth", "[merge][edge]") {
+  std::vector<std::string> path(xsel::common::MAX_JSON_DEPTH + 5, "k");
+  jsoncons::json root = jsoncons::json::object();
+  CHECK_THROWS_AS(scraper::merge_item_at_path(root, path, jsoncons::json(1)),
+                  std::runtime_error);
+}
+
+TEST_CASE("insert_into_json UniqueSuffix and AppendToList on existing scalar",
+          "[merge][edge]") {
+  jsoncons::json dest = jsoncons::json::object();
+  for (int i = 0; i < 4; ++i) {
+    scraper::insert_into_json(dest, "k", jsoncons::json(i),
+                              {scraper::InsertMode::UniqueSuffix});
+  }
+  CHECK(dest["k"].as<int>() == 0);
+  CHECK(dest["k_0"].as<int>() == 1);
+  CHECK(dest["k_1"].as<int>() == 2);
+  CHECK(dest["k_2"].as<int>() == 3);
+
+  jsoncons::json d2 = jsoncons::json::parse(R"({"t": "one"})");
+  scraper::insert_into_json(d2, "t", jsoncons::json("two"),
+                            {scraper::InsertMode::AppendToList});
+  REQUIRE(d2["t"].is_array());
+  REQUIRE(d2["t"].size() == 2);
+  CHECK(d2["t"][0].as<std::string>() == "one");
+  CHECK(d2["t"][1].as<std::string>() == "two");
+}

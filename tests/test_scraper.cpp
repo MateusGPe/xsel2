@@ -1,4 +1,6 @@
 #include "scraper/dsl_parser.hpp"
+#include "cli/cli_common.hpp"
+#include <catch2/matchers/catch_matchers_all.hpp>
 #include "scraper/scraper.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -199,4 +201,132 @@ TEST_CASE("Phase 2 Scraper: finalize always runs even on 0-match last select, an
   const auto out = copy.scrape_from_string("<h1>  Hello   World </h1>");
   CHECK(out["final_title"].as<std::string>() == "Hello World");
   CHECK_FALSE(out.contains("title"));
+}
+
+TEST_CASE("Scraper rejects invalid CSS selectors at build time", "[scraper][edge]") {
+  // Selectors are compiled eagerly, so the error surfaces from the builder
+  // itself, independent of the ErrorPolicy.
+  for (const char *sel : {"div[", "((", "div >> p", "[=x]", ":nth-child("}) {
+    INFO("selector='" << sel << "'");
+    scraper::ScraperBuilder sb;
+    sb.set_error_policy(scraper::ErrorPolicy::CollectErrors);
+    CHECK_THROWS_AS(sb.Select(sel), std::exception);
+    CHECK_THROWS_AS(sb.Find(sel), std::exception);
+  }
+
+  // An empty selector is accepted and matches the whole document.
+  scraper::ScraperBuilder empty_sel;
+  empty_sel.Select("").Text().Squish().Set("v");
+  CHECK(empty_sel.scrape_from_string("<div><p>x</p></div>")["v"].as<std::string>() == "x");
+}
+
+TEST_CASE("Scraper survives corrupt, binary, and degenerate documents",
+          "[scraper][edge]") {
+  scraper::ScraperBuilder sb;
+  sb.Select("p").Text().Squish().Set("p");
+
+  const std::string inputs[] = {
+      "",
+      "   \n\t ",
+      "<",
+      "<<<>>>",
+      "<p>unterminated <b",
+      "<p>&bogus; &#xZZ; &#99999999;</p>",
+      std::string("<p>nul\0byte</p>", 15),
+      "<p>\xFF\xFE bad utf8 \xC3</p>",
+      "<?xml version=\"1.0\"?><root><p>xml</p></root>",
+      "<p>a</p></p></div>",
+  };
+  for (const auto &in : inputs) {
+    INFO("input size=" << in.size());
+    CHECK_NOTHROW((void)sb.scrape_from_string(in));
+  }
+
+  const auto xml = sb.scrape_from_string("<?xml version=\"1.0\"?><root><p>xml</p></root>");
+  REQUIRE(xml.contains("p"));
+  CHECK(xml["p"].as<std::string>() == "xml");
+
+  // Deeply nested document must not overflow the stack
+  std::string deep;
+  for (int i = 0; i < 5000; ++i) deep += "<div>";
+  deep += "<p>deep</p>";
+  CHECK_NOTHROW((void)sb.scrape_from_string(deep));
+}
+
+TEST_CASE("Scraper XPath 1.0 steps: invalid expressions and namespaces", "[scraper][xpath][edge]") {
+  const std::string html = R"(<ul><li data-id="1">a</li><li data-id="2">b</li></ul>)";
+
+  scraper::ScraperBuilder ok;
+  ok.Select("ul").XPath(".//li/@data-id").Set("ids");
+  const auto res = ok.scrape_from_string(html);
+  REQUIRE(res.contains("ids"));
+
+  for (const char *expr : {"///", "[[[", "//li[", "count(", "//li[@]"}) {
+    INFO("xpath=" << expr);
+    scraper::ScraperBuilder sb;
+    sb.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+    bool threw = false;
+    try {
+      sb.Select("ul").XPath(expr).Set("x");
+      (void)sb.scrape_from_string(html);
+    } catch (const std::exception &) {
+      threw = true;
+    }
+    CHECK(threw);
+  }
+
+  // Valid expression with no matches yields no key rather than an error
+  scraper::ScraperBuilder none;
+  none.Select("ul").XPath(".//nonexistent").Set("x");
+  const auto none_out = none.scrape_from_string(html);
+  CHECK_FALSE(none_out.contains("x"));
+}
+
+TEST_CASE("Scraper nested Select scopes and empty-result merge", "[scraper][merge][edge]") {
+  const std::string html = R"(
+    <div class="o"><div class="i"><span>1</span></div><div class="i"><span>2</span></div></div>
+    <div class="o"></div>)";
+  scraper::ScraperBuilder sb;
+  sb.Select(".o", "outer").Select(".i", "inner").Find("span").Set("v");
+  jsoncons::json out;
+  REQUIRE_NOTHROW(out = sb.scrape_from_string(html));
+  // The innermost Select owns the output key; the empty second ".o" adds nothing.
+  CHECK(out == jsoncons::json::parse(R"({"inner":[{"v":"1"},{"v":"2"}]})"));
+}
+
+TEST_CASE("cli_common run_dsl_scrapers selects, merges, and rejects scrapers",
+          "[cli][scraper][edge]") {
+  using xsel::cli::run_dsl_scrapers;
+  scraper::dsl::DslParser parser;
+  const std::string html = "<h1>Title</h1><p>Body</p>";
+
+  // No scrapers at all
+  absl::flat_hash_map<std::string, scraper::ScraperBuilder> none;
+  CHECK_THROWS_WITH(run_dsl_scrapers(none, "", html),
+                    "No scrapers found in DSL file.");
+
+  auto scrapers = parser.parse(R"(
+    a := Scraper().select("h1").text().set("h");
+    b := Scraper().select("p").text().set("p");
+  )");
+  REQUIRE(scrapers.size() == 2);
+
+  // Named scraper runs only itself
+  CHECK(run_dsl_scrapers(scrapers, "a", html) ==
+        jsoncons::json::parse(R"({"h":"Title"})"));
+  // Unknown name
+  CHECK_THROWS_WITH(run_dsl_scrapers(scrapers, "missing", html),
+                    "Scraper 'missing' not found.");
+  // Unnamed with several scrapers: results keyed by scraper name
+  CHECK(run_dsl_scrapers(scrapers, "", html) ==
+        jsoncons::json::parse(R"({"a":{"h":"Title"},"b":{"p":"Body"}})"));
+
+  // Single scraper: result returned unwrapped, also for empty / corrupt HTML
+  // A DslParser accumulates scrapers across calls, so use a dedicated one.
+  scraper::dsl::DslParser fresh;
+  auto one = fresh.parse(R"(only := Scraper().select("h1").text().set("h");)");
+  REQUIRE(one.size() == 1);
+  CHECK(run_dsl_scrapers(one, "", html) == jsoncons::json::parse(R"({"h":"Title"})"));
+  CHECK(run_dsl_scrapers(one, "", "") == jsoncons::json::object());
+  CHECK_NOTHROW((void)run_dsl_scrapers(one, "", "<h1>unclosed <b"));
 }

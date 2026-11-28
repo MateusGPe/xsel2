@@ -152,3 +152,125 @@ TEST_CASE("json_query handles nesting depth, trailing commas, and comments",
   CHECK_NOTHROW(xsel::query::dump_json(doc, true, -5));
   CHECK_NOTHROW(xsel::query::dump_json(doc, true, 100));
 }
+
+TEST_CASE("json_query rejects malformed JMESPath expressions", "[query][edge]") {
+  const auto doc = jsoncons::json::parse(R"({"a": {"b": [1, 2, 3]}})");
+  for (const char *expr : {"a.", "a[?", "a.{", "a[", "[?@ ==", "a..b", "@@@"}) {
+    INFO("expr=" << expr);
+    CHECK_THROWS_AS(xsel::query::evaluate_jmespath(doc, expr), std::runtime_error);
+  }
+  // A well-formed expression with unknown function is a runtime error too.
+  CHECK_THROWS_AS(xsel::query::evaluate_jmespath(doc, "no_such_fn(a)"),
+                  std::runtime_error);
+}
+
+TEST_CASE("json_query rejects malformed JSONPath expressions", "[query][edge]") {
+  const auto doc = jsoncons::json::parse(R"({"a": [1, 2, 3]})");
+  for (const char *expr : {"$[", "$.a[?(@ >)]", "$..[", "$.a[1:2:3:4]"}) {
+    INFO("expr=" << expr);
+    CHECK_THROWS_AS(xsel::query::evaluate_jsonpath(doc, expr), std::runtime_error);
+  }
+}
+
+TEST_CASE("json_query JSONPath/JMESPath on non-container documents", "[query][edge]") {
+  const jsoncons::json scalar(42);
+  const auto jp = xsel::query::evaluate_jsonpath(scalar, "$.a");
+  REQUIRE(jp.is_array());
+  CHECK(jp.empty());
+  const auto jm = xsel::query::evaluate_jmespath(scalar, "a");
+  CHECK(jm.is_null());
+  const auto jm_len = xsel::query::evaluate_jmespath(jsoncons::json::array(), "length(@)");
+  CHECK(jm_len.as<int>() == 0);
+}
+
+TEST_CASE("json_query parse_json rejects malformed input and honours depth limit",
+          "[query][edge]") {
+  for (const char *bad : {"", "{", "[1,", R"({"a":})", R"({"a" 1})", "nul", "\"unterminated"}) {
+    INFO("input=" << bad);
+    CHECK_THROWS_AS(xsel::query::parse_json(bad), std::runtime_error);
+  }
+  // NaN/Infinity only with allow_inf_and_nan.
+  CHECK_THROWS_AS(xsel::query::parse_json("[NaN]"), std::runtime_error);
+
+  xsel::query::JsonParseOptions shallow;
+  shallow.max_nesting_depth = 4;
+  CHECK_NOTHROW((void)xsel::query::parse_json("[[1]]", shallow));
+  CHECK_THROWS_AS(xsel::query::parse_json("[[[[[[1]]]]]]", shallow),
+                  std::runtime_error);
+}
+
+TEST_CASE("json_query schema validation reports each violation and rejects bad schemas",
+          "[query][edge]") {
+  const auto schema = jsoncons::json::parse(R"({
+    "type": "object",
+    "required": ["a", "b"],
+    "properties": {"a": {"type": "integer"}, "b": {"type": "string", "minLength": 3}}
+  })");
+  const auto doc = jsoncons::json::parse(R"({"a": "x", "b": "z"})");
+  std::vector<std::string> errors;
+  CHECK_FALSE(xsel::query::validate_json_schema(doc, schema, &errors));
+  CHECK(errors.size() >= 2);
+
+  // null errors_out pointer is allowed
+  CHECK_FALSE(xsel::query::validate_json_schema(doc, schema, nullptr));
+
+  // Missing required key
+  errors.clear();
+  CHECK_FALSE(xsel::query::validate_json_schema(jsoncons::json::object(), schema, &errors));
+  CHECK_FALSE(errors.empty());
+
+  const auto bad_schema = jsoncons::json::parse(R"({"type": 123})");
+  CHECK_THROWS_AS(xsel::query::validate_json_schema(doc, bad_schema, &errors),
+                  std::runtime_error);
+}
+
+TEST_CASE("json_query CSV edge cases: quoting, ragged rows, delimiters, empty input",
+          "[query][edge]") {
+  const auto quoted = xsel::query::decode_csv("a,b\n\"x,1\",\"he said \"\"hi\"\"\"\n");
+  REQUIRE(quoted.is_array());
+  REQUIRE(quoted.size() == 1);
+  CHECK(quoted[0]["a"].as<std::string>() == "x,1");
+  CHECK(quoted[0]["b"].as<std::string>() == "he said \"hi\"");
+
+  CHECK_THROWS_AS(xsel::query::decode_csv(""), std::runtime_error);
+
+  xsel::query::CsvOptions semi;
+  semi.delimiter = ';';
+  const auto semi_doc = xsel::query::decode_csv("a;b\n1;2\n", semi);
+  REQUIRE(semi_doc.size() == 1);
+  CHECK(semi_doc[0]["b"].as<int>() == 2);
+
+  xsel::query::CsvOptions no_header;
+  no_header.assume_header = false;
+  const auto rows = xsel::query::decode_csv("1,2\n3,4\n", no_header);
+  REQUIRE(rows.is_array());
+  CHECK(rows.size() == 2);
+  CHECK(rows[1][1].as<int>() == 4);
+
+  // Round trip preserves embedded commas, quotes, and newlines
+  const auto original = jsoncons::json::parse(
+      R"([{"k": "a,b", "v": "q\"uote"}, {"k": "plain", "v": "x"}])");
+  const auto encoded = xsel::query::encode_csv(original);
+  CHECK(encoded.find("\"a,b\",\"q\"\"uote\"") != std::string::npos);
+  const auto decoded = xsel::query::decode_csv(encoded);
+  REQUIRE(decoded.is_array());
+  REQUIRE(decoded.size() == 2);
+  CHECK(decoded[0]["k"].as<std::string>() == "a,b");
+  CHECK(decoded[0]["v"].as<std::string>() == "q\"uote");
+  CHECK(decoded[1]["k"].as<std::string>() == "plain");
+
+  // Ragged rows: missing cells are omitted, extra cells get positional names.
+  const auto ragged = xsel::query::decode_csv("a,b\n1\n2,3\n");
+  CHECK(ragged == jsoncons::json::parse(R"([{"a":1},{"a":2,"b":3}])"));
+
+  // Unterminated quoted field is rejected with runtime_error.
+  CHECK_THROWS_AS(xsel::query::decode_csv("a,b\n\"open,1\n"), std::runtime_error);
+}
+
+TEST_CASE("json_query CSV round-trips fields containing newlines",
+          "[query][edge]") {
+  const auto original = jsoncons::json::parse(R"([{"k": "line\nbreak", "v": "plain"}])");
+  const auto decoded = xsel::query::decode_csv(xsel::query::encode_csv(original));
+  REQUIRE(decoded.is_array());
+  CHECK(decoded == original);
+}
