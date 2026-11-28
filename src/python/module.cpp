@@ -692,11 +692,13 @@ PYBIND11_MODULE(_scraperpy, m) {
       .def("microdata", &ScraperPy::Microdata, py::arg("key") = "",
            py::arg("resolve_urls") = false, py::arg("base_url") = "",
            py::arg("opts") = scraper::InsertOptions{},
+           py::arg("format") = "raw",
            py::return_value_policy::reference_internal)
       .def("extract_links", &ScraperPy::ExtractLinks, py::arg("key") = "",
            py::arg("base_url") = "", py::arg("unique") = true,
            py::arg("include_rel_links") = true,
            py::arg("opts") = scraper::InsertOptions{},
+           py::arg("format") = "raw",
            py::return_value_policy::reference_internal)
       .def("extract_media", &ScraperPy::ExtractMedia, py::arg("key") = "",
            py::arg("base_url") = "", py::arg("parse_srcset") = true,
@@ -711,6 +713,26 @@ PYBIND11_MODULE(_scraperpy, m) {
            py::arg("include_json_ld") = true,
            py::arg("opts") = scraper::InsertOptions{},
            py::arg("index_json_ld") = false,
+           py::arg("format") = "raw", py::arg("resolve_urls") = false,
+           py::arg("base_url") = "",
+           py::return_value_policy::reference_internal)
+      .def("rdfa", &ScraperPy::Rdfa, py::arg("key") = "",
+           py::arg("resolve_urls") = false, py::arg("base_url") = "",
+           py::arg("opts") = scraper::InsertOptions{},
+           py::arg("format") = "spec",
+           py::return_value_policy::reference_internal)
+      .def("microformats", &ScraperPy::Microformats, py::arg("key") = "",
+           py::arg("base_url") = "",
+           py::arg("opts") = scraper::InsertOptions{},
+           py::arg("format") = "spec",
+           py::return_value_policy::reference_internal)
+      .def("coins", &ScraperPy::Coins, py::arg("key") = "",
+           py::arg("opts") = scraper::InsertOptions{},
+           py::arg("format") = "spec",
+           py::return_value_policy::reference_internal)
+      .def("format_metadata", &ScraperPy::FormatMetadata,
+           py::arg("profile") = "common", py::arg("source_key") = "meta",
+           py::arg("target_key") = "",
            py::return_value_policy::reference_internal)
       .def("parse_date", &ScraperPy::ParseDate, py::arg("fmt") = "",
            py::arg("output") = "iso", py::arg("key") = "",

@@ -1,6 +1,7 @@
 #include "scraper/steps/extraction_steps.hpp"
 #include "common/hex_utils.hpp"
 #include "common/string_utils.hpp"
+#include "scraper/steps/metadata_steps.hpp"
 #include "scraper/steps/text_steps.hpp"
 #include "scraper/steps/xml_helpers.hpp"
 #include <absl/container/flat_hash_set.h>
@@ -1072,6 +1073,75 @@ void MicrodataStep::apply(Node node, std::vector<std::string> &values,
   xmlNodePtr raw = node.getRaw();
   collect_top_microdata(raw, doc_root_element(raw), resolve_urls_, base_url_,
                         result);
+  if (absl::EqualsIgnoreCase(format_, "spec") ||
+      absl::EqualsIgnoreCase(format_, "common")) {
+    const bool is_spec = absl::EqualsIgnoreCase(format_, "spec");
+    auto convert_item = [&](auto &self,
+                            const jsoncons::json &it) -> jsoncons::json {
+      if (!it.is_object()) {
+        return it;
+      }
+      jsoncons::json out = jsoncons::json::object();
+      if (it.contains("@type")) {
+        if (is_spec) {
+          jsoncons::json tarr = jsoncons::json::array();
+          if (it["@type"].is_string()) {
+            tarr.push_back(it["@type"]);
+          } else if (it["@type"].is_array()) {
+            tarr = it["@type"];
+          }
+          out.insert_or_assign("type", std::move(tarr));
+        } else {
+          out.insert_or_assign("type", it["@type"]);
+        }
+      }
+      if (it.contains("@id")) {
+        out.insert_or_assign("id", it["@id"]);
+      }
+      jsoncons::json props = jsoncons::json::object();
+      for (const auto &kv : it.object_range()) {
+        if (kv.key() == "@type" || kv.key() == "@id") {
+          continue;
+        }
+        if (is_spec) {
+          jsoncons::json parr = jsoncons::json::array();
+          if (kv.value().is_array()) {
+            for (const auto &el : kv.value().array_range()) {
+              parr.push_back(el.is_object() ? self(self, el) : el);
+            }
+          } else {
+            parr.push_back(kv.value().is_object() ? self(self, kv.value())
+                                                  : kv.value());
+          }
+          props.insert_or_assign(kv.key(), std::move(parr));
+        } else {
+          if (kv.value().is_array()) {
+            jsoncons::json parr = jsoncons::json::array();
+            for (const auto &el : kv.value().array_range()) {
+              parr.push_back(el.is_object() ? self(self, el) : el);
+            }
+            out.insert_or_assign(kv.key(), std::move(parr));
+          } else {
+            out.insert_or_assign(
+                kv.key(),
+                kv.value().is_object() ? self(self, kv.value()) : kv.value());
+          }
+        }
+      }
+      if (is_spec) {
+        out.insert_or_assign("properties", std::move(props));
+      }
+      return out;
+    };
+    jsoncons::json items = jsoncons::json::array();
+    for (const auto &it : result.array_range()) {
+      items.push_back(convert_item(convert_item, it));
+    }
+    jsoncons::json wrapper = jsoncons::json::object();
+    wrapper.insert_or_assign("items", std::move(items));
+    store_step_json(key_, std::move(wrapper), opts_, values, dict);
+    return;
+  }
   store_step_json(key_, std::move(result), opts_, values, dict);
 }
 
@@ -1138,6 +1208,20 @@ void ExtractLinksStep::apply(Node node, std::vector<std::string> &values,
   jsoncons::json result = jsoncons::json::object();
   result.insert_or_assign("links", std::move(links));
   result.insert_or_assign("pagination", std::move(pagination));
+  if (absl::EqualsIgnoreCase(format_, "spec") ||
+      absl::EqualsIgnoreCase(format_, "common")) {
+    jsoncons::json disc =
+        metadata_detail::build_link_discovery(node.getRaw(), base_url_);
+    if (disc.contains("rels")) {
+      result.insert_or_assign("rels", disc["rels"]);
+    }
+    if (disc.contains("rel-urls")) {
+      result.insert_or_assign("rel-urls", disc["rel-urls"]);
+    }
+    if (disc.contains("discovery")) {
+      result.insert_or_assign("discovery", disc["discovery"]);
+    }
+  }
   store_step_json(key_, std::move(result), opts_, values, dict);
 }
 
