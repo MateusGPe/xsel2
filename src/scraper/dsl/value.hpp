@@ -88,6 +88,7 @@ struct DslArgList {
 [[nodiscard]] int parse_strict_int(std::string_view s,
                                    std::string_view context = "DSL");
 [[nodiscard]] std::string as_str(const DslValue &v);
+[[nodiscard]] std::string as_enum_str(const DslValue &v);
 [[nodiscard]] bool as_bool(const DslValue &v);
 [[nodiscard]] int as_int(const DslValue &v);
 [[nodiscard]] size_t as_non_negative_size(const DslValue &v,

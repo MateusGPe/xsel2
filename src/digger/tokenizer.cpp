@@ -137,6 +137,17 @@ void TokenParser::handle_number_token(Token &out_token) {
       }
     }
   }
+  if (pos_ < source_.size() &&
+      (is_identifier_char(source_[pos_]) || source_[pos_] == '.')) {
+    while (pos_ < source_.size() &&
+           (is_identifier_char(source_[pos_]) || source_[pos_] == '.')) {
+      ++pos_;
+    }
+    out_token.type = TokenType::Identifier;
+    out_token.text.assign(source_.substr(start, pos_ - start));
+    expect_next_identifier_ = false;
+    return;
+  }
   out_token.type = TokenType::Number;
   out_token.text.assign(source_.substr(start, pos_ - start));
   expect_next_identifier_ = false;

@@ -46,7 +46,7 @@ ParsedFindArgs parse_find_args(const DslArgList &args, std::string_view name,
   const DslValue *type_arg = find_arg(args, 1, "type");
   const bool has_type = (type_arg && !type_arg->is_null());
   if (has_type) {
-    out.type = parse_value_type(as_str(*type_arg));
+    out.type = parse_value_type(as_enum_str(*type_arg));
   }
   if (const DslValue *av = find_arg(args, 2, "attr"); av && !av->is_null()) {
     if (av->is_list()) {
@@ -183,7 +183,7 @@ get_method_registry() {
                fs.selector_str = as_str(fv);
                has_sel = true;
              } else if (fk == "type") {
-               fs.type = parse_value_type(as_str(fv));
+               fs.type = parse_value_type(as_enum_str(fv));
                has_type = true;
              } else if (fk == "attr") {
                if (!fv.is_null()) {
@@ -337,7 +337,12 @@ get_method_registry() {
        }},
       {"set",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
-         const std::string key = as_str(require_arg(args, 0, "name", name));
+         const DslValue &key_arg = require_arg(args, 0, "name", name);
+         if (!key_arg.is_string()) {
+           throw std::runtime_error(std::string(name) +
+                                    "() requires a string key name");
+         }
+         const std::string key = key_arg.get_string();
          const std::string type_str = opt_str(args, 1, "type", "string");
          b.Set(key, InsertOptions{}, parse_value_type_name(type_str));
        }},
@@ -459,8 +464,17 @@ get_method_registry() {
        }},
       {"merge_keys",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
-         b.MergeKeys(as_str_list(require_arg(args, 0, "source_keys", name)),
-                     as_str(require_arg(args, 1, "target_key", name)));
+         const DslValue &src_arg = require_arg(args, 0, "source_keys", name);
+         if (!src_arg.is_list()) {
+           throw std::runtime_error(
+               "merge_keys() requires a list for 'source_keys'");
+         }
+         const DslValue &target_arg = require_arg(args, 1, "target_key", name);
+         if (!target_arg.is_string()) {
+           throw std::runtime_error(
+               "merge_keys() requires a string for 'target_key'");
+         }
+         b.MergeKeys(as_str_list(src_arg), target_arg.get_string());
        }},
       {"sort_array",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
