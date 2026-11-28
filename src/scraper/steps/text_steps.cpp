@@ -1,5 +1,8 @@
 #include "scraper/steps/text_steps.hpp"
 #include "scraper/merge.hpp"
+#ifdef XSEL_USE_AES
+#include "common/aes128.hpp"
+#endif
 #include "common/fuzzy.hpp"
 #include "common/hex_utils.hpp"
 #include "common/string_utils.hpp"
@@ -899,5 +902,100 @@ void CssUrlStep::apply(Node, std::vector<std::string> &values,
   }
   values = std::move(out);
 }
+
+namespace {
+
+// Cloudflare email protection decoder.
+// Credits: Usama Ejaz (https://usamaejaz.com/cloudflare-email-decoding/)
+std::string decode_cf_email_str(std::string_view input) {
+  std::string_view hex = input;
+  constexpr std::string_view kMarker = "email-protection#";
+  if (const auto pos = hex.find(kMarker); pos != std::string_view::npos) {
+    hex = hex.substr(pos + kMarker.size());
+  }
+  std::string raw;
+  if (hex.size() < 2 || !xsel::common::hex_decode(hex, raw)) {
+    return std::string(input);
+  }
+  const unsigned char xor_key = static_cast<unsigned char>(raw[0]);
+  std::string email;
+  email.reserve(raw.size() - 1);
+  for (size_t i = 1; i < raw.size(); ++i) {
+    email.push_back(
+        static_cast<char>(static_cast<unsigned char>(raw[i]) ^ xor_key));
+  }
+  return email;
+}
+
+} // namespace
+
+void DecodeCfEmailStep::apply(Node, std::vector<std::string> &values,
+                              jsoncons::json &) {
+  for (auto &v : values) {
+    v = decode_cf_email_str(v);
+  }
+}
+
+void Rot13Step::apply(Node, std::vector<std::string> &values,
+                      jsoncons::json &) {
+  for (auto &v : values) {
+    for (char &c : v) {
+      if (c >= 'a' && c <= 'z') {
+        c = static_cast<char>('a' + (c - 'a' + 13) % 26);
+      } else if (c >= 'A' && c <= 'Z') {
+        c = static_cast<char>('A' + (c - 'A' + 13) % 26);
+      }
+    }
+  }
+}
+
+void ReverseTextStep::apply(Node, std::vector<std::string> &values,
+                            jsoncons::json &) {
+  for (auto &v : values) {
+    v = xsel::common::reverse_utf8(v);
+  }
+}
+
+#ifdef XSEL_USE_AES
+DecryptAes128Step::DecryptAes128Step(std::string_view key, std::string_view iv,
+                                     std::string_view encoding, bool unpad)
+    : key_(xsel::common::parse_hex_16(key, "decrypt_aes128 key")),
+      unpad_(unpad) {
+  if (!iv.empty()) {
+    iv_ = xsel::common::parse_hex_16(iv, "decrypt_aes128 iv");
+  }
+  const std::string enc_lower = absl::AsciiStrToLower(encoding);
+  if (enc_lower == "raw" || enc_lower.empty()) {
+    encoding_ = Encoding::Raw;
+  } else if (enc_lower == "base64") {
+    encoding_ = Encoding::Base64;
+  } else if (enc_lower == "hex") {
+    encoding_ = Encoding::Hex;
+  } else {
+    throw std::invalid_argument(
+        "decrypt_aes128: encoding must be 'raw', 'base64', or 'hex'");
+  }
+}
+
+void DecryptAes128Step::apply(Node, std::vector<std::string> &values,
+                              jsoncons::json &) {
+  for (auto &v : values) {
+    std::string cipher;
+    if (encoding_ == Encoding::Raw) {
+      cipher = v;
+    } else if (encoding_ == Encoding::Base64) {
+      if (!absl::Base64Unescape(v, &cipher) &&
+          !absl::WebSafeBase64Unescape(v, &cipher)) {
+        throw std::runtime_error("decrypt_aes128: invalid base64 input");
+      }
+    } else {
+      if (!xsel::common::hex_decode(v, cipher, /*allow_0x_prefix=*/true)) {
+        throw std::runtime_error("decrypt_aes128: invalid hex input");
+      }
+    }
+    v = xsel::common::aes128_cbc_decrypt(cipher, key_, iv_, unpad_);
+  }
+}
+#endif
 
 } // namespace scraper

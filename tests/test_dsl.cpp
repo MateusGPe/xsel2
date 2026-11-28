@@ -629,6 +629,8 @@ TEST_CASE("Phase 3 DSL: regex_find_all, regex_groups, compact numbers, parse_dur
         | find(".sku") | regex_groups("(?P<cat>[a-z]+)-(?P<num>\\d+)", prefix="sku_")
         | find(".nums") | regex_find_all("\\d+") -> "all_nums"
         | find(".enc") | unescape_html -> "decoded"
+        | find(".cf", Value.Attribute, "data-cfemail") | decode_cf_email -> "cf_email"
+        | find("a.cf-link", Value.Attribute, "href") | cf_decode_email -> "cf_link_email"
         | find_all("a", Value.Attribute, "href")
             | filter_urls(allowed_domains=["example.com"], blocked_domains=["track.example.com"])
             | strip_query(drop_params=["utm_*", "fbclid"]) -> "clean_links"
@@ -653,6 +655,8 @@ TEST_CASE("Phase 3 DSL: regex_find_all, regex_groups, compact numbers, parse_dur
         <span class="sku">kbd-900</span>
         <span class="nums">x1 y22 z333</span>
         <span class="enc">A &amp; B</span>
+        <span class="cf" data-cfemail="f1989f979eb19489909c819d94df929e9c">[email&#160;protected]</span>
+        <a class="cf-link" href="/cdn-cgi/l/email-protection#f1989f979eb19489909c819d94df929e9c">Email</a>
         <a href="https://shop.example.com/item?id=5&utm_source=ad&fbclid=99">Keep</a>
         <a href="https://track.example.com/pixel?id=1">Blocked</a>
         <a href="https://other.net/out">External</a>
@@ -672,6 +676,8 @@ TEST_CASE("Phase 3 DSL: regex_find_all, regex_groups, compact numbers, parse_dur
   REQUIRE(out["all_nums"].is_array());
   CHECK(out["all_nums"].size() == 3);
   CHECK(out["decoded"].as<std::string>() == "A & B");
+  CHECK(out["cf_email"].as<std::string>() == "info@example.com");
+  CHECK(out["cf_link_email"].as<std::string>() == "info@example.com");
   CHECK(out["clean_links"].as<std::string>() == "https://shop.example.com/item?id=5");
 }
 
@@ -778,4 +784,37 @@ TEST_CASE("Cleanup seams: lexical nested select, 0-match top-level transforms, s
   const auto out_ml = scrapers_ml["multiline_test"].scrape_from_string(html_ml);
   CHECK(out_ml["title"].as<std::string>() == "Test Title");
   CHECK(out_ml["author"].as<std::string>() == "Alice");
+}
+
+TEST_CASE("DSL deobfuscation and hydration steps") {
+  const std::string dsl_src = R"(
+    deobfuscate = Scraper()
+      .$("span.rot") { text | rot13 -> "rot" }
+      .$("span.rev") { text | reverse_text -> "rev" }
+      .$("div.vis") { visible_text -> "vis" }
+      .$("script#__NUXT_DATA__") { text | parse_devalue("nuxt") }
+      .$("script.rsc") { text | parse_rsc("rsc") }
+      .$("pre.m3u8") { text | parse_m3u8("hls") }
+  )";
+  scraper::dsl::DslParser parser;
+  auto scrapers = parser.parse(dsl_src);
+  const std::string html = R"(
+    <html><body>
+      <span class="rot">uryyb</span>
+      <span class="rev">dlrow</span>
+      <div class="vis">ok<span style="display:none">bad</span></div>
+      <script id="__NUXT_DATA__">[{"ok":1}, true]</script>
+      <script class="rsc">self.__next_f.push([1, "0:{\"ready\":true}\n"])</script>
+      <pre class="m3u8">#EXTM3U
+#EXTINF:5.0,
+a.ts</pre>
+    </body></html>
+  )";
+  const auto out = scrapers["deobfuscate"].scrape_from_string(html);
+  CHECK(out["rot"].as<std::string>() == "hello");
+  CHECK(out["rev"].as<std::string>() == "world");
+  CHECK(out["vis"].as<std::string>() == "ok");
+  CHECK(out["nuxt"]["ok"].as<bool>() == true);
+  CHECK(out["rsc"]["ready"].as<bool>() == true);
+  CHECK(out["hls"]["segments"][0]["uri"].as<std::string>() == "a.ts");
 }

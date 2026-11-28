@@ -121,6 +121,8 @@ get_alias_map() {
           {"url_join", "resolve_url"},
           {"inner_html", "html"},
           {"fields", "extract_fields"},
+          {"cf_decode_email", "decode_cf_email"},
+          {"str_reverse", "reverse_text"},
       };
   return aliases;
 }
@@ -871,6 +873,46 @@ get_method_registry() {
        [](ScraperBuilder &b, const DslArgList &, std::string_view) {
          b.CssUrl();
        }},
+      {"decode_cf_email",
+       [](ScraperBuilder &b, const DslArgList &, std::string_view) {
+         b.DecodeCfEmail();
+       }},
+      {"rot13",
+       [](ScraperBuilder &b, const DslArgList &, std::string_view) {
+         b.Rot13();
+       }},
+      {"reverse_text",
+       [](ScraperBuilder &b, const DslArgList &, std::string_view) {
+         b.ReverseText();
+       }},
+      {"visible_text",
+       [](ScraperBuilder &b, const DslArgList &, std::string_view) {
+         b.VisibleText();
+       }},
+      {"parse_devalue",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.ParseDevalue(opt_str(args, 0, "objname", ""),
+                        opt_bool(args, 1, "strict", true));
+       }},
+      {"parse_rsc",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.ParseRsc(opt_str(args, 0, "objname", ""),
+                    opt_bool(args, 1, "strict", true));
+       }},
+      {"parse_m3u8",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.ParseM3u8(opt_str(args, 0, "objname", ""),
+                     opt_bool(args, 1, "strict", true));
+       }},
+#ifdef XSEL_USE_AES
+      {"decrypt_aes128",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         b.DecryptAes128(as_str(require_arg(args, 0, "key", name)),
+                         opt_str(args, 1, "iv", ""),
+                         opt_str(args, 2, "encoding", "raw"),
+                         opt_bool(args, 3, "unpad", true));
+       }},
+#endif
   };
   return registry;
 }

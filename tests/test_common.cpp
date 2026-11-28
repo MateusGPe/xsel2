@@ -334,3 +334,49 @@ TEST_CASE("parse_double parses valid floats and rejects invalid or non-finite in
   CHECK_FALSE(xsel::common::parse_double("nan", val));
   CHECK_FALSE(xsel::common::parse_double("1e500", val));
 }
+
+TEST_CASE("hex_decode handles valid, prefixed, and invalid hex", "[common][hex]") {
+  std::string out;
+  REQUIRE(xsel::common::hex_decode("48656c6c6f", out));
+  CHECK(out == "Hello");
+
+  REQUIRE(xsel::common::hex_decode("0X4142", out, /*allow_0x_prefix=*/true));
+  CHECK(out == "AB");
+
+  REQUIRE(xsel::common::hex_decode("", out));
+  CHECK(out.empty());
+
+  CHECK_FALSE(xsel::common::hex_decode("0x4142", out, /*allow_0x_prefix=*/false));
+  CHECK_FALSE(xsel::common::hex_decode("abc", out));
+  CHECK_FALSE(xsel::common::hex_decode("zzzz", out));
+}
+
+TEST_CASE("trim_ws_sv and trim_ws strip ASCII whitespace", "[common][string]") {
+  CHECK(xsel::common::trim_ws_sv("  \t\r\nhello world\n\t ") == "hello world");
+  CHECK(xsel::common::trim_ws_sv("   \t\n ") == "");
+  CHECK(xsel::common::trim_ws_sv("") == "");
+  CHECK(xsel::common::trim_ws("  abc  ") == "abc");
+}
+
+TEST_CASE("reverse_utf8 reverses by UTF-8 codepoints", "[common][string]") {
+  CHECK(xsel::common::reverse_utf8("") == "");
+  CHECK(xsel::common::reverse_utf8("a") == "a");
+  CHECK(xsel::common::reverse_utf8("hello") == "olleh");
+  CHECK(xsel::common::reverse_utf8("moc.éfac@olleh") == "hello@café.com");
+  CHECK(xsel::common::reverse_utf8("a😀b") == "b😀a");
+  // Truncated trailing UTF-8 sequence is preserved safely without OOB read.
+  const std::string truncated = std::string("a") + "\xF0\x9F";
+  CHECK(xsel::common::reverse_utf8(truncated) == std::string("\xF0\x9F") + "a");
+}
+
+TEST_CASE("append_utf8_codepoint encodes valid and rejects invalid codepoints",
+          "[common][utf]") {
+  std::string out;
+  REQUIRE(xsel::common::append_utf8_codepoint(0x41, out));
+  REQUIRE(xsel::common::append_utf8_codepoint(0x00E9, out));
+  REQUIRE(xsel::common::append_utf8_codepoint(0x1F600, out));
+  CHECK(out == "Aé😀");
+
+  CHECK_FALSE(xsel::common::append_utf8_codepoint(0xD800, out));
+  CHECK_FALSE(xsel::common::append_utf8_codepoint(0x110000, out));
+}

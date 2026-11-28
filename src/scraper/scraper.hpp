@@ -4,6 +4,7 @@
 #include "scraper/steps/block_steps.hpp"
 #include "scraper/steps/dict_steps.hpp"
 #include "scraper/steps/dom_steps.hpp"
+#include "scraper/steps/extraction_steps.hpp"
 #include "scraper/steps/json_steps.hpp"
 #include "scraper/steps/regex_steps.hpp"
 #include "scraper/steps/text_steps.hpp"
@@ -718,6 +719,52 @@ public:
     add_step(std::make_shared<CssUrlStep>());
     return self();
   }
+
+  Derived &DecodeCfEmail() {
+    add_step(std::make_shared<DecodeCfEmailStep>());
+    return self();
+  }
+
+  Derived &Rot13() {
+    add_step(std::make_shared<Rot13Step>());
+    return self();
+  }
+
+  Derived &ReverseText() {
+    add_step(std::make_shared<ReverseTextStep>());
+    return self();
+  }
+
+  Derived &VisibleText() {
+    add_step(std::make_shared<VisibleTextStep>());
+    return self();
+  }
+
+  Derived &ParseDevalue(std::string_view objname = "", bool strict = true,
+                        InsertOptions insert_opts = {}) {
+    add_step(std::make_shared<ParseDevalueStep>(objname, strict, insert_opts));
+    return self();
+  }
+
+  Derived &ParseRsc(std::string_view objname = "", bool strict = true,
+                    InsertOptions insert_opts = {}) {
+    add_step(std::make_shared<ParseRscStep>(objname, strict, insert_opts));
+    return self();
+  }
+
+  Derived &ParseM3u8(std::string_view objname = "", bool strict = true,
+                     InsertOptions insert_opts = {}) {
+    add_step(std::make_shared<ParseM3u8Step>(objname, strict, insert_opts));
+    return self();
+  }
+
+#ifdef XSEL_USE_AES
+  Derived &DecryptAes128(std::string_view key, std::string_view iv = "",
+                         std::string_view encoding = "raw", bool unpad = true) {
+    add_step(std::make_shared<DecryptAes128Step>(key, iv, encoding, unpad));
+    return self();
+  }
+#endif
 
   Derived &Tee(std::vector<std::shared_ptr<Step>> steps) {
     add_step(std::make_shared<TeeStep>(std::move(steps)));

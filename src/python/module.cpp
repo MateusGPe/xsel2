@@ -795,7 +795,44 @@ PYBIND11_MODULE(_scraperpy, m) {
       .def("parse_srcset", &ScraperPy::ParseSrcset, py::arg("mode") = "largest",
            py::return_value_policy::reference_internal)
       .def("css_url", &ScraperPy::CssUrl,
-           py::return_value_policy::reference_internal);
+           py::return_value_policy::reference_internal)
+      .def("decode_cf_email", &ScraperPy::DecodeCfEmail,
+           py::return_value_policy::reference_internal)
+      .def("rot13", &ScraperPy::Rot13,
+           py::return_value_policy::reference_internal)
+      .def("reverse_text", &ScraperPy::ReverseText,
+           py::return_value_policy::reference_internal)
+      .def("visible_text", &ScraperPy::VisibleText,
+           py::return_value_policy::reference_internal)
+      .def(
+          "parse_devalue",
+          [](ScraperPy &self, const std::string &objname, bool strict)
+              -> ScraperPy & { return self.ParseDevalue(objname, strict); },
+          py::arg("objname") = "", py::arg("strict") = true,
+          py::return_value_policy::reference_internal)
+      .def(
+          "parse_rsc",
+          [](ScraperPy &self, const std::string &objname, bool strict)
+              -> ScraperPy & { return self.ParseRsc(objname, strict); },
+          py::arg("objname") = "", py::arg("strict") = true,
+          py::return_value_policy::reference_internal)
+      .def(
+          "parse_m3u8",
+          [](ScraperPy &self, const std::string &objname, bool strict)
+              -> ScraperPy & { return self.ParseM3u8(objname, strict); },
+          py::arg("objname") = "", py::arg("strict") = true,
+          py::return_value_policy::reference_internal)
+#ifdef XSEL_USE_AES
+      .def(
+          "decrypt_aes128",
+          [](ScraperPy &self, const std::string &key, const std::string &iv,
+             const std::string &encoding, bool unpad) -> ScraperPy & {
+            return self.DecryptAes128(key, iv, encoding, unpad);
+          },
+          py::arg("key"), py::arg("iv") = "", py::arg("encoding") = "raw",
+          py::arg("unpad") = true, py::return_value_policy::reference_internal)
+#endif
+      ;
 
   m.def(
       "parse_js",

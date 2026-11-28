@@ -286,4 +286,45 @@ public:
              jsoncons::json &dict) override;
 };
 
+/// Decodes Cloudflare email protection hex strings (or `/cdn-cgi/l/email-protection#...` URLs).
+/// Credits: Usama Ejaz (https://usamaejaz.com/cloudflare-email-decoding/)
+class DecodeCfEmailStep final : public Step {
+public:
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+};
+
+/// Applies ASCII ROT13 cipher in-place to each string in `values`.
+class Rot13Step final : public Step {
+public:
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+};
+
+/// Reverses each string in `values` in-place by UTF-8 codepoints.
+class ReverseTextStep final : public Step {
+public:
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+};
+
+#ifdef XSEL_USE_AES
+/// Decrypts AES-128-CBC values using a 16-byte hex key and optional 16-byte hex IV.
+class DecryptAes128Step final : public Step {
+public:
+  DecryptAes128Step(std::string_view key, std::string_view iv = "",
+                    std::string_view encoding = "raw", bool unpad = true);
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  enum class Encoding { Raw, Base64, Hex };
+  std::array<uint8_t, 16> key_{};
+  std::array<uint8_t, 16> iv_{};
+  Encoding encoding_ = Encoding::Raw;
+  bool unpad_ = true;
+};
+#endif
+
 } // namespace scraper
