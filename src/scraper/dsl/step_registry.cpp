@@ -698,6 +698,47 @@ get_method_registry() {
                  opt_bool(args, 2, "normalize_headers", false),
                  opt_bool(args, 3, "trim_cells", true));
        }},
+      {"dl",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.Dl(opt_str(args, 0, "key", ""),
+              opt_bool(args, 1, "normalize_keys", false),
+              opt_bool(args, 2, "trim_values", true),
+              opt_bool(args, 3, "collapse_single", true));
+       }},
+      {"forms",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.Forms(opt_str(args, 0, "key", ""),
+                 opt_bool(args, 1, "include_hidden", true),
+                 opt_bool(args, 2, "include_options", true),
+                 opt_str(args, 3, "base_url", ""));
+       }},
+      {"microdata",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.Microdata(opt_str(args, 0, "key", ""),
+                     opt_bool(args, 1, "resolve_urls", false),
+                     opt_str(args, 2, "base_url", ""));
+       }},
+      {"extract_links",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.ExtractLinks(opt_str(args, 0, "key", ""),
+                        opt_str(args, 1, "base_url", ""),
+                        opt_bool(args, 2, "unique", true),
+                        opt_bool(args, 3, "include_rel_links", true));
+       }},
+      {"extract_media",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.ExtractMedia(opt_str(args, 0, "key", ""),
+                        opt_str(args, 1, "base_url", ""),
+                        opt_bool(args, 2, "parse_srcset", true));
+       }},
+      {"readability",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.Readability(opt_str(args, 0, "key", ""),
+                       opt_bool(args, 1, "include_html", false),
+                       opt_bool(args, 2, "include_headings", true),
+                       static_cast<size_t>(
+                           std::max<int64_t>(0, opt_int(args, 3, "min_text_len", 25))));
+       }},
       {"extract_meta",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
          b.ExtractMeta(opt_str(args, 0, "key", "meta"),

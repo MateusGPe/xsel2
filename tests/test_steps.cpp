@@ -642,6 +642,269 @@ TEST_CASE("Tier 2 steps: xpath, table, extract_meta, parse_date, unicode, fuzzy"
   CHECK(res["specs_table"][0]["spec_name"].as<std::string>() == "Weight");
   CHECK(res["specs_table"][0]["value_unit"].as<std::string>() == "1.2");
 
+  // Also test DlStep and FormsStep directly
+  {
+    const std::string dl_html = R"(
+      <dl class="specs">
+        <dt>Brand</dt><dd>  Acme  </dd>
+        <dt>Colors</dt><dd>Red</dd><dd>Blue</dd>
+        <div><dt>Brand</dt><dd>Duplicate</dd></div>
+        <dt>Empty Term</dt>
+      </dl>
+    )";
+    scraper::ScraperBuilder dl_sb;
+    dl_sb.Select("dl.specs").Dl("specs", true, true, true);
+    const auto dl_res = dl_sb.scrape_from_string(dl_html);
+    REQUIRE(dl_res["specs"].is_object());
+    CHECK(dl_res["specs"]["brand"].as<std::string>() == "Acme");
+    CHECK(dl_res["specs"]["brand_2"].as<std::string>() == "Duplicate");
+    REQUIRE(dl_res["specs"]["colors"].is_array());
+    CHECK(dl_res["specs"]["colors"].size() == 2);
+    CHECK(dl_res["specs"]["colors"][0].as<std::string>() == "Red");
+    CHECK(dl_res["specs"]["colors"][1].as<std::string>() == "Blue");
+    CHECK(dl_res["specs"]["empty_term"].as<std::string>() == "");
+
+    // Dual-mode (key == "")
+    scraper::ScraperBuilder dl_val_sb;
+    dl_val_sb.Select("dl.specs").Dl("", false, true, false).Set("raw_dl");
+    const auto dl_val_res = dl_val_sb.scrape_from_string(dl_html);
+    const auto parsed = jsoncons::json::parse(dl_val_res["raw_dl"].as<std::string>());
+    REQUIRE(parsed["Brand"].is_array());
+    CHECK(parsed["Brand"][0].as<std::string>() == "Acme");
+
+    // Multi-dt sharing one dd, and missing <dl>
+    scraper::ScraperBuilder multi_dt_sb;
+    multi_dt_sb.Select("body").Dl("multi_dl", true, true, true);
+    const auto multi_dt_res = multi_dt_sb.scrape_from_string(
+        "<body><dl><dt>Alias 1</dt><dt>Alias 2</dt><dd>Shared Val</dd></dl></body>");
+    CHECK(multi_dt_res["multi_dl"]["alias_1"].as<std::string>() == "Shared Val");
+    CHECK(multi_dt_res["multi_dl"]["alias_2"].as<std::string>() == "Shared Val");
+
+    scraper::ScraperBuilder missing_dl_sb;
+    missing_dl_sb.Select("body").Dl("missing_dl");
+    const auto missing_dl_res = missing_dl_sb.scrape_from_string("<body><p>none</p></body>");
+    CHECK_FALSE(missing_dl_res.contains("missing_dl"));
+  }
+
+  {
+    const std::string form_html = R"(
+      <div class="wrap">
+        <form id="search" action="/search" method="post">
+          <input type="hidden" name="csrf" value="tok123" />
+          <input type="text" name="q" placeholder="Search..." required />
+          <input type="checkbox" name="in_stock" value="1" checked />
+          <select name="cat">
+            <option value="all">All</option>
+            <option value="books" selected>Books</option>
+          </select>
+          <textarea name="notes">  hello  </textarea>
+          <button type="submit">Go</button>
+        </form>
+      </div>
+    )";
+    scraper::ScraperBuilder form_sb;
+    form_sb.Select(".wrap").Forms("forms", true, true, "https://shop.example.com");
+    const auto form_res = form_sb.scrape_from_string(form_html);
+    REQUIRE(form_res["forms"].is_array());
+    REQUIRE(form_res["forms"].size() == 1);
+    const auto &f = form_res["forms"][0];
+    CHECK(f["id"].as<std::string>() == "search");
+    CHECK(f["action"].as<std::string>() == "https://shop.example.com/search");
+    CHECK(f["method"].as<std::string>() == "POST");
+    REQUIRE(f["fields"].is_array());
+    REQUIRE(f["fields"].size() == 6);
+    CHECK(f["fields"][0]["type"].as<std::string>() == "hidden");
+    CHECK(f["fields"][0]["value"].as<std::string>() == "tok123");
+    CHECK(f["fields"][1]["required"].as<bool>() == true);
+    CHECK(f["fields"][2]["checked"].as<bool>() == true);
+    CHECK(f["fields"][3]["tag"].as<std::string>() == "select");
+    CHECK(f["fields"][3]["value"].as<std::string>() == "books");
+    REQUIRE(f["fields"][3]["options"].size() == 2);
+    CHECK(f["fields"][3]["options"][1]["selected"].as<bool>() == true);
+    CHECK(f["fields"][4]["value"].as<std::string>() == "hello");
+    CHECK(f["fields"][5]["text"].as<std::string>() == "Go");
+
+    // include_hidden=false
+    scraper::ScraperBuilder no_hidden_sb;
+    no_hidden_sb.Select("form").Forms("forms", false, false);
+    const auto no_hidden_res = no_hidden_sb.scrape_from_string(form_html);
+    CHECK(no_hidden_res["forms"][0]["fields"].size() == 5);
+    CHECK_FALSE(no_hidden_res["forms"][0]["fields"][2].contains("options"));
+
+    // <select multiple> with <optgroup>, disabled attr, and nested <form> skipped
+    const std::string adv_form_html = R"(
+      <form id="outer">
+        <select name="tags" multiple>
+          <optgroup label="Core">
+            <option value="a" selected>A</option>
+            <option value="b">B</option>
+            <option value="c" selected>C</option>
+          </optgroup>
+        </select>
+        <button type="reset" disabled>Reset</button>
+        <form id="nested"><input type="text" name="ignored" /></form>
+      </form>
+    )";
+    scraper::ScraperBuilder adv_sb;
+    adv_sb.Select("form#outer").Forms("adv");
+    const auto adv_res = adv_sb.scrape_from_string(adv_form_html);
+    REQUIRE(adv_res["adv"].size() == 1);
+    CHECK(adv_res["adv"][0]["method"].as<std::string>() == "GET");
+    REQUIRE(adv_res["adv"][0]["fields"].size() == 2);
+    CHECK(adv_res["adv"][0]["fields"][0]["multiple"].as<bool>() == true);
+    REQUIRE(adv_res["adv"][0]["fields"][0]["value"].is_array());
+    CHECK(adv_res["adv"][0]["fields"][0]["value"].size() == 2);
+    CHECK(adv_res["adv"][0]["fields"][0]["value"][0].as<std::string>() == "a");
+    CHECK(adv_res["adv"][0]["fields"][0]["value"][1].as<std::string>() == "c");
+    CHECK(adv_res["adv"][0]["fields"][1]["disabled"].as<bool>() == true);
+  }
+
+  // Batch 2: MicrodataStep, ExtractLinksStep, ExtractMediaStep
+  {
+    const std::string micro_html = R"(
+      <html>
+        <body>
+          <div itemscope itemtype="https://schema.org/Product" itemid="sku-1" itemref="extra-brand">
+            <span itemprop="name">Pro Keyboard</span>
+            <meta itemprop="sku" content="KB-75" />
+            <a itemprop="url" href="/kb-75">Link</a>
+            <time itemprop="releaseDate" datetime="2026-05-01">May 1</time>
+            <span itemprop="color">Black</span>
+            <span itemprop="color">Silver</span>
+            <div itemprop="offers" itemscope itemtype="https://schema.org/Offer">
+              <meta itemprop="priceCurrency" content="USD" />
+              <span itemprop="price">149.00</span>
+            </div>
+          </div>
+          <span id="extra-brand" itemprop="brand">KeyWorks</span>
+        </body>
+      </html>
+    )";
+    scraper::ScraperBuilder micro_sb;
+    micro_sb.Select("body").Microdata("micro", true, "https://shop.example.com");
+    const auto micro_res = micro_sb.scrape_from_string(micro_html);
+    REQUIRE(micro_res["micro"].is_array());
+    REQUIRE(micro_res["micro"].size() == 1);
+    const auto &item = micro_res["micro"][0];
+    CHECK(item["@type"].as<std::string>() == "https://schema.org/Product");
+    CHECK(item["@id"].as<std::string>() == "https://shop.example.com/sku-1");
+    CHECK(item["name"].as<std::string>() == "Pro Keyboard");
+    CHECK(item["sku"].as<std::string>() == "KB-75");
+    CHECK(item["url"].as<std::string>() == "https://shop.example.com/kb-75");
+    CHECK(item["releaseDate"].as<std::string>() == "2026-05-01");
+    CHECK(item["brand"].as<std::string>() == "KeyWorks");
+    REQUIRE(item["color"].is_array());
+    CHECK(item["color"].size() == 2);
+    CHECK(item["offers"]["@type"].as<std::string>() == "https://schema.org/Offer");
+    CHECK(item["offers"]["price"].as<std::string>() == "149.00");
+  }
+
+  {
+    const std::string links_html = R"(
+      <html>
+        <head>
+          <link rel="canonical" href="/page/2" />
+          <link rel="next" href="/page/3" />
+        </head>
+        <body>
+          <nav>
+            <a href="/page/1" rel="prev">Prev</a>
+            <a href="/items/a" title="Item A">Alpha</a>
+            <a href="/items/a">Alpha Dup</a>
+            <a href="/items/b" target="_blank">Beta</a>
+          </nav>
+        </body>
+      </html>
+    )";
+    scraper::ScraperBuilder links_sb;
+    links_sb.Select("html").ExtractLinks("links_data", "https://example.com", true, true);
+    const auto links_res = links_sb.scrape_from_string(links_html);
+    REQUIRE(links_res["links_data"].is_object());
+    REQUIRE(links_res["links_data"]["links"].is_array());
+    CHECK(links_res["links_data"]["links"].size() == 3);
+    CHECK(links_res["links_data"]["links"][0]["href"].as<std::string>() ==
+          "https://example.com/page/1");
+    CHECK(links_res["links_data"]["links"][1]["title"].as<std::string>() == "Item A");
+    CHECK(links_res["links_data"]["pagination"]["prev"].as<std::string>() ==
+          "https://example.com/page/1");
+    CHECK(links_res["links_data"]["pagination"]["next"].as<std::string>() ==
+          "https://example.com/page/3");
+    CHECK(links_res["links_data"]["pagination"]["canonical"].as<std::string>() ==
+          "https://example.com/page/2");
+  }
+
+  {
+    const std::string media_html = R"(
+      <div class="gallery">
+        <picture>
+          <source srcset="/img/hero-800.webp 800w, /img/hero-1600.webp 1600w" type="image/webp" />
+          <img src="/img/hero.jpg" alt="Hero" width="800" height="600" srcset="/img/hero-1x.jpg 1x, /img/hero-2x.jpg 2x" />
+        </picture>
+        <video src="/vid/demo.mp4" poster="/img/poster.jpg" controls></video>
+      </div>
+    )";
+    scraper::ScraperBuilder media_sb;
+    media_sb.Select(".gallery").ExtractMedia("media", "https://cdn.example.com", true);
+    const auto media_res = media_sb.scrape_from_string(media_html);
+    REQUIRE(media_res["media"].is_array());
+    REQUIRE(media_res["media"].size() == 3);
+    CHECK(media_res["media"][0]["tag"].as<std::string>() == "source");
+    CHECK(media_res["media"][0]["type"].as<std::string>() == "image/webp");
+    REQUIRE(media_res["media"][0]["srcset"].size() == 2);
+    CHECK(media_res["media"][0]["srcset"][0]["url"].as<std::string>() ==
+          "https://cdn.example.com/img/hero-800.webp");
+    CHECK(media_res["media"][0]["srcset"][1]["weight"].as<double>() == 1600.0);
+    CHECK(media_res["media"][1]["tag"].as<std::string>() == "img");
+    CHECK(media_res["media"][1]["src"].as<std::string>() ==
+          "https://cdn.example.com/img/hero.jpg");
+    CHECK(media_res["media"][1]["alt"].as<std::string>() == "Hero");
+    CHECK(media_res["media"][2]["tag"].as<std::string>() == "video");
+    CHECK(media_res["media"][2]["controls"].as<bool>() == true);
+  }
+
+  // Batch 3: ReadabilityStep
+  {
+    const std::string article_html = R"(
+      <html>
+        <head><title>Site Title — Tech Blog</title></head>
+        <body>
+          <nav class="top-nav"><a href="/">Home</a> <a href="/about">About</a> <a href="/contact">Contact</a></nav>
+          <aside class="sidebar"><h3>Related</h3><p>Click here for ads and promos.</p></aside>
+          <main>
+            <article class="post-content">
+              <h1>Understanding Native C++20 Scrapers</h1>
+              <p>Native HTML parsing with libxml2 avoids browser startup overhead and keeps memory usage predictable across large crawls.</p>
+              <h2>Pipeline Architecture</h2>
+              <p>Declarative steps compose cleanly so teams can extract tables, forms, microdata, and clean article prose without fragile regexes.</p>
+            </article>
+          </main>
+          <footer class="site-footer"><p>Copyright 2026 Example Corp. All rights reserved.</p></footer>
+        </body>
+      </html>
+    )";
+    scraper::ScraperBuilder read_sb;
+    read_sb.Select("html").Readability("article", true, true, 20);
+    const auto read_res = read_sb.scrape_from_string(article_html);
+    REQUIRE(read_res["article"].is_object());
+    CHECK(read_res["article"]["title"].as<std::string>() ==
+          "Understanding Native C++20 Scrapers");
+    const std::string body = read_res["article"]["text"].as<std::string>();
+    CHECK(body.find("Native HTML parsing with libxml2") != std::string::npos);
+    CHECK(body.find("Declarative steps compose cleanly") != std::string::npos);
+    CHECK(body.find("Copyright 2026") == std::string::npos);
+    CHECK(body.find("Click here for ads") == std::string::npos);
+    CHECK(read_res["article"]["excerpt"].as<std::string>().find(
+              "Native HTML parsing") != std::string::npos);
+    CHECK(read_res["article"]["word_count"].as<int64_t>() > 20);
+    CHECK(read_res["article"]["char_count"].as<int64_t>() > 100);
+    REQUIRE(read_res["article"]["headings"].is_array());
+    REQUIRE(read_res["article"]["headings"].size() == 2);
+    CHECK(read_res["article"]["headings"][0]["level"].as<int>() == 1);
+    CHECK(read_res["article"]["headings"][1]["level"].as<int>() == 2);
+    CHECK(read_res["article"]["html"].as<std::string>().find("<p>") !=
+          std::string::npos);
+  }
+
   CHECK(res["release_date"].as<std::string>() == "2026-11-19");
   CHECK(res["release_unix"].is_int64());
   CHECK(res["release_unix"].as<int64_t>() == 1795091400);

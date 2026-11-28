@@ -900,6 +900,12 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 | `xpath` | `(expr, attr="")` | Appends to `values` | `libxml2` XPath 1.0 |
 | `xpath3` | `(expr, attr="")` | Appends to `values` | `lxml2-query` XPath 3.1 (when `XSEL_USE_XPATH3=ON`) |
 | `table` | `(key="", header=true, normalize_headers=false, trim_cells=true)` | `values` (or `dict[key]` + clears `values`) | `colspan` up to 64 |
+| `dl` | `(key="", normalize_keys=false, trim_values=true, collapse_single=true)` | `values` (or `dict[key]` + clears `values`) | `<dl>/<dt>/<dd>` key-value extraction |
+| `forms` | `(key="", include_hidden=true, include_options=true, base_url="")` | `values` (or `dict[key]` + clears `values`) | `<form>` action, method & fields |
+| `microdata` | `(key="", resolve_urls=false, base_url="")` | `values` (or `dict[key]` + clears `values`) | HTML5 `itemscope`/`itemprop` + `itemref` |
+| `extract_links` | `(key="", base_url="", unique=true, include_rel_links=true)` | `values` (or `dict[key]` + clears `values`) | `<a>` links + `pagination` (`next`/`prev`) |
+| `extract_media` | `(key="", base_url="", parse_srcset=true)` | `values` (or `dict[key]` + clears `values`) | `<img>`/`<source>`/`<video>`/`<audio>` + `srcset` |
+| `readability` | `(key="", include_html=false, include_headings=true, min_text_len=25)` | `values` (or `dict[key]` + clears `values`) | Main article text, title, excerpt & headings |
 | `extract_meta` | `(key="meta", include_json_ld=true, index_json_ld=false)` | Writes to `dict` | `<title>`, `<meta>`, canonical, JSON-LD (`+ json_ld_by_type`) |
 | `parse_date` | `(fmt="", output="iso", key="", tz="UTC", now="")` | `values` (or `dict[key]` + clears `values`) | `absl::Time` + relative dates |
 | `unicode_normalize` | `(form="NFC")` | `values` | `NFC`, `NFD`, `NFKC`, `NFKD` |
@@ -931,6 +937,52 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
   - If `key != ""`: writes native JSON array to `dict[key]` and **clears `values`**.
   - If `key == ""`: pushes serialized JSON string into `values`.
 - **Example**: `$("table.specs") { table(key="specs", normalize_headers=true) }`
+
+#### `dl(key="", normalize_keys=false, trim_values=true, collapse_single=true)`
+- **Behavior**: Extracts the current `<dl>` (or first descendant `<dl>`, including HTML5 `<div>`-wrapped groups) into a JSON object mapping `<dt>` terms to `<dd>` definitions.
+  - Duplicate `<dt>` keys are deduplicated with `_2`, `_3`, ...; `normalize_keys=true` lowercases and replaces non-alphanumeric runs with `_`.
+  - `collapse_single=true`: a single `<dd>` becomes a string, multiple `<dd>`s become a JSON array, and 0 `<dd>`s become `""`. When `collapse_single=false`, every term maps to a JSON array.
+  - If `key != ""`: writes native JSON object to `dict[key]` and **clears `values`**.
+  - If `key == ""`: pushes serialized JSON string into `values`.
+- **Example**: `$("dl.specs") { dl(key="specs", normalize_keys=true) }`
+
+#### `forms(key="", include_hidden=true, include_options=true, base_url="")`
+- **Behavior**: Extracts the current `<form>` (as a 1-element array) or all descendant `<form>` elements into a JSON array of form objects (`id`, `name`, `action`, `method` defaulting to `"GET"`, `enctype`, and `fields`).
+  - `fields` includes `<input>`, `<textarea>`, `<select>`, and `<button>` controls in DOM order (skipping nested `<form>`s).
+  - `include_hidden=false` skips `<input type="hidden">`; `include_options=true` includes `<select>` `<option>` lists (`value`, `text`, `selected`).
+  - If `base_url != ""`, resolves relative `action` URLs via `xmlBuildURI`.
+  - If `key != ""`: writes native JSON array to `dict[key]` and **clears `values`**.
+  - If `key == ""`: pushes serialized JSON string into `values`.
+- **Example**: `$("body") { forms(key="forms", base_url="https://example.com") }`
+
+#### `microdata(key="", resolve_urls=false, base_url="")`
+- **Behavior**: Extracts top-level `[itemscope]` items into a JSON array of objects (`@type`, `@id`, and `itemprop` fields), recursively nesting child `itemscope` properties, smart-collapsing repeated `itemprop` values into arrays, and resolving `itemref` IDs across the document.
+  - Evaluates property values per the HTML5 Microdata spec (`content` on `<meta>`, `src` on media elements, `href` on `<a>`/`<link>`, `data` on `<object>`, `value` on `<data>`/`<meter>`, `datetime` on `<time>`, otherwise trimmed text).
+  - `resolve_urls=true` resolves URLs against `base_url`.
+  - If `key != ""`: writes native JSON array to `dict[key]` and **clears `values`**.
+  - If `key == ""`: pushes serialized JSON string into `values`.
+- **Example**: `$("body") { microdata(key="microdata", resolve_urls=true, base_url="https://shop.example.com") }`
+
+#### `extract_links(key="", base_url="", unique=true, include_rel_links=true)`
+- **Behavior**: Extracts `<a href>` elements into `{ links: [...], pagination: { ... } }` (each link has `href`, `text`, and optional `rel`, `title`, `target`).
+  - `pagination` collects `next`, `prev`, `first`, `last`, `canonical`, and `alternate` from `<a>` and (when `include_rel_links=true`) `<link rel>` tags.
+  - Resolves URLs against `base_url` if non-empty; deduplicates `links` by resolved `href` when `unique=true`.
+  - If `key != ""`: writes native JSON object to `dict[key]` and **clears `values`**.
+  - If `key == ""`: pushes serialized JSON string into `values`.
+- **Example**: `$("html") { extract_links(key="links_info", base_url="https://example.com") }`
+
+#### `extract_media(key="", base_url="", parse_srcset=true)`
+- **Behavior**: Extracts `<img>`, `<source>`, `<video>`, and `<audio>` elements into a JSON array of media objects (`tag`, `src`, `alt`, `width`, `height`, `type`, `media`, `poster`, `controls`, `srcset`).
+  - When `parse_srcset=true`, parses `srcset` attributes into `[{ url, weight }]` arrays (resolving URLs against `base_url` if non-empty).
+  - If `key != ""`: writes native JSON array to `dict[key]` and **clears `values`**.
+  - If `key == ""`: pushes serialized JSON string into `values`.
+- **Example**: `$("body") { extract_media(key="media", base_url="https://cdn.example.com") }`
+
+#### `readability(key="", include_html=false, include_headings=true, min_text_len=25)`
+- **Behavior**: Scores candidate containers (`<article>`, `<main>`, `<section>`, `<div>`) while filtering out boilerplate (`<nav>`, `<footer>`, `<aside>`, `<form>`, `<script>`, `<style>`, and sidebar/cookie/banner/comment/promo/menu classes) and extracts `{ title, text, excerpt, word_count, char_count }` (plus `headings: [{ level, text }]` when `include_headings=true` and `html` when `include_html=true`).
+  - If `key != ""`: writes native JSON object to `dict[key]` and **clears `values`**.
+  - If `key == ""`: pushes serialized JSON string into `values`.
+- **Example**: `$("html") { readability(key="article", include_headings=true) }`
 
 #### `extract_meta(key="meta", include_json_ld=true, index_json_ld=false)`
 - **Behavior**: Searches the current node for `<title>`, `<link rel="canonical" href="...">`, `<meta name|property|http-equiv="..." content="...">` (first occurrence wins per key), and `<script type="application/ld+json">` (parsed into `json_ld` array; malformed JSON-LD blocks are skipped silently).

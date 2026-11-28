@@ -680,6 +680,33 @@ PYBIND11_MODULE(_scraperpy, m) {
            py::arg("trim_cells") = true,
            py::arg("opts") = scraper::InsertOptions{},
            py::return_value_policy::reference_internal)
+      .def("dl", &ScraperPy::Dl, py::arg("key") = "",
+           py::arg("normalize_keys") = false, py::arg("trim_values") = true,
+           py::arg("collapse_single") = true,
+           py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+      .def("forms", &ScraperPy::Forms, py::arg("key") = "",
+           py::arg("include_hidden") = true, py::arg("include_options") = true,
+           py::arg("base_url") = "", py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+      .def("microdata", &ScraperPy::Microdata, py::arg("key") = "",
+           py::arg("resolve_urls") = false, py::arg("base_url") = "",
+           py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+      .def("extract_links", &ScraperPy::ExtractLinks, py::arg("key") = "",
+           py::arg("base_url") = "", py::arg("unique") = true,
+           py::arg("include_rel_links") = true,
+           py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+      .def("extract_media", &ScraperPy::ExtractMedia, py::arg("key") = "",
+           py::arg("base_url") = "", py::arg("parse_srcset") = true,
+           py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+      .def("readability", &ScraperPy::Readability, py::arg("key") = "",
+           py::arg("include_html") = false, py::arg("include_headings") = true,
+           py::arg("min_text_len") = 25,
+           py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
       .def("extract_meta", &ScraperPy::ExtractMeta, py::arg("key") = "meta",
            py::arg("include_json_ld") = true,
            py::arg("opts") = scraper::InsertOptions{},

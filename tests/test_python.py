@@ -300,6 +300,81 @@ def test_tier2_steps_python():
     assert out["scores"][0] == 1.0
 
 
+def test_dl_and_forms_python():
+    html = """
+    <html><body>
+      <dl class="specs">
+        <dt>CPU Brand</dt><dd>AMD</dd>
+        <dt>Ports</dt><dd>USB-C</dd><dd>HDMI</dd>
+      </dl>
+      <form action="/submit" method="post">
+        <input type="hidden" name="csrf" value="abc"/>
+        <select name="region">
+          <option value="us" selected>US</option>
+          <option value="eu">EU</option>
+        </select>
+      </form>
+    </body></html>
+    """
+    s = sp.ScraperPy()
+    s.select("dl.specs").dl("specs", normalize_keys=True)
+    s.select("body").forms("forms", include_hidden=True, include_options=True, base_url="https://example.com")
+    out = s.from_string(html)
+    assert out["specs"] == {"cpu_brand": "AMD", "ports": ["USB-C", "HDMI"]}
+    assert len(out["forms"]) == 1
+    assert out["forms"][0]["action"] == "https://example.com/submit"
+    assert out["forms"][0]["method"] == "POST"
+    assert out["forms"][0]["fields"][0]["value"] == "abc"
+    assert out["forms"][0]["fields"][1]["value"] == "us"
+    assert len(out["forms"][0]["fields"][1]["options"]) == 2
+
+
+def test_batch2_microdata_links_media_python():
+    html = """
+    <html>
+      <head><link rel="next" href="/p2"/></head>
+      <body>
+        <div itemscope itemtype="https://schema.org/Book">
+          <span itemprop="name">C++20</span>
+        </div>
+        <a href="/about">About</a>
+        <img src="/cover.jpg" alt="Cover" srcset="/cover-2x.jpg 2x"/>
+      </body>
+    </html>
+    """
+    s = sp.ScraperPy()
+    s.select("body").microdata("micro")
+    s.select("html").extract_links("links", base_url="https://example.com")
+    s.select("body").extract_media("media", base_url="https://example.com")
+    out = s.from_string(html)
+    assert out["micro"][0]["name"] == "C++20"
+    assert out["links"]["pagination"]["next"] == "https://example.com/p2"
+    assert out["media"][0]["src"] == "https://example.com/cover.jpg"
+    assert out["media"][0]["srcset"][0]["weight"] == 2.0
+
+
+def test_batch3_readability_python():
+    html = """
+    <html>
+      <body>
+        <nav><a href="/">Nav</a></nav>
+        <article>
+          <h1>Fast Parsing</h1>
+          <p>Readability extraction strips navigation and focuses on the main prose content.</p>
+        </article>
+        <footer>Footer text</footer>
+      </body>
+    </html>
+    """
+    s = sp.ScraperPy()
+    s.select("html").readability("article", include_html=False, include_headings=True)
+    out = s.from_string(html)
+    assert out["article"]["title"] == "Fast Parsing"
+    assert "Readability extraction" in out["article"]["text"]
+    assert "Footer text" not in out["article"]["text"]
+    assert out["article"]["word_count"] > 5
+
+
 @pytest.mark.skipif(not hasattr(sp.ScraperPy, "xpath3"), reason="Built without XSEL_USE_XPATH3")
 def test_xpath3_python(capfd):
     html = "<ul><li data-id='1'>A</li><li data-id='2'>B</li></ul>"
