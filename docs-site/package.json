@@ -1,10 +1,12 @@
 {
   "name": "xsel2-docs",
   "type": "module",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "scripts": {
     "dev": "astro dev",
+    "wasm": "../scripts/build_wasm.sh",
     "build": "astro build",
+    "prepreview": "npm run wasm && npm run build",
     "preview": "astro preview",
     "astro": "astro"
   },

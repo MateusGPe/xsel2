@@ -10,12 +10,20 @@ When running from a local CMake build (without installing into site-packages), i
 PYTHONPATH=build:. python3 examples/scrape_example.py
 ```
 
-## Building & Installing (`pip` / `uv` / Wheel Packaging)
+## Installing from PyPI
+
+```bash
+pip install xsel2
+# Or with uv:
+uv pip install xsel2
+```
+
+## Building from Source (`pip` / `uv` / Wheel Packaging)
 
 `scraperpy` uses `pyproject.toml` with `scikit-build-core` to compile the `_scraperpy` C++20 extension and bundle `_scraperpy.pyi` type stubs plus `py.typed` directly inside the wheel:
 
 ```bash
-# Install directly into the active Python environment
+# Install from a local checkout into the active Python environment
 pip install .
 # Or with uv:
 uv pip install .
