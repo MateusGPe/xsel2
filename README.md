@@ -1,5 +1,11 @@
 # xsel2
 
+[![CI](https://github.com/MateusGPe/xsel2/actions/workflows/ci.yml/badge.svg)](https://github.com/MateusGPe/xsel2/actions/workflows/ci.yml)
+[![Deploy Docs & WASM Playground](https://github.com/MateusGPe/xsel2/actions/workflows/deploy.yml/badge.svg)](https://github.com/MateusGPe/xsel2/actions/workflows/deploy.yml)
+[![Pack & Publish scraperpy](https://github.com/MateusGPe/xsel2/actions/workflows/python-package.yml/badge.svg)](https://github.com/MateusGPe/xsel2/actions/workflows/python-package.yml)
+[![PyPI](https://img.shields.io/pypi/v/xsel2)](https://pypi.org/project/xsel2/)
+[![License: MIT](https://img.shields.io/github/license/MateusGPe/xsel2)](https://github.com/MateusGPe/xsel2/blob/main/LICENSE)
+
 High-performance HTML/XML scraping, multi-pattern text search, and JSON transformation engine written in C++20, with the `xsel2` CLI, Python bindings (`scraperpy`), and the `xsel2` DSL (`.dsl`), a fluent pipeline language.
 
 ## 30-Second Before vs. After

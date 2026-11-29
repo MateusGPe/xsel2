@@ -2,9 +2,18 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
+    paths-ignore:
+      - "docs/**"
+      - "docs-site/**"
+      - "*.md"
   pull_request:
-    branches: [main]
+    branches: [main, dev]
+    paths-ignore:
+      - "docs/**"
+      - "docs-site/**"
+      - "*.md"
+  workflow_dispatch:
 
 jobs:
   build-and-test:
@@ -26,3 +35,68 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+  build-cli-release:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+          - os: macos-15
+            platform: macos-arm64
+          - os: macos-15-intel
+            platform: macos-x86_64
+          - os: windows-latest
+            platform: windows-amd64
+        variant:
+          - name: default
+            cmake_flags: >-
+              -DXSEL_FETCH_LIBXML2=ON
+              -DXSEL_USE_XPATH3=ON
+              -DLXML2_QUERY_HTML5=OFF
+              -DLXML2_QUERY_CSS_RE2=OFF
+          - name: full
+            cmake_flags: >-
+              -DXSEL_FETCH_LIBXML2=ON
+              -DXSEL_USE_XPATH3=ON
+              -DLXML2_QUERY_HTML5=ON
+              -DLXML2_QUERY_CSS_RE2=ON
+
+    runs-on: ${{ matrix.target.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure Release CLI (${{ matrix.variant.name }})
+        run: >
+          cmake -B build-cli
+          -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTING=OFF
+          ${{ matrix.variant.cmake_flags }}
+
+      - name: Build xsel2 CLI (${{ matrix.variant.name }})
+        run: cmake --build build-cli --config Release --target xsel2 --parallel
+
+      - name: Package CLI archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          tar -C build-cli -czf "dist/xsel2-${{ matrix.target.platform }}-${{ matrix.variant.name }}.tar.gz" xsel2
+
+      - name: Package CLI archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path build-cli/Release/xsel2.exe -DestinationPath "dist/xsel2-${{ matrix.target.platform }}-${{ matrix.variant.name }}.zip"
+
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xsel2-cli-${{ matrix.target.platform }}-${{ matrix.variant.name }}
+          path: dist/*

@@ -8,13 +8,9 @@
 
 namespace scraper::dsl {
 
-DslValue::DslValue(std::string name, bool is_ident) {
-  if (is_ident) {
-    value = Identifier{std::move(name)};
-  } else {
-    value = std::move(name);
-  }
-}
+DslValue::DslValue(std::string name, bool is_ident)
+    : value(is_ident ? ValueType{Identifier{std::move(name)}}
+                     : ValueType{std::move(name)}) {}
 
 std::string DslValue::to_string() const {
   if (is_null()) {
