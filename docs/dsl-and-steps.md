@@ -1,4 +1,12 @@
+<p>
+  <a href="../README.md">
+    <img src="./images/xsel2-logo.svg" alt="xsel2" width="40" align="left" />
+  </a>
+</p>
+
 # `xsel2` DSL & Pipeline Steps Manual
+
+<br clear="left" />
 
 The `xsel2` DSL (`.dsl`) is a declarative, fluent pipeline language for HTML/XML scraping, multi-pattern text extraction, and JSON/CSV transformation. It compiles directly into `scraper::ScraperBuilder` pipelines and runs identically from the `xsel2` CLI, Python (`scraperpy`), and C++ (`scraper::dsl::DslParser`).
 

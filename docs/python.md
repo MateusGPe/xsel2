@@ -1,4 +1,12 @@
+<p>
+  <a href="../README.md">
+    <img src="./images/xsel2-logo.svg" alt="xsel2" width="40" align="left" />
+  </a>
+</p>
+
 # Python Bindings (`scraperpy`)
+
+<br clear="left" />
 
 `scraperpy` wraps the compiled `_scraperpy` C++20 extension module and ships type stubs in [`scraperpy-stubs/_scraperpy.pyi`](../scraperpy-stubs/_scraperpy.pyi).
 

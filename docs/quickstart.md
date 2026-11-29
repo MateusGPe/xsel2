@@ -1,4 +1,12 @@
+<p>
+  <a href="../README.md">
+    <img src="./images/xsel2-logo.svg" alt="xsel2" width="40" align="left" />
+  </a>
+</p>
+
 # Quickstart
+
+<br clear="left" />
 
 Get `xsel2` built, tested, and running in a few minutes.
 

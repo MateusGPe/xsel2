@@ -1,4 +1,10 @@
-# xsel2
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/MateusGPe/xsel2/main/docs/images/xsel2-banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/MateusGPe/xsel2/main/docs/images/xsel2-banner-light.svg" />
+    <img alt="xsel2 — Extract clean, typed JSON from messy HTML and embedded script JS states at C++20 speed" src="https://raw.githubusercontent.com/MateusGPe/xsel2/main/docs/images/xsel2-banner-light.svg" width="100%" />
+  </picture>
+</p>
 
 [![CI](https://github.com/MateusGPe/xsel2/actions/workflows/ci.yml/badge.svg)](https://github.com/MateusGPe/xsel2/actions/workflows/ci.yml)
 [![Deploy Docs & WASM Playground](https://github.com/MateusGPe/xsel2/actions/workflows/deploy.yml/badge.svg)](https://github.com/MateusGPe/xsel2/actions/workflows/deploy.yml)
