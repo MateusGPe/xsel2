@@ -1,3 +1,4 @@
+#include "common/aes128.hpp"
 #include "common/fuzzy.hpp"
 #include "common/hex_utils.hpp"
 #include "common/json_utils.hpp"
@@ -450,4 +451,166 @@ TEST_CASE("hex helpers reject odd length, non-hex digits, and short input",
   const std::vector<uint8_t> bytes{0x00, 0x0F, 0xA5, 0xFF};
   CHECK(xsel::common::bytes_to_hex(bytes) == "000fa5ff");
   CHECK(xsel::common::bytes_to_hex({}).empty());
+}
+
+TEST_CASE("aes128 parse_hex_16 and aes128_cbc_decrypt cover NIST vectors and edge cases",
+          "[common][aes128]") {
+  // parse_hex_16: 32-char lower/upper with/without 0x/0X
+  const auto k1 = xsel::common::parse_hex_16(
+      "2b7e151628aed2a6abf7158809cf4f3c", "key");
+  const auto k2 = xsel::common::parse_hex_16(
+      "0x2B7E151628AED2A6ABF7158809CF4F3C", "key");
+  const auto k3 = xsel::common::parse_hex_16(
+      "0X2B7E151628AED2A6ABF7158809CF4F3C", "key");
+  CHECK(k1 == k2);
+  CHECK(k1 == k3);
+  CHECK(k1[0] == 0x2b);
+  CHECK(k1[15] == 0x3c);
+
+  for (const char *bad_hex : {"abc", "zz00112233445566778899aabbccddeeff",
+                              "00112233445566778899aabbccddee",
+                              "00112233445566778899aabbccddeeff00"}) {
+    bool threw_with_label = false;
+    try {
+      (void)xsel::common::parse_hex_16(bad_hex, "my_iv");
+    } catch (const std::invalid_argument &e) {
+      threw_with_label = std::string(e.what()).find("my_iv") != std::string::npos;
+    }
+    CHECK(threw_with_label);
+  }
+
+  // NIST SP 800-38A F.2.2 (CBC-AES128.Decrypt, 2 blocks)
+  const auto iv = xsel::common::parse_hex_16(
+      "000102030405060708090a0b0c0d0e0f", "iv");
+  std::string ct;
+  REQUIRE(xsel::common::hex_decode(
+      "7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b2", ct));
+  std::string expected_pt;
+  REQUIRE(xsel::common::hex_decode(
+      "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51",
+      expected_pt));
+  CHECK(xsel::common::aes128_cbc_decrypt(ct, k1, iv, false) == expected_pt);
+
+  // Empty ciphertext returns ""
+  CHECK(xsel::common::aes128_cbc_decrypt("", k1, iv, true).empty());
+  // Non-multiple of 16 throws
+  CHECK_THROWS_AS(xsel::common::aes128_cbc_decrypt("short", k1, iv, false),
+                  std::runtime_error);
+}
+
+TEST_CASE("fuzzy_similarity, jaro_winkler_similarity, and levenshtein_similarity",
+          "[common][fuzzy]") {
+  using namespace xsel::common;
+  CHECK(parse_fuzzy_algo("jaro_winkler") == FuzzyAlgo::JaroWinkler);
+  CHECK(parse_fuzzy_algo("levenshtein") == FuzzyAlgo::Levenshtein);
+  CHECK(parse_fuzzy_algo("edit") == FuzzyAlgo::Levenshtein);
+  CHECK_THROWS_AS(parse_fuzzy_algo(""), std::invalid_argument);
+  CHECK_THROWS_AS(parse_fuzzy_algo("JW"), std::invalid_argument);
+
+  const double jw_martha = jaro_winkler_similarity("MARTHA", "MARHTA");
+  CHECK(jw_martha > 0.94);
+  CHECK(jw_martha < 1.0);
+  const double jw_dwayne = jaro_winkler_similarity("DWAYNE", "DUANE");
+  CHECK(jw_dwayne > 0.80);
+  CHECK(jw_dwayne < 0.90);
+  const double jw_dixon = jaro_winkler_similarity("DIXON", "DICKSONX");
+  CHECK(jw_dixon > 0.75);
+  CHECK(jw_dixon < 0.85);
+  CHECK(jaro_winkler_similarity("a", "a") == 1.0);
+  CHECK(jaro_winkler_similarity("a", "b") == 0.0);
+  CHECK(jaro_winkler_similarity("abcdef", "abcdez") > 0.9);
+  CHECK(jaro_winkler_similarity("Martha", "martha", true) < 1.0);
+  CHECK(jaro_winkler_similarity("Martha", "martha", false) == 1.0);
+
+  CHECK(levenshtein_similarity("abc", "abc") == 1.0);
+  CHECK(levenshtein_similarity("abc", "xyz") == 0.0);
+  const double lev_ks = levenshtein_similarity("kitten", "sitting");
+  CHECK(lev_ks > 0.55);
+  CHECK(lev_ks < 0.60);
+  CHECK(fuzzy_similarity("kitten", "sitting", FuzzyAlgo::Levenshtein, true) ==
+        lev_ks);
+  CHECK(fuzzy_similarity("Martha", "martha", FuzzyAlgo::JaroWinkler, false) ==
+        1.0);
+  // ASCII-only case folding: non-ASCII É vs é remains distinct
+  CHECK(levenshtein_similarity("\xC3\x89", "\xC3\xA9", false) < 1.0);
+}
+
+TEST_CASE("json_utils compare_json, canonical_json_key, and helpers edge cases",
+          "[common][json]") {
+  using namespace xsel::common;
+  // Arrays & objects comparison
+  CHECK(compare_json(jsoncons::json::parse("[1]"),
+                     jsoncons::json::parse("[1, 2]")) < 0);
+  CHECK(compare_json(jsoncons::json::parse("[]"),
+                     jsoncons::json::parse("[1]")) < 0);
+  CHECK(compare_json(jsoncons::json::parse("[1, 2]"),
+                     jsoncons::json::parse("[1, 2]")) == 0);
+  CHECK(compare_json(jsoncons::json::parse(R"({"b":2,"a":1})"),
+                     jsoncons::json::parse(R"({"a":1,"b":2})")) == 0);
+  CHECK(compare_json(jsoncons::json::parse(R"({"a":1})"),
+                     jsoncons::json::parse(R"({"a":1,"b":2})")) < 0);
+  CHECK(compare_json(jsoncons::json::parse(R"({"a":1})"),
+                     jsoncons::json::parse(R"({"a":2})")) < 0);
+
+  // compare_uint_double via compare_json
+  CHECK(compare_json(jsoncons::json(uint64_t{42}), jsoncons::json(-1.0)) > 0);
+  CHECK(compare_json(jsoncons::json(uint64_t{42}), jsoncons::json(42.5)) < 0);
+  CHECK(compare_json(jsoncons::json(uint64_t{42}), jsoncons::json(1e25)) < 0);
+
+  // MAX_JSON_DEPTH guard
+  CHECK_THROWS_AS(
+      compare_json(jsoncons::json(1), jsoncons::json(1), MAX_JSON_DEPTH + 1),
+      std::runtime_error);
+  CHECK_NOTHROW(canonical_json_key(jsoncons::json(1), MAX_JSON_DEPTH));
+  CHECK_THROWS_AS(canonical_json_key(jsoncons::json(1), MAX_JSON_DEPTH + 1),
+                  std::runtime_error);
+
+  // Control-char escaping in object keys
+  jsoncons::json ctrl_obj = jsoncons::json::object();
+  ctrl_obj["\b\f\r\t\"\\\x01"] = 1;
+  CHECK(canonical_json_key(ctrl_obj).find("\\b\\f\\r\\t\\\"\\\\\\u0001") !=
+        std::string::npos);
+
+  CHECK(json_to_string(jsoncons::json::parse("[1,2]")) == "[1,2]");
+  CHECK(json_to_string(jsoncons::json::parse(R"({"a":1})")) == R"({"a":1})");
+  CHECK_FALSE(is_empty_json(jsoncons::json(" ")));
+  jsoncons::json obj = jsoncons::json::object();
+  obj["x"] = 1;
+  CHECK(next_unique_key(obj, "x") == "x_0");
+}
+
+TEST_CASE("string_utils, utf, hex_utils, and number_parse additional edge cases",
+          "[common][string][utf][number]") {
+  using namespace xsel::common;
+  CHECK(strip_c_comments("a /* b */\n// c\nd", false, true) == "a /* b */\n\nd");
+  CHECK(strip_c_comments("a /* b */\n// c\nd", true, false) == "a \n// c\nd");
+  CHECK(strip_c_comments("a / b") == "a / b");
+  CHECK(strip_c_comments("\"abc\\") == "\"abc\\");
+
+  std::ostringstream oss_dump;
+  dump_string("\b\f\r\x7F", 4, oss_dump);
+  CHECK(oss_dump.str() == "\\b\\f\\r\x7F");
+  std::ostringstream oss_empty;
+  dump_string("", 0, oss_empty);
+  CHECK(oss_empty.str().empty());
+  CHECK(trim_ws_sv("\f\v hi \v\f") == "hi");
+  CHECK(reverse_utf8("a\xE2\x82\xAC" "b") == "b\xE2\x82\xAC" "a");
+  CHECK(reverse_utf8(std::string("a\xFF\x80", 3)).size() == 3);
+
+  std::string u8;
+  append_utf8_codepoint(u8, 0x1F600);
+  CHECK(u8 == "\xF0\x9F\x98\x80");
+  const char *empty_s = "";
+  CHECK(utf8_iterate(empty_s, 0, nullptr) == empty_s);
+
+  double d = 1.0;
+  REQUIRE(parse_double("-0", d));
+  CHECK(d == 0.0);
+  REQUIRE(parse_double("-0.0", d));
+  CHECK(d == 0.0);
+  REQUIRE(parse_double("5e-324", d));
+  CHECK(d > 0.0);
+  const std::string long_num = "1." + std::string(70, '0');
+  REQUIRE(parse_double(long_num, d));
+  CHECK(d == 1.0);
 }

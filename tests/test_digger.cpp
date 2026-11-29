@@ -1,4 +1,6 @@
 #include "digger/digger.hpp"
+#include "digger/scalar_parser.hpp"
+#include "digger/tokenizer.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
@@ -89,6 +91,15 @@ TEST_CASE("digger enforces MAX_PARSE_DEPTH without stack overflow", "[digger]") 
   }
   const auto result = digger::parse_object(deep, true);
   REQUIRE(result.is_object());
+  REQUIRE(result.contains("a"));
+  int depth_seen = 0;
+  const jsoncons::json *cur = &result;
+  while (cur->is_object() && cur->contains("a")) {
+    cur = &(*cur)["a"];
+    ++depth_seen;
+  }
+  CHECK(depth_seen > 100);
+  CHECK(depth_seen <= static_cast<int>(digger::MAX_PARSE_DEPTH) + 5);
 }
 
 TEST_CASE("digger TokenParser decodes escapes, template literals, and keywords",
@@ -113,6 +124,8 @@ TEST_CASE("digger TokenParser decodes escapes, template literals, and keywords",
   CHECK(d["emoji"].as<std::string>() == "\xF0\x9F\x98\x80");
   CHECK(d["braced"].as<std::string>() == "\xF0\x9F\x9A\x80");
   CHECK(d["tmpl"].as<std::string>() == "line1 line2");
+  REQUIRE(d.contains("async"));
+  CHECK(d["async"].as<bool>() == true);
   CHECK(d["nested"].is_array());
   CHECK(d["nested"].size() == 2);
 }
@@ -260,8 +273,8 @@ TEST_CASE("digger scalar edge cases: lone signs are dropped and zero is typed",
   CHECK_FALSE(res.contains("b"));
   CHECK(res["d"].is_int64());
   CHECK(res["d"].as<int64_t>() == 0);
-  CHECK(res["e"].is_number());
-  CHECK(res["e"].as<double>() == Catch::Approx(0.0));
+  CHECK(res["e"].is_int64());
+  CHECK(res["e"].as<int64_t>() == 0);
   CHECK(res["g"].as<int64_t>() == 7);
 }
 
@@ -279,4 +292,53 @@ TEST_CASE("digger handles deeply nested arrays beyond MAX_PARSE_DEPTH without cr
           "[digger][edge]") {
   const std::string deep = std::string(5000, '[') + "1" + std::string(5000, ']');
   CHECK_NOTHROW((void)digger::parse_object(deep, true));
+}
+
+TEST_CASE("digger parse_object with simplify=false and TokenParser direct API",
+          "[digger][tokenizer]") {
+  // simplify=false disables +, (...), and JSON.parse expansion
+  const auto raw = digger::parse_object(
+      R"({a: "x" + "y", b: ("ok"), c: JSON.parse('{"d":1}')})", false);
+  REQUIRE(raw.is_object());
+  CHECK(raw["a"].as<std::string>() == "x");
+  CHECK_FALSE(raw.contains("d"));
+
+  digger::TokenParser parser;
+  const auto tokens = parser.parse(R"(function f() { return {k: "\r\t\b\f\v\0\\\'\"`\/\z\u{}\uD83D\u0041"}; })");
+  REQUIRE_FALSE(tokens.empty());
+  bool found_k = false;
+  for (size_t i = 0; i + 2 < tokens.size(); ++i) {
+    if (tokens[i].text == "k" && tokens[i + 1].type == digger::TokenType::Operator &&
+        tokens[i + 1].text == ":") {
+      found_k = true;
+      CHECK(tokens[i + 2].type == digger::TokenType::String);
+      break;
+    }
+  }
+  CHECK(found_k);
+
+  // ExpectNextIdentifier: var/return/function
+  const auto ret_obj = digger::parse_object(R"({a: 1, b: 2})", true);
+  REQUIRE(ret_obj.is_object());
+  CHECK(ret_obj["a"].as<int64_t>() == 1);
+
+  // tokenize_and_simplify: [x]/{x} unwrap, empty containers removed, nested JSON.parse
+  digger::TokenParser::token_vector simp_tokens;
+  digger::tokenize_and_simplify(
+      R"({keep: [9], drop_arr: [], drop_obj: {}, nested: JSON.parse('{"x": 2}')})",
+      simp_tokens);
+  CHECK_FALSE(simp_tokens.empty());
+
+  // parse_object_into with existing array, ; separator, bare scalar
+  jsoncons::json arr = jsoncons::json::array();
+  digger::parse_object_into(R"([10, 20];)", arr, true);
+  REQUIRE(arr.is_array());
+  CHECK(arr.size() >= 1);
+  const auto bare = digger::parse_object("42", true);
+  CHECK(bare.is_object());
+
+  // scalar_parser normalize_whitespace & parse_scalar
+  CHECK(digger::detail::normalize_whitespace("   \t\n  ").empty());
+  digger::Token op_tok{digger::TokenType::Operator, "+"};
+  CHECK(digger::parse_scalar(op_tok).as<std::string>() == "+");
 }

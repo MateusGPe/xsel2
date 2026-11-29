@@ -174,7 +174,7 @@ Strict validation rules (`src/scraper/dsl/value.cpp`):
 | `[-1]` | `last(1)` | **Caveat**: Any negative index other than `-1` (e.g., `[-2]`) throws at parse time. |
 | `-> "key"`, `>> "key"`, `as "key"` | `set("key")` | Always uses default `type="string"`. For typed `set`, call `set("key", "int")` or `as("key", "int")`. |
 
-### Complete Alias Table (17 Aliases)
+### Complete Alias Table (19 Aliases)
 
 | Alias | Canonical Step | Notes |
 | --- | --- | --- |
@@ -195,6 +195,8 @@ Strict validation rules (`src/scraper/dsl/value.cpp`):
 | `inner_html` | `html` | Extracts inner (or outer if `outer=true`) HTML |
 | `fields` | `extract_fields` | Single-pass multi-selector extraction into `dict` |
 | `branch` | `tee` | Runs sub-chain on a copy of `values` |
+| `cf_decode_email` | `decode_cf_email` | Decodes Cloudflare email-obfuscated hex string |
+| `str_reverse` | `reverse_text` | Reverses UTF-8 string codepoints |
 
 ### Composition, Branching & Control Flow
 
@@ -1026,7 +1028,7 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 #### `extract_meta(key="meta", include_json_ld=true, index_json_ld=false, format="raw", resolve_urls=false, base_url="")`
 - **Behavior**: Searches the current node for `<title>`, `<link rel="canonical" href="...">`, `<meta name|property|http-equiv="..." content="...">` (first occurrence wins per key), and `<script type="application/ld+json">` (parsed into `json_ld` array; malformed JSON-LD blocks are skipped silently).
   - `index_json_ld` (`bool`, default `false`): When `true` (and `include_json_ld=true`), recursively indexes JSON-LD objects and `@graph` entries by `@type` under `json_ld_by_type` (a single object for one match, or an array for multiple).
-  - `format`: `"raw"` (default), `"spec"` (structured `open_graph`, `twitter`, `dublin_core`, `citation`, `robots`, `geo`, `security`, `monetization`), or `"common"` (normalized summary object).
+  - `format`: `"raw"` (default), `"spec"` (structured `open_graph`, `twitter`, `dublin_core`, `highwire`, `prism`, `eprints`, `robots`, `geo`, `security`, and `links.monetization`), or `"common"` (normalized summary object).
   - `resolve_urls=true` resolves relative URLs against `base_url`.
   - Writes into `dict[key]` (or directly into `dict` root if `key == ""`).
 - **Example**: `Scraper().extract_meta(format="spec", resolve_urls=true, base_url="https://example.com")`

@@ -248,23 +248,26 @@ PYBIND11_MODULE(_scraperpy, m) {
 
   py::class_<AhoCorasick>(m, "AhoCorasick")
       .def(py::init<>())
-      .def("add_pattern", &AhoCorasick::AddPattern)
+      .def("add_pattern", &AhoCorasick::AddPattern, py::arg("pattern"))
       .def("build", &AhoCorasick::Compile)
       .def("clear", &AhoCorasick::Clear)
       .def("pattern_count", &AhoCorasick::PatternCount)
-      .def("contains_any", &AhoCorasick::HasAnyPattern)
-      .def("has_all", &AhoCorasick::HasAllPatterns)
-      .def("search", [](const AhoCorasick &ac, const std::string &text) {
-        AhoCorasick::MatchList matches;
-        ac.Find(text, matches);
-        py::list out;
-        for (const auto &match : matches) {
-          out.append(py::make_tuple(match.start, match.start + match.length,
-                                    text.substr(match.start, match.length),
-                                    match.pattern_id));
-        }
-        return out;
-      });
+      .def("contains_any", &AhoCorasick::HasAnyPattern, py::arg("text"))
+      .def("has_all", &AhoCorasick::HasAllPatterns, py::arg("text"))
+      .def(
+          "search",
+          [](const AhoCorasick &ac, const std::string &text) {
+            AhoCorasick::MatchList matches;
+            ac.Find(text, matches);
+            py::list out;
+            for (const auto &match : matches) {
+              out.append(py::make_tuple(match.start, match.start + match.length,
+                                        text.substr(match.start, match.length),
+                                        match.pattern_id));
+            }
+            return out;
+          },
+          py::arg("text"));
 
   py::class_<DocumentPy, std::shared_ptr<DocumentPy>>(m, "Document")
       .def_static("from_string", &DocumentPy::from_string, py::arg("content"))
@@ -889,37 +892,52 @@ PYBIND11_MODULE(_scraperpy, m) {
       py::arg("max_nesting_depth") = 1024, py::arg("lenient") = false,
       py::arg("simplify") = true);
 
-  m.def("jmespath_eval", [](py::object data, const std::string &expr) {
-    const jsoncons::json doc = xsel::python::python_to_json(data);
-    return xsel::python::json_to_python(
-        xsel::query::evaluate_jmespath(doc, expr));
-  });
+  m.def(
+      "jmespath_eval",
+      [](py::object data, const std::string &expr) {
+        const jsoncons::json doc = xsel::python::python_to_json(data);
+        return xsel::python::json_to_python(
+            xsel::query::evaluate_jmespath(doc, expr));
+      },
+      py::arg("data"), py::arg("expr"));
 
-  m.def("jsonpath_query", [](py::object data, const std::string &expr) {
-    const jsoncons::json doc = xsel::python::python_to_json(data);
-    return xsel::python::json_to_python(
-        xsel::query::evaluate_jsonpath(doc, expr));
-  });
+  m.def(
+      "jsonpath_query",
+      [](py::object data, const std::string &expr) {
+        const jsoncons::json doc = xsel::python::python_to_json(data);
+        return xsel::python::json_to_python(
+            xsel::query::evaluate_jsonpath(doc, expr));
+      },
+      py::arg("data"), py::arg("expr"));
 
-  m.def("json_schema_validate", [](py::object data, py::object schema) {
-    const jsoncons::json doc = xsel::python::python_to_json(data);
-    const jsoncons::json s = xsel::python::python_to_json(schema);
-    std::vector<std::string> errors;
-    const bool ok = xsel::query::validate_json_schema(doc, s, &errors);
-    return py::make_tuple(ok, errors);
-  });
+  m.def(
+      "json_schema_validate",
+      [](py::object data, py::object schema) {
+        const jsoncons::json doc = xsel::python::python_to_json(data);
+        const jsoncons::json s = xsel::python::python_to_json(schema);
+        std::vector<std::string> errors;
+        const bool ok = xsel::query::validate_json_schema(doc, s, &errors);
+        return py::make_tuple(ok, errors);
+      },
+      py::arg("data"), py::arg("schema"));
 
-  m.def("parse_dsl_string", [](const std::string &dsl_content) {
-    scraper::dsl::DslParser parser;
-    auto parsed = parser.parse(dsl_content);
-    return scrapers_to_py_dict(parsed);
-  });
+  m.def(
+      "parse_dsl_string",
+      [](const std::string &dsl_content) {
+        scraper::dsl::DslParser parser;
+        auto parsed = parser.parse(dsl_content);
+        return scrapers_to_py_dict(parsed);
+      },
+      py::arg("dsl_content"));
 
-  m.def("load_scrapers", [](const std::string &filepath) {
-    scraper::dsl::DslParser parser;
-    auto parsed = parser.parse_file(filepath);
-    return scrapers_to_py_dict(parsed);
-  });
+  m.def(
+      "load_scrapers",
+      [](const std::string &filepath) {
+        scraper::dsl::DslParser parser;
+        auto parsed = parser.parse_file(filepath);
+        return scrapers_to_py_dict(parsed);
+      },
+      py::arg("filepath"));
 
   m.def(
       "scrape_many",

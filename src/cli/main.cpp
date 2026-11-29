@@ -96,6 +96,10 @@ std::string read_arg_or_file(std::string_view value) {
   if (value == "-") {
     return read_stream(std::cin);
   }
+  std::error_code ec;
+  if (std::filesystem::is_directory(std::filesystem::path(value), ec)) {
+    throw std::runtime_error("Path is a directory: " + std::string(value));
+  }
   std::ifstream probe{std::string(value)};
   if (probe.is_open()) {
     return read_stream(probe);

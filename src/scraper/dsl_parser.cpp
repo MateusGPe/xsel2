@@ -517,14 +517,27 @@ DslParser::parse(const std::string &dsl_source) {
         }
         continue;
       }
+      bool has_assign_op = false;
       if (current_.type == Token::Type::ASSIGN ||
           current_.type == Token::Type::COLON ||
           current_.type == Token::Type::COLON_ASSIGN) {
+        has_assign_op = true;
         advance_token();
-      } else {
+      } else if (current_.type != Token::Type::IDENTIFIER ||
+                 (current_.value != "Scraper" &&
+                  current_.value != "ScraperPy")) {
         throw std::runtime_error(
             "Expected '=', ':', or ':=' after scraper name '" + name +
             "' at line " + std::to_string(current_.line));
+      }
+      if (has_assign_op && current_.type == Token::Type::DOT) {
+        ScraperBuilder builder;
+        parse_chain(builder);
+        scrapers_.insert_or_assign(name, std::move(builder));
+        if (current_.type == Token::Type::SEMICOLON) {
+          advance_token();
+        }
+        continue;
       }
       if (current_.type != Token::Type::IDENTIFIER ||
           (current_.value != "Scraper" && current_.value != "ScraperPy")) {

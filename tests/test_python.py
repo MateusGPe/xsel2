@@ -52,10 +52,10 @@ def test_scraper_block_parser_and_types():
     assert state == {"name": "Widget", "count": 3, "active": True}
 
 
-def test_scraper_empty_html():
+def test_scraper_empty_html_and_default_on_whitespace():
     scraper = sp.ScraperPy().select("h1").text().default("N/A").set("title")
-    res = scraper.from_string("")
-    assert res == {}
+    assert scraper.from_string("") == {}
+    assert scraper.from_string("<h1>   </h1>") == {"title": "N/A"}
 
 
 def test_ahocorasick_full_api():
@@ -100,11 +100,10 @@ def test_dsl_parse_and_load_file():
     assert res["tags"] == ["fast", "cheap"]
 
     repo_root = Path(__file__).resolve().parent.parent
-    loaded = sp.load_scrapers(str(repo_root / "examples" / "product.dsl"))
-    assert len(loaded) >= 1
-    first_scraper = next(iter(loaded.values()))
-    sample_res = first_scraper.from_file(str(repo_root / "examples" / "sample.html"))
-    assert "Mechanical Keyboard Pro" in str(sample_res)
+    loaded = sp.load_scrapers(filepath=str(repo_root / "examples" / "product.dsl"))
+    assert "product" in loaded
+    sample_res = loaded["product"].from_file(str(repo_root / "examples" / "sample.html"))
+    assert sample_res[0]["title"] == "Mechanical Keyboard Pro"
 
 
 def test_metadata_dsl_exhaustive():
@@ -588,12 +587,17 @@ def test_python_phase1_to_3_and_single_parse_document():
     assert many["s1"] == out1
     assert many["s2"] == {"heading": "Fast Scraper"}
 
-    # Ensure all_steps_showcase.dsl loads cleanly in Python
+    # Ensure all_steps_showcase.dsl loads and executes cleanly in Python
     repo_root = Path(__file__).resolve().parent.parent
     showcase_scrapers = sp.load_scrapers(str(repo_root / "examples" / "all_steps_showcase.dsl"))
     assert {"dom_and_text", "urls_dates_unicode", "algorithms_and_matching",
             "types_tables_and_dict", "serialization", "json_transforms",
             "debug_trace"} <= set(showcase_scrapers.keys())
+    showcase_html = (repo_root / "examples" / "all_steps_showcase.html").read_text(encoding="utf-8")
+    dom_out = showcase_scrapers["dom_and_text"].from_string(showcase_html)
+    assert "hero" in dom_out
+    urls_out = showcase_scrapers["urls_dates_unicode"].from_string(showcase_html)
+    assert urls_out["text_norm"]["slug"] == "cafe-resume-mechanical-gear"
 
 
 def test_python_outer_html_rename_and_merge_keys():
@@ -748,3 +752,190 @@ def test_metadata_standards_and_post_processor():
     assert out["citation"]["title"] == "Py Paper"
     assert out["citation"]["authors"] == ["Ada Lovelace"]
     assert out["citation"]["doi"] == "10.1000/py"
+
+
+def test_insert_mode_and_insert_options_exhaustive():
+    html = "<div><span>first</span><span>second</span></div>"
+
+    # Overwrite
+    ow = sp.InsertOptions()
+    ow.mode = sp.InsertMode.Overwrite
+    s_ow = sp.ScraperPy().select("div").find("span").set("v", ow).find("span").default("over").set("v", ow)
+    # Use two sets on same key
+    s_ow = sp.ScraperPy().select("div").default("a").set("v").default("b").set("v", ow)
+    assert s_ow.from_string(html)["v"] == "b"
+
+    # AppendToList + nested_path + allow_empty
+    app = sp.InsertOptions()
+    app.mode = sp.InsertMode.AppendToList
+    app.nested_path = True
+    app.allow_empty = True
+    s_app = (
+        sp.ScraperPy()
+        .select("div")
+        .default("one").set("meta.tags", app)
+        .default("two").set("meta.tags", app)
+        .default("").set("meta.empty", app)
+    )
+    res_app = s_app.from_string(html)
+    assert res_app["meta"]["tags"] == ["one", "two"]
+    assert "empty" in res_app["meta"]
+
+    # UniqueSuffix
+    us = sp.InsertOptions()
+    us.mode = sp.InsertMode.UniqueSuffix
+    s_us = sp.ScraperPy().select("div").default("x").set("k", us).default("y").set("k", us)
+    res_us = s_us.from_string(html)
+    assert res_us["k"] == "x"
+    assert res_us["k_0"] == "y"
+
+    # Merge
+    mg = sp.InsertOptions()
+    mg.mode = sp.InsertMode.Merge
+    s_mg = (
+        sp.ScraperPy()
+        .select("div")
+        .default('{"a": 1}').parse_js("obj", True, mg)
+        .default('{"b": 2}').parse_js("obj", True, mg)
+    )
+    assert s_mg.from_string(html)["obj"] == {"a": 1, "b": 2}
+
+
+def test_python_kwargs_value_enum_control_flow_and_untested_steps(tmp_path):
+    # __version__
+    assert isinstance(sp.__version__, str) and len(sp.__version__) > 0
+
+    # Kwargs on AhoCorasick & free functions
+    ac = sp.AhoCorasick()
+    ac.add_pattern(pattern="foo")
+    ac.build()
+    assert ac.contains_any(text="foobar") is True
+    assert ac.has_all(text="foobar") is True
+    assert len(ac.search(text="foobar")) == 1
+
+    assert sp.jmespath_eval(data={"a": {"b": 1}}, expr="a.b") == 1
+    assert sp.jsonpath_query(data={"a": [{"b": 2}]}, expr="$.a[*].b") == [2]
+    ok, errs = sp.json_schema_validate(data={"x": 1}, schema={"type": "object"})
+    assert ok is True and errs == []
+    parsed = sp.parse_dsl_string(dsl_content="s = Scraper().select('h1').text().set('t')")
+    assert parsed["s"].from_string("<h1>Hi</h1>") == {"t": "Hi"}
+
+    # Document.from_file & missing-file RuntimeError
+    doc_file = tmp_path / "doc.html"
+    doc_file.write_text("<h1>FileDoc</h1>", encoding="utf-8")
+    doc = sp.Document.from_file(str(doc_file))
+    assert sp.ScraperPy().select("h1").text().set("h").from_document(doc) == {"h": "FileDoc"}
+    with pytest.raises(RuntimeError):
+        sp.Document.from_file(str(tmp_path / "missing.html"))
+    assert sp.ScraperPy().select("h1").text().set("h").from_file(str(tmp_path / "missing.html")) == {}
+    with pytest.raises(RuntimeError):
+        sp.load_scrapers(filepath=str(tmp_path / "missing.dsl"))
+
+    # Value enum members, aliases, and invalid error
+    html = """
+    <div id="main" class="box primary" data-src="/a.png">
+      <h1>Hello <span>Sub</span></h1>
+      <p>Adj</p>
+      <a href="https://ex.com:8080/p?q=1&u=2#f">link</a>
+      <ul><li>b</li><li>a</li><li>a</li></ul>
+      <script id="j">{"a": "1", "b": 2, "arr": [3, 1, 2]}</script>
+      <script id="c">k,v\nx,1</script>
+      <script id="js">var cfg = {x: 10};</script>
+    </div>
+    """
+    s_val = (
+        sp.ScraperPy()
+        .select("#main")
+        .find("h1", sp.Value.OwnText).set("own")
+        .find("h1", sp.Value.ElementExists).set("el_ex")
+        .find("#main", sp.Value.AttributeExists, "data-src").set("at_ex")
+        .select("h1").find("p", "adjacent").set("adj")
+        .select("#main")
+        .extract_fields({
+            "t": {"sel": "h1", "type": "own_text", "squish": True, "trim": True, "first": True},
+            "n": {"sel": "#main", "attr": ["missing", "data-src"], "default": "d", "join": ","},
+        })
+    )
+    v_res = s_val.from_string(html)
+    assert v_res["own"] == "Hello"
+    assert v_res["el_ex"] == "true"
+    assert v_res["adj"] == "Adj"
+    assert v_res["n"] == "/a.png"
+
+    with pytest.raises((RuntimeError, ValueError)):
+        sp.ScraperPy().select("div").find("h1", "not_a_value_type")
+    with pytest.raises((RuntimeError, ValueError)):
+        sp.ScraperPy().select("div").extract_fields({"bad": {"no_sel": 1}})
+    with pytest.raises((RuntimeError, ValueError)):
+        sp.ScraperPy().select("div").extract_fields({"bad": {"sel": "h1", "bogus_opt": 1}})
+
+    # Control flow: save, restore, skip_if_exists, skip_if_empty, abort_if_exists, include
+    base = sp.ScraperPy().select("h1").text(own_text=True).set("base_h1")
+    cf = (
+        sp.ScraperPy()
+        .include(base)
+        .select("#main", key="ctx")
+        .save("s1")
+        .restore("s1")
+        .select("p").skip_if_exists("b").text().set("p_txt")
+        .select("ul").skip_if_empty()
+        .select("a").abort_if_exists("missing_tag")
+    )
+    cf_res = cf.from_string(html)
+    assert cf_res["base_h1"] == "Hello "
+    assert cf_res["p_txt"] == "Adj"
+
+    # Untested ScraperPy steps batch
+    s_steps = (
+        sp.ScraperPy()
+        .select("#main")
+        .tag_name().set("tag")
+        .select("#main").classes().join(",").set("cls")
+        .select("#main").attrs(data_only=False).select("#main").html(outer=True).set("oh")
+        .select("#main").attr(["missing", "data-src"]).set("fb_attr")
+        .select("h1").text().normalize_whitespace().lower().prepend("[").append("]").set("lo")
+        .select("h1").text().upper().substring(0, 5).reverse().set("up_rev")
+        .select("h1").text().trim().split(" ").drop_empty().slice(0, 1).first(1).last(1).nth(0).set("sl")
+        .select("h1").text().squish().base64_encode(urlsafe=True).base64_decode(urlsafe=True).set("b64")
+        .select("h1").text().squish().hash("sha256").set("h256")
+        .select("#j").text().json_parse("jd", strict=False).json_dump(pretty=False, source_key="jd").set("jdump")
+        .select("#c").text().csv_parse("cd").csv_dump(source_key="cd").set("cdump")
+        .select("#js").text().js_block("var cfg =").parse_js("cfg").set("raw_js")
+        .select("#js").text().extract_js_block("var cfg =").set("eb")
+        .select("a").attr("href").url_part("port").set("port")
+        .select("a").attr("href").query_param("q").set("qp1")
+        .select("a").attr("href").query_params({"u": "u_param"})
+        .select("a").attr("href").filter_urls(allowed_schemes=["https"]).slugify().set("slg")
+        .select("ul").find_all("li").unique(preserve_order=False).sort().deduplicate().count("cnt")
+        .select("ul").find_all("li").regex_filter("a").regex_find_all("[a-z]").extract_many(["a"], True).append_to("ap")
+        .select("h1").text().regex_extract("([A-Z]+)", 1, "i").regex_groups("(?P<w>[A-Za-z]+)").unescape().unescape_html().strip_comments().set("rx")
+        .select("#main").default("42").to_int("ti").default("3.5").to_float("tf").default("true").to_bool("tb")
+        .select("#main").default("url(https://ex.com/a.png)").css_url().set("cu")
+        .select("#main").debug("PYDBG", False, False)
+    )
+    st_res = s_steps.from_string(html)
+    assert st_res["tag"] == "div"
+    assert st_res["cls"] == "box,primary"
+    assert st_res["fb_attr"] == "/a.png"
+    assert st_res["port"] == "8080"
+    assert st_res["qp1"] == "1"
+    assert st_res["u_param"] == "2"
+    assert st_res["ti"] == 42
+    assert st_res["tf"] == 3.5
+    assert st_res["tb"] is True
+    assert st_res["cu"] == "https://ex.com/a.png"
+    assert sp.ScraperPy().select("#j").text().json_parse("j").jmespath("j.b").from_string(html) == 2
+    assert sp.ScraperPy().select("#j").text().json_parse("j").jsonpath("$.j.b").from_string(html) == [2]
+
+    # json_py_bridge: tuple, non-string dict keys, float/NaN/Inf/None round-trips, MAX_JSON_DEPTH
+    assert sp.jmespath_eval((1, 2, 3), "[0]") == 1
+    assert sp.jmespath_eval({1: "one"}, '"1"') == "one"
+    assert sp.jmespath_eval({"n": None, "f": 1.5}, "@") == {"n": None, "f": 1.5}
+    deep_py = {}
+    cur = deep_py
+    for _ in range(1100):
+        nxt = {}
+        cur["a"] = nxt
+        cur = nxt
+    with pytest.raises(RuntimeError):
+        sp.jmespath_eval(deep_py, "a")
