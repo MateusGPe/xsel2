@@ -1004,3 +1004,302 @@ TEST_CASE("DslParser rejects undefined variables and keeps variables per parser"
   CHECK_THROWS_AS(fresh.parse(R"(s := Scraper().select(a).text().set("t");)"),
                   std::runtime_error);
 }
+
+TEST_CASE("DslParser comments, interpolation, redeclaration, and multiline literals",
+          "[dsl][edge]") {
+  scraper::dsl::DslParser parser;
+  const std::string html = "<html><body><h1>Hello</h1></body></html>";
+
+  SECTION("unterminated block comment runs to EOF") {
+    auto scrapers = parser.parse(
+        "s = Scraper().select('h1').text().set('t')\n/* unterminated");
+    const auto out = scrapers.at("s").scrape_from_string(html);
+    CHECK(out["t"].as<std::string>() == "Hello");
+  }
+
+  SECTION("escaped interpolation, list/object interpolation, and let overwrite") {
+    const auto out1 = parser.parse(R"(
+      let key = "X";
+      s = Scraper().select('h1').text().set('a\${key}')
+    )").at("s").scrape_from_string(html);
+    CHECK(out1.contains("a${key}"));
+    CHECK(out1["a${key}"].as<std::string>() == "Hello");
+
+    const auto out2 = parser.parse(R"(
+      let xs = ['a', 'b']
+      let obj = {k: 1}
+      s = Scraper().select('h1').text().set('${xs}').select('h1').text().set('${obj}')
+    )").at("s").scrape_from_string(html);
+    CHECK(out2.contains("<list>"));
+    CHECK(out2.contains("<object>"));
+
+    const auto out3 = parser.parse(R"(
+      let sel = 'h1'
+      let sel = 'body'
+      s = Scraper().select(sel).find('h1').set('t')
+    )").at("s").scrape_from_string(html);
+    CHECK(out3["t"].as<std::string>() == "Hello");
+  }
+
+  SECTION("unterminated interpolation throws") {
+    CHECK_THROWS_AS(
+        parser.parse("s = Scraper().select('h1').text().set('${missing')"),
+        std::runtime_error);
+  }
+
+  SECTION("multiline literal and multiline jmespath") {
+    const auto out1 = parser.parse(
+        "s = Scraper().select('h1').text().replace('Hello', 'A\nB').set('t')")
+                          .at("s")
+                          .scrape_from_string(html);
+    CHECK(out1["t"].as<std::string>() == "A\nB");
+
+    const auto out2 = parser.parse(
+        "s = Scraper().select('h1').text().set('name')\n"
+        ".jmespath(\"{\n  title: name\n}\")")
+                          .at("s")
+                          .scrape_from_string(html);
+    REQUIRE(out2.contains("title"));
+    CHECK(out2["title"].as<std::string>() == "Hello");
+  }
+
+  SECTION("declaration operators, ScraperPy alias, and scraper redefinition") {
+    for (const char *op : {"=", ":", ":="}) {
+      auto s = parser.parse(std::string("s ") + op + " Scraper().select('h1').text().set('t')");
+      CHECK(s.at("s").scrape_from_string(html)["t"].as<std::string>() == "Hello");
+    }
+
+    auto py_alias = parser.parse("s = ScraperPy().select('h1').text().set('t')");
+    CHECK(py_alias.at("s").scrape_from_string(html)["t"].as<std::string>() == "Hello");
+
+    auto dot_shorthand = parser.parse("s = .select('h1').text().set('t')");
+    CHECK(dot_shorthand.at("s").scrape_from_string(html)["t"].as<std::string>() == "Hello");
+
+    auto omitted_op = parser.parse("s Scraper().select('h1').text().set('t')");
+    CHECK(omitted_op.at("s").scrape_from_string(html)["t"].as<std::string>() == "Hello");
+
+    CHECK_THROWS_AS(parser.parse("s Scrapper().select('h1').text().set('t')"),
+                    std::runtime_error);
+
+    auto redef = parser.parse(
+        "s = Scraper().select('h1').text().set('a')\n"
+        "s = Scraper().select('h1').text().set('b')");
+    const auto out = redef.at("s").scrape_from_string(html);
+    CHECK(out.contains("b"));
+    CHECK_FALSE(out.contains("a"));
+  }
+}
+
+TEST_CASE("DslParser Value enum spellings, argument validation, and depth limit",
+          "[dsl][edge]") {
+  scraper::dsl::DslParser parser;
+  const std::string html = "<html><body><h1>Hello<span>Sub</span></h1></body></html>";
+
+  SECTION("Value enum spellings") {
+    for (const char *sp : {"Value.Text", "Text", "text"}) {
+      auto s = parser.parse(std::string("s = Scraper().select('h1').find('h1', ") + sp + ").set('t')");
+      CHECK(s.at("s").scrape_from_string(html)["t"].as<std::string>() == "HelloSub");
+    }
+    for (const char *sp : {"Value.OwnText", "OwnText", "own_text"}) {
+      auto s = parser.parse(std::string("s = Scraper().select('h1').find('h1', ") + sp + ").set('t')");
+      CHECK(s.at("s").scrape_from_string(html)["t"].as<std::string>() == "Hello");
+    }
+    for (const char *sp : {"Value.ElementExists", "ElementExists", "exists"}) {
+      auto s = parser.parse(std::string("s = Scraper().select('body').find('h1', ") + sp + ").set('t')");
+      CHECK(s.at("s").scrape_from_string(html)["t"].as<std::string>() == "true");
+    }
+  }
+
+  SECTION("strict argument validation and scalar-to-list coercion") {
+    CHECK_THROWS_AS(parser.parse("s = Scraper().select('h1', key='a', 'b')"),
+                    std::runtime_error);
+    CHECK_THROWS_AS(parser.parse("s = Scraper().select('h1', key='a', key='b')"),
+                    std::runtime_error);
+    CHECK_THROWS_AS(parser.parse("s = Scraper().select('h1', 'a', key='a')"),
+                    std::runtime_error);
+    CHECK_THROWS_AS(parser.parse("s = Scraper().select('h1').text().set('t', bogus=1)"),
+                    std::runtime_error);
+
+    auto coerced = parser.parse("s = Scraper().select('h1').text().filter('Hello').set('t')");
+    CHECK(coerced.at("s").scrape_from_string("<h1>Hello</h1>")["t"].as<std::string>() == "Hello");
+  }
+
+  SECTION("MAX_DSL_DEPTH allows 200 and rejects 300") {
+    std::string ok_nested = std::string(200, '[') + std::string(200, ']');
+    CHECK_NOTHROW(parser.parse("let x = " + ok_nested +
+                               "\ns = Scraper().select('h1').text().set('t')"));
+
+    std::string deep_nested = std::string(300, '[') + std::string(300, ']');
+    CHECK_THROWS_AS(parser.parse("let x = " + deep_nested +
+                                 "\ns = Scraper().select('h1').text().set('t')"),
+                    std::runtime_error);
+  }
+}
+
+TEST_CASE("DslParser pipe equivalence, sugar forms, and string escapes",
+          "[dsl][sugar][edge]") {
+  scraper::dsl::DslParser parser;
+  const std::string html =
+      "<html><body><h1>  x  </h1><img data-src='/big'><ul><li>a</li><li>b</li></ul></body></html>";
+
+  const auto r1 = parser.parse("s = Scraper().select('h1') | text() | squish() | set('t')")
+                      .at("s").scrape_from_string(html);
+  const auto r2 = parser.parse("s = Scraper().select('h1') |> text() |> squish() |> set('t')")
+                      .at("s").scrape_from_string(html);
+  const auto r3 = parser.parse("s = Scraper().select('h1') { text | squish -> 't' }")
+                      .at("s").scrape_from_string(html);
+  const auto r4 = parser.parse("s = Scraper().select('h1').(.text() .squish() .set('t'))")
+                      .at("s").scrape_from_string(html);
+  CHECK(r1 == r2);
+  CHECK(r1 == r3);
+  CHECK(r1 == r4);
+  CHECK(r1["t"].as<std::string>() == "x");
+
+  const auto dollar1 = parser.parse("s = Scraper().$('h1') { text | squish -> 't' }")
+                           .at("s").scrape_from_string(html);
+  const auto dollar2 = parser.parse("s = Scraper().$ 'h1' { text | squish -> 't' }")
+                           .at("s").scrape_from_string(html);
+  CHECK(dollar1 == dollar2);
+  CHECK(dollar1["t"].as<std::string>() == "x");
+
+  const auto attr_sugar = parser.parse(R"(s = Scraper().select('img').@"data-src".set('t'))")
+                              .at("s").scrape_from_string(html);
+  CHECK(attr_sugar["t"].as<std::string>() == "/big");
+
+  const auto last_sugar = parser.parse("s = Scraper().select('ul').find_all('li').[-1].set('t')")
+                              .at("s").scrape_from_string(html);
+  CHECK(last_sugar["t"].as<std::string>() == "b");
+
+  const auto unknown_esc = parser.parse(R"(s = Scraper().select('h1').text().squish().set('a\zb'))")
+                               .at("s").scrape_from_string(html);
+  CHECK(unknown_esc.contains("azb"));
+  CHECK(unknown_esc["azb"].as<std::string>() == "x");
+}
+
+TEST_CASE("DslParser covers all 30 missing canonical methods, aliases, escapes, depth, and edge cases",
+          "[dsl][registry][edge]") {
+  scraper::dsl::DslParser parser;
+  const std::string html = R"(
+    <html><body>
+      <h1 class="hero main" data-id="9">  Hello <b>World</b>  </h1>
+      <p>next</p>
+      <a href="/path?q=1#frag">Link</a>
+      <div class="json">{"a": "1", "b": 2}</div>
+      <div class="csv">k,v
+a,1
+b,2</div>
+      <ul><li>x</li><li>x</li><li>y</li></ul>
+    </body></html>
+  )";
+
+  // Implicit root extractor without select()
+  const auto root_ext = parser.parse("s = Scraper().find('h1').set('t')")
+                            .at("s").scrape_from_string(html);
+  CHECK(root_ext["t"].as<std::string>() == "Hello World");
+
+  // String escapes (\n, \t, \r, \\, \') and literal "$100"
+  const auto esc = parser.parse(R"(
+    s = Scraper().select('h1').text().squish().append("\n\t\r\\\'$100").set('v')
+  )").at("s").scrape_from_string(html);
+  CHECK(esc["v"].as<std::string>() == "Hello World\n\t\r\\'$100");
+
+  // as_json_document from JSON string literals
+  const auto json_str_arg = parser.parse(R"(
+    s = Scraper().select('div.json').text().json_parse().cast_keys('{"b":"string"}').json_schema('{"type":"object"}')
+  )").at("s").scrape_from_string(html);
+  CHECK(json_str_arg["b"].as<std::string>() == "2");
+
+  // MAX_DSL_DEPTH boundary in parse_chain (256 passes, 257 throws)
+  auto make_nested = [](int depth) {
+    std::string d = "s = Scraper().select('h1')";
+    for (int i = 0; i < depth; ++i) d += ".(";
+    d += ".text().set('t')";
+    for (int i = 0; i < depth; ++i) d += ")";
+    return d;
+  };
+  CHECK_NOTHROW((void)parser.parse(make_nested(100)));
+  CHECK_THROWS_AS(parser.parse(make_nested(257)), std::runtime_error);
+
+  // Remaining canonical registry methods & aliases
+  const auto methods = parser.parse(R"(
+    s := Scraper("ignored_arg")
+      .select('h1')
+      .tee { text | lower | prepend("[") | append("]") | unescape | set("lo") }
+      .branch { text | upper | strip_tags | set("up") }
+      .tee { html | set("ih") }
+      .tee { inner_html | set("ih2") }
+      .tee { outer_html | set("oh") }
+      .tee { tag_name | set("tag") }
+      .tee { classes | join(",") | set("cls") }
+      .tee { attrs | set("at") }
+      .tee { text | squish | substring(0, 5) | reverse | set("sub_rev") }
+      .tee { text | squish | str_reverse | set("srev") }
+      .tee { text | squish | base64_encode | base64_decode | set("b64") }
+      .tee { text | squish | similarity("Hello World") | set("sim") }
+      .tee { find_all('b').slice(0, 1).deduplicate().drop_empty().append_to('items') }
+      .select('a').attr('href').url_join('https://example.com').url_part('path').set('upath')
+      .select('div.json').text().json_parse().json_dump().set('jdump')
+      .select('div.csv').text().csv_parse().csv_dump().set('cdump')
+      .select('h1').find('b', Value.AttributeExists, 'class').default('no').set('aex')
+      .select('h1').find('b', Value.Adjacent).default('next').set('adj')
+      .debug('DBG:', false, false)
+  )").at("s").scrape_from_string(html);
+  REQUIRE(methods.is_array());
+  CHECK(methods[0]["lo"].as<std::string>() == "[  hello world  ]");
+  CHECK(methods[0]["tag"].as<std::string>() == "h1");
+  CHECK(methods[0]["cls"].as<std::string>() == "hero,main");
+  CHECK(methods[0]["b64"].as<std::string>() == "Hello World");
+
+  const auto jp_res = parser.parse(
+      "s = Scraper().select('div.json').text().json_parse('j').jsonpath('$.j.b')")
+      .at("s").scrape_from_string(html);
+  CHECK(jp_res.is_array());
+
+  // Type conversions, parse_number / to_number, zip_keys, decrypt_aes128
+  const auto conv = parser.parse(R"(
+    s = Scraper()
+      .select('h1').find('b').text().set('raw')
+      .tee { default('42') | to_int | set('ti', 'int') }
+      .tee { default('3.5') | to_float | set('tf', 'float') }
+      .tee { default('true') | to_bool | set('tb', 'bool') }
+      .tee { default('$1,200') | to_number | set('tn') }
+      .tee { default('hello') | decrypt_aes128('2b7e151628aed2a6abf7158809cf4f3c', '000102030405060708090a0b0c0d0e0f', 'base64', false) | set('aes') }
+  )").at("s");
+  // decrypt_aes128 with non-16-byte base64 throws under ThrowOnError
+  auto conv_copy = conv;
+  conv_copy.set_error_policy(scraper::ErrorPolicy::LogAndContinue);
+  const auto conv_out = conv_copy.scrape_from_string(html);
+  CHECK(conv_out["ti"].as<int64_t>() == 42);
+  CHECK(conv_out["tf"].as<double>() == 3.5);
+  CHECK(conv_out["tb"].as<bool>() == true);
+
+  // Trailing commas, pipe variants, each(sel), when_match, DslParser reuse
+  const auto extra = parser.parse(R"(
+    let arr = [1, 2,];
+    let obj = {a: 1,};
+    pipe p1 : { text | squish };
+    pipe p2 := { upper };
+    pipe p3 { lower };
+    s = Scraper()
+      .select('ul') { each('li') { text -> '@item' } }
+      .select('h1') { text | when_match('HELLO', false, 'i') { squish -> 'wm' } }
+  )").at("s").scrape_from_string(html);
+  REQUIRE(extra.is_array());
+  REQUIRE(extra.size() >= 1);
+  CHECK(extra[extra.size() - 1]["wm"].as<std::string>() == "Hello World");
+
+  // Parser reuse clears prior scrapers
+  const auto second = parser.parse("s2 = Scraper().select('h1').text().set('x')");
+  CHECK_FALSE(second.contains("s"));
+  CHECK(second.contains("s2"));
+
+  // Error cases: invalid object literals, pipe Scraper rejection, tee/finalize args
+  CHECK_THROWS_AS(parser.parse("let x = {123: 1};"), std::runtime_error);
+  CHECK_THROWS_AS(parser.parse("let x = {a 1};"), std::runtime_error);
+  CHECK_THROWS_AS(parser.parse("let x = {a: 1"), std::runtime_error);
+  CHECK_THROWS_AS(parser.parse("pipe p = Scraper().text()"), std::runtime_error);
+  CHECK_THROWS_AS(parser.parse("s = Scraper().select('h1').tee('bad') { text }"),
+                  std::runtime_error);
+  CHECK_THROWS_AS(parser.parse("s = Scraper().finalize('bad') { set('x') }"),
+                  std::runtime_error);
+}

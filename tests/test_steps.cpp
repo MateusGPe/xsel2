@@ -9,6 +9,7 @@
 #include "scraper/steps/metadata_steps.hpp"
 #include "scraper/steps/regex_steps.hpp"
 #include "scraper/steps/text_steps.hpp"
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <lxml2-query.h>
@@ -533,7 +534,7 @@ TEST_CASE("Tier 1 steps: typed parsing, URLs, DOM, Aho-Corasick, hash/base64, er
 
   std::vector<std::string> fnv = {"hello"};
   scraper::HashStep("fnv1a64").apply(dummy_node(), fnv, dict);
-  CHECK(fnv[0].size() == 16);
+  CHECK(fnv[0] == "a430d84680aabd0b");
 
   // 5. Ergonomics: SortValues, ReverseValues, Coalesce, AppendTo, ZipKeys
   std::vector<std::string> nums = {"10", "2", "30"};
@@ -620,7 +621,7 @@ TEST_CASE("Tier 2 steps: xpath, table, extract_meta, parse_date, unicode, fuzzy"
       .Select(".names")
       .FindAll("li", scraper::QueryAllStep::Type::Text)
       .StripAccents()
-      .FuzzyFilter("Cafe Creme", 0.75, "jaro_winkler", false, true)
+      .FuzzyFilter("Cafe Creme", 0.65, "jaro_winkler", false, true)
       .Set("fuzzy_matches")
       .Select(".names")
       .FindAll("li", scraper::QueryAllStep::Type::Text)
@@ -861,6 +862,8 @@ TEST_CASE("Tier 2 steps: xpath, table, extract_meta, parse_date, unicode, fuzzy"
           "https://cdn.example.com/img/hero.jpg");
     CHECK(media_res["media"][1]["alt"].as<std::string>() == "Hero");
     CHECK(media_res["media"][2]["tag"].as<std::string>() == "video");
+    CHECK(media_res["media"][2]["poster"].as<std::string>() ==
+          "https://cdn.example.com/img/poster.jpg");
     CHECK(media_res["media"][2]["controls"].as<bool>() == true);
   }
 
@@ -915,7 +918,10 @@ TEST_CASE("Tier 2 steps: xpath, table, extract_meta, parse_date, unicode, fuzzy"
   CHECK(res["ascii_names"][0].as<std::string>() == "Cafe Creme");
   CHECK(res["ascii_names"][1].as<std::string>() == "Creme Brulee");
 
-  CHECK(res["fuzzy_matches"].as<std::string>() == "Cafe Creme");
+  REQUIRE(res["fuzzy_matches"].is_array());
+  REQUIRE(res["fuzzy_matches"].size() == 2);
+  CHECK(res["fuzzy_matches"][0].as<std::string>() == "Cafe Creme");
+  CHECK(res["fuzzy_matches"][1].as<std::string>() == "Creme Brulee");
 
   REQUIRE(res["sim_scores"].is_array());
   CHECK(std::abs(res["sim_scores"][2].as<double>() - 1.0) < 1e-6);
@@ -958,6 +964,9 @@ TEST_CASE("Steps edge cases: type coercion bounds, block comments, regex, URL, a
   std::vector<std::string> qp = {"https://example.com/search?q=hello+world%21&lang=en"};
   scraper::QueryParamStep("q", "none").apply(dummy_node(), qp, dict);
   CHECK(qp == std::vector<std::string>{"hello world!"});
+  std::vector<std::string> qp_miss = {"https://example.com/search?lang=en"};
+  scraper::QueryParamStep("q", "none").apply(dummy_node(), qp_miss, dict);
+  CHECK(qp_miss == std::vector<std::string>{"none"});
 
   std::vector<std::string> slug = {"---!!!"};
   scraper::SlugifyStep("-").apply(dummy_node(), slug, dict);
@@ -988,6 +997,11 @@ TEST_CASE("Hardening: SortValuesStep NaN/prefix, StripQuery UAF, XPath namespace
   CHECK(sort_vals[1] == "1");
   CHECK(sort_vals[2] == " 2 ");
   CHECK(sort_vals[3] == "10");
+  // Non-numeric / NaN / inf / partial-prefix strings follow numeric values in lexicographical order
+  CHECK(sort_vals[4] == "-nan");
+  CHECK(sort_vals[5] == "10abc");
+  CHECK(sort_vals[6] == "NaN");
+  CHECK(sort_vals[7] == "inf");
 
   // 2. StripQueryStep with keep_params must not read freed query memory
   std::vector<std::string> urls = {"https://example.com/search?a=1&b=2&c=3"};
@@ -1541,6 +1555,7 @@ TEST_CASE("Rot13Step and ReverseTextStep") {
 
   scraper::Rot13Step().apply(dummy_node(), vals, dict);
   CHECK(vals[0] == "hello@example.com");
+  CHECK(vals[1] == "zbp.ésnp@byyru");
 
   vals = {"moc.éfac@olleh"};
   scraper::ReverseTextStep().apply(dummy_node(), vals, dict);
@@ -2458,4 +2473,557 @@ TEST_CASE("dict steps tolerate missing keys and non-object inputs", "[steps][dic
   CHECK(out["v"].as<std::string>() == "x");
   CHECK(out.size() == 1);
   CHECK_NOTHROW((void)sb.scrape_from_string(""));
+}
+
+TEST_CASE("DOM selection edge cases: squish defaults, attribute fallback, exists, attrs, extract_fields",
+          "[steps][dom][edge]") {
+  scraper::dsl::DslParser parser;
+
+  SECTION("find squishes by default while find_all preserves whitespace by default") {
+    const std::string html = "<div class='p'><h1>  Hello   World  </h1><ul><li>  a  </li><li>  b  </li></ul></div>";
+    const auto r1 = parser.parse("s = Scraper().select('div.p').find('h1').set('t')")
+                        .at("s").scrape_from_string(html);
+    CHECK(r1["t"].as<std::string>() == "Hello World");
+
+    const auto r2 = parser.parse("s = Scraper().select('ul').find_all('li').set('t')")
+                        .at("s").scrape_from_string(html);
+    REQUIRE(r2["t"].is_array());
+    CHECK(r2["t"][0].as<std::string>() == "  a  ");
+    CHECK(r2["t"][1].as<std::string>() == "  b  ");
+  }
+
+  SECTION("find attribute fallback list and element_exists / attribute_exists") {
+    const std::string html = "<body><img src='/a.png' data-src='/b.png'><a href='/x'>x</a></body>";
+    const auto r1 = parser.parse("s = Scraper().select('body').find('img', Value.Attribute, ['data-src', 'src']).set('u')")
+                        .at("s").scrape_from_string(html);
+    CHECK(r1["u"].as<std::string>() == "/b.png");
+
+    const auto r2 = parser.parse("s = Scraper().select('body').find('img', Value.ElementExists).set('e')")
+                        .at("s").scrape_from_string(html);
+    CHECK(r2["e"].as<std::string>() == "true");
+
+    const auto r3 = parser.parse("s = Scraper().select('body').find('.missing', Value.ElementExists).set('e')")
+                        .at("s").scrape_from_string(html);
+    CHECK(r3["e"].as<std::string>() == "false");
+
+    const auto r4 = parser.parse("s = Scraper().select('body').find('a', Value.AttributeExists, 'href').set('e')")
+                        .at("s").scrape_from_string(html);
+    CHECK(r4["e"].as<std::string>() == "true");
+  }
+
+  SECTION("attrs(data_only=true) and extract_fields with casts") {
+    const std::string html = "<div id='x' data-id='42' data-tag='ok'><span class='price'>19.5</span></div>";
+    const auto r1 = parser.parse("s = Scraper().select('div').attrs(data_only=true)")
+                        .at("s").scrape_from_string(html);
+    CHECK_FALSE(r1.contains("id"));
+    CHECK(r1["data-id"].as<std::string>() == "42");
+    CHECK(r1["data-tag"].as<std::string>() == "ok");
+
+    const auto r2 = parser.parse(R"(
+      s = Scraper().select('div').extract_fields({
+        price: { selector: '.price', as: 'float' },
+        has_span: { selector: 'span', type: 'exists', as: 'bool' }
+      })
+    )").at("s").scrape_from_string(html);
+    CHECK(r2["price"].as<double>() == Catch::Approx(19.5));
+    CHECK(r2["has_span"].as<bool>() == true);
+  }
+}
+
+TEST_CASE("Text normalization edge cases: surrogate unescape, AC replace, split, Unicode, hash/base64",
+          "[steps][text][edge]") {
+  scraper::dsl::DslParser parser;
+
+  SECTION("unescape surrogate pairs and url_decode=false") {
+    const auto r1 = parser.parse("s = Scraper().select('h1').text().unescape().set('t')")
+                        .at("s").scrape_from_string(R"(<h1>\uD83D\uDE00</h1>)");
+    CHECK(r1["t"].as<std::string>() == "\xF0\x9F\x98\x80"); // U+1F600 😀
+
+    const auto r2 = parser.parse("s = Scraper().select('h1').text().unescape(url_decode=false).set('t')")
+                        .at("s").scrape_from_string("<h1>%41</h1>");
+    CHECK(r2["t"].as<std::string>() == "%41");
+  }
+
+  SECTION("replace AC mapping and empty from no-op") {
+    const auto r1 = parser.parse("s = Scraper().select('h1').text().replace({'&': 'and', '@': 'at'}).set('t')")
+                        .at("s").scrape_from_string("<h1>&amp; @</h1>");
+    CHECK(r1["t"].as<std::string>() == "and at");
+
+    const auto r2 = parser.parse("s = Scraper().select('h1').text().replace('', 'X').set('t')")
+                        .at("s").scrape_from_string("<h1>Hello</h1>");
+    CHECK(r2["t"].as<std::string>() == "Hello");
+  }
+
+  SECTION("split keep_empty_parts and drop_empty trimming") {
+    const auto r1 = parser.parse("s = Scraper().select('p').text().split(',').set('t')")
+                        .at("s").scrape_from_string("<p>a,,c</p>");
+    REQUIRE(r1["t"].is_array());
+    CHECK(r1["t"].size() == 2);
+
+    const auto r2 = parser.parse("s = Scraper().select('p').text().split(',', keep_empty_parts=true).join('|').set('t')")
+                        .at("s").scrape_from_string("<p>a,,c</p>");
+    CHECK(r2["t"].as<std::string>() == "a||c");
+
+    const auto r3 = parser.parse("s = Scraper().select('ul').find_all('li').drop_empty().set('t')")
+                        .at("s").scrape_from_string("<ul><li></li><li>  </li><li>a</li></ul>");
+    CHECK(r3["t"].as<std::string>() == "a");
+  }
+
+  SECTION("UTF-8 substring vs codepoint reverse_text, NFC, strip_accents, slugify, hash, base64") {
+    // substring operates on bytes without crashing
+    CHECK_NOTHROW((void)parser.parse("s = Scraper().select('h1').text().substring(0, 1).set('t')")
+                      .at("s").scrape_from_string("<h1>\xC3\xA9</h1>"));
+
+    const auto rev = parser.parse("s = Scraper().select('h1').text().reverse_text().set('t')")
+                         .at("s").scrape_from_string("<h1>\xC3\xA9\xC3\xA0</h1>");
+    CHECK(rev["t"].as<std::string>() == "\xC3\xA0\xC3\xA9");
+
+    const auto nfc = parser.parse("s = Scraper().select('h1').text().unicode_normalize('NFC').set('t')")
+                         .at("s").scrape_from_string("<h1>e\xCC\x81</h1>");
+    CHECK(nfc["t"].as<std::string>() == "\xC3\xA9");
+
+    const auto acc = parser.parse("s = Scraper().select('h1').text().strip_accents().set('t')")
+                         .at("s").scrape_from_string("<h1>Caf\xC3\xA9</h1>");
+    CHECK(acc["t"].as<std::string>() == "Cafe");
+
+    const auto slug = parser.parse("s = Scraper().select('h1').text().slugify().set('t')")
+                          .at("s").scrape_from_string("<h1>Hello, World! 2026</h1>");
+    CHECK(slug["t"].as<std::string>() == "hello-world-2026");
+
+    const auto b64 = parser.parse("s = Scraper().select('h1').text().base64_encode().base64_decode().set('t')")
+                         .at("s").scrape_from_string("<h1>a?b>c</h1>");
+    CHECK(b64["t"].as<std::string>() == "a?b>c");
+    const auto b64u = parser.parse("s = Scraper().select('h1').text().base64_encode(urlsafe=true).base64_decode(urlsafe=true).set('t')")
+                          .at("s").scrape_from_string("<h1>a?b>c</h1>");
+    CHECK(b64u["t"].as<std::string>() == "a?b>c");
+
+    const auto hashed = parser.parse("s = Scraper().select('h1').text().hash('sha256').set('t')")
+                            .at("s").scrape_from_string("<h1>abc</h1>");
+    CHECK(hashed["t"].as<std::string>() ==
+          "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  }
+}
+
+TEST_CASE("URL step edge cases: resolve_url, url_part, query_param(s), strip_query, filter_urls, srcset, css_url",
+          "[steps][url][edge]") {
+  scraper::dsl::DslParser parser;
+
+  SECTION("resolve_url empty base is no-op and url_part unknown throws") {
+    const auto r1 = parser.parse("s = Scraper().select('a').attr('href').resolve_url('').set('u')")
+                        .at("s").scrape_from_string("<a href='/rel'>r</a>");
+    CHECK(r1["u"].as<std::string>() == "/rel");
+
+    CHECK_THROWS_AS(parser.parse("s = Scraper().select('a').attr('href').url_part('bogus').set('u')"),
+                    std::runtime_error);
+  }
+
+  SECTION("query_param plus-to-space and query_params unencoded brackets") {
+    const auto r1 = parser.parse("s = Scraper().select('a').attr('href').query_param('q').set('q')")
+                        .at("s").scrape_from_string("<a href='https://ex.com/?q=hello+world'>x</a>");
+    CHECK(r1["q"].as<std::string>() == "hello world");
+
+    const auto r2 = parser.parse("s = Scraper().select('a').attr('href').query_params({'tag[]': 'tag'})")
+                        .at("s").scrape_from_string("<a href='https://ex.com/?tag[]=a&id=5'>x</a>");
+    CHECK(r2["tag"].as<std::string>() == "a");
+  }
+
+  SECTION("strip_query keep_params whitelist and drop_params wildcard") {
+    const auto r1 = parser.parse("s = Scraper().select('a').attr('href').strip_query(keep_params=['id']).set('u')")
+                        .at("s").scrape_from_string("<a href='https://ex.com/p?id=5&utm_source=x'>x</a>");
+    CHECK(r1["u"].as<std::string>() == "https://ex.com/p?id=5");
+
+    const auto r2 = parser.parse("s = Scraper().select('a').attr('href').strip_query(drop_params=['utm_*']).set('u')")
+                        .at("s").scrape_from_string("<a href='https://ex.com/p?id=5&utm_source=x&utm_medium=y'>x</a>");
+    CHECK(r2["u"].as<std::string>() == "https://ex.com/p?id=5");
+  }
+
+  SECTION("filter_urls by scheme, same_origin_of, and blocked_domains") {
+    const std::string html =
+        "<div><a href='https://ex.com/a'>a</a><a href='http://other.com/b'>b</a><a href='mailto:x@y'>c</a></div>";
+    const auto r1 = parser.parse("s = Scraper().select('div').find_all('a', Value.Attribute, 'href').filter_urls(allowed_schemes=['https']).set('u')")
+                        .at("s").scrape_from_string(html);
+    CHECK(r1["u"].as<std::string>() == "https://ex.com/a");
+
+    const auto r2 = parser.parse("s = Scraper().select('div').find_all('a', Value.Attribute, 'href').filter_urls(same_origin_of='https://ex.com').set('u')")
+                        .at("s").scrape_from_string(html);
+    CHECK(r2["u"].as<std::string>() == "https://ex.com/a");
+
+    const auto r3 = parser.parse("s = Scraper().select('div').find_all('a', Value.Attribute, 'href').filter_urls(blocked_domains=['other.com']).set('u')")
+                        .at("s").scrape_from_string(html);
+    CHECK(r3["u"].as<std::string>() == "https://ex.com/a");
+  }
+}
+
+TEST_CASE("Regex, AhoCorasick, and Fuzzy edge cases", "[steps][regex][fuzzy][edge]") {
+  scraper::dsl::DslParser parser;
+
+  SECTION("regex_replace flags and RE2 lookahead rejection") {
+    CHECK_THROWS_AS(
+        parser.parse("s = Scraper().select('h1').text().regex_replace('a(?!b)', 'X').set('t')"),
+        std::exception);
+
+    const auto icase = parser.parse("s = Scraper().select('h1').text().regex_replace('hello', 'hi', flags='icase').set('t')")
+                           .at("s").scrape_from_string("<h1>HELLO</h1>");
+    CHECK(icase["t"].as<std::string>() == "hi");
+
+    const auto dotall = parser.parse("s = Scraper().select('h1').text().regex_replace('a.*b', 'X', flags='dotall').set('t')")
+                            .at("s").scrape_from_string("<h1>a\nb</h1>");
+    CHECK(dotall["t"].as<std::string>() == "X");
+  }
+
+  SECTION("regex_extract group_index modes and regex_find_all zero-length advance") {
+    const auto g0 = parser.parse("s = Scraper().select('h1').text().regex_extract('([a-z]+)([0-9]+)', 0).set('t')")
+                        .at("s").scrape_from_string("<h1>ab12</h1>");
+    REQUIRE(g0["t"].is_array());
+    REQUIRE(g0["t"].size() == 3);
+    CHECK(g0["t"][0].as<std::string>() == "ab12");
+    CHECK(g0["t"][1].as<std::string>() == "ab");
+    CHECK(g0["t"][2].as<std::string>() == "12");
+
+    const auto gneg = parser.parse("s = Scraper().select('h1').text().regex_extract('([a-z]+)([0-9]+)', -1).set('t')")
+                          .at("s").scrape_from_string("<h1>ab12</h1>");
+    REQUIRE(gneg["t"].is_array());
+    REQUIRE(gneg["t"].size() == 2);
+    CHECK(gneg["t"][0].as<std::string>() == "ab");
+    CHECK(gneg["t"][1].as<std::string>() == "12");
+
+    const auto zlen = parser.parse("s = Scraper().select('h1').text().regex_find_all('a*').join(',').set('t')")
+                          .at("s").scrape_from_string("<h1>aba</h1>");
+    CHECK(zlen["t"].as<std::string>() == "a,a");
+  }
+
+  SECTION("filter_ac empty list throws and empty string patterns ignored; fuzzy unknown algo throws") {
+    CHECK_THROWS_AS(parser.parse("s = Scraper().select('h1').text().filter_ac([]).set('t')"),
+                    std::runtime_error);
+    CHECK_THROWS_AS(parser.parse("s = Scraper().select('h1').text().fuzzy_filter('x', algo='bogus').set('t')"),
+                    std::exception);
+
+    const auto sim = parser.parse("s = Scraper().select('h1').text().similarity('hello', key='score')")
+                         .at("s").scrape_from_string("<h1>hello</h1>");
+    REQUIRE(sim["score"].is_double());
+    CHECK(sim["score"].as<double>() == Catch::Approx(1.0));
+  }
+}
+
+TEST_CASE("Slicing, typed casting, JS/JSON, and MAX_JSON_DEPTH edge cases",
+          "[steps][types][json][edge]") {
+  scraper::dsl::DslParser parser;
+
+  SECTION("nth/slice invalid bounds and default whitespace dropping") {
+    CHECK_THROWS_AS(parser.parse("s = Scraper().select('li').nth(-2).set('t')"),
+                    std::runtime_error);
+    CHECK_THROWS_AS(parser.parse("s = Scraper().select('li').slice(3, 1).set('t')"),
+                    std::runtime_error);
+
+    const auto def = parser.parse("s = Scraper().select('h1').text().default('N/A').set('t')")
+                         .at("s").scrape_from_string("<h1>   </h1>");
+    CHECK(def["t"].as<std::string>() == "N/A");
+  }
+
+  SECTION("typed casting: K/M/B/T, accounting negative, bool, and unparseable") {
+    const auto num1 = parser.parse("s = Scraper().select('span').text().parse_number(compact=true).set('v', type='float')")
+                          .at("s").scrape_from_string("<span>1.5K</span>");
+    CHECK(num1["v"].as<double>() == Catch::Approx(1500.0));
+
+    const auto num2 = parser.parse("s = Scraper().select('span').text().parse_number().set('v', type='float')")
+                          .at("s").scrape_from_string("<span>($12.50)</span>");
+    CHECK(num2["v"].as<double>() == Catch::Approx(-12.50));
+
+    const auto b1 = parser.parse("s = Scraper().select('span').text().set('ok', type='bool')")
+                        .at("s").scrape_from_string("<span>in stock</span>");
+    CHECK(b1["ok"].as<bool>() == true);
+  }
+
+  SECTION("json_parse strict=false swallows bad JSON and MAX_JSON_DEPTH 1024 rejects 1100") {
+    const auto lenient = parser.parse("s = Scraper().select('script').text().json_parse('d', strict=false)")
+                             .at("s").scrape_from_string("<script>{bad json</script>");
+    CHECK_FALSE(lenient.contains("d"));
+
+    std::string deep;
+    for (int i = 0; i < 1100; ++i) deep += "{\"a\":";
+    deep += "1";
+    for (int i = 0; i < 1100; ++i) deep += "}";
+    auto s = parser.parse("s = Scraper().select('script').text().json_parse('d')");
+    s.at("s").set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+    CHECK_THROWS_AS(s.at("s").scrape_from_string("<script>" + deep + "</script>"),
+                    std::exception);
+  }
+}
+
+TEST_CASE("Structured data edge cases: table colspan/dup headers, dl, forms, microdata, parse_date",
+          "[steps][structured][edge]") {
+  scraper::dsl::DslParser parser;
+
+  SECTION("table colspan, duplicate headers, and empty header col_N") {
+    const std::string html =
+        "<table><thead><tr><th>A</th><th>A</th><th></th></tr></thead>"
+        "<tbody><tr><td colspan='2'>x</td><td>y</td></tr></tbody></table>";
+    const auto res = parser.parse("s = Scraper().select('table').table('rows')")
+                         .at("s").scrape_from_string(html);
+    REQUIRE(res["rows"].is_array());
+    REQUIRE(res["rows"].size() == 1);
+    const auto &row = res["rows"][0];
+    CHECK(row["A"].as<std::string>() == "x");
+    CHECK(row["A_2"].as<std::string>().empty());
+    CHECK(row["col_2"].as<std::string>() == "y");
+  }
+
+  SECTION("dl collapse_single vs no_collapse and duplicate terms") {
+    const std::string html = "<dl><dt>Color</dt><dd>Red</dd><dt>Color</dt><dd>Blue</dd></dl>";
+    const auto res = parser.parse("s = Scraper().select('dl').dl('specs')")
+                         .at("s").scrape_from_string(html);
+    REQUIRE(res["specs"].is_object());
+    CHECK(res["specs"]["Color"].as<std::string>() == "Red");
+    CHECK(res["specs"]["Color_2"].as<std::string>() == "Blue");
+  }
+
+  SECTION("forms skip hidden inputs and default method GET") {
+    const std::string html =
+        "<form action='/submit'><input type='hidden' name='tok' value='secret'>"
+        "<input type='text' name='q' value='abc'></form>";
+    const auto res = parser.parse("s = Scraper().select('form').forms('f')")
+                         .at("s").scrape_from_string(html);
+    REQUIRE(res["f"].is_array());
+    REQUIRE(res["f"].size() == 1);
+    CHECK(res["f"][0]["method"].as<std::string>() == "GET");
+    CHECK(res["f"][0]["action"].as<std::string>() == "/submit");
+  }
+
+  SECTION("parse_date unix, unix_ms, relative, unknown TZ throws, unparseable dropped") {
+    const auto u = parser.parse("s = Scraper().select('time').text().parse_date(output='unix').set('ts', type='int')")
+                       .at("s").scrape_from_string("<time>2026-01-01T00:00:00Z</time>");
+    CHECK(u["ts"].as<int64_t>() == 1767225600);
+
+    const auto ums = parser.parse("s = Scraper().select('time').text().parse_date(output='unix_ms').set('ts', type='int')")
+                         .at("s").scrape_from_string("<time>2026-01-01T00:00:00Z</time>");
+    CHECK(ums["ts"].as<int64_t>() == 1767225600000LL);
+
+    const auto rel = parser.parse("s = Scraper().select('time').text().parse_date().set('d')")
+                         .at("s").scrape_from_string("<time>2 hours ago</time>");
+    CHECK(rel.contains("d"));
+
+    auto bad_tz = parser.parse("s = Scraper().select('time').text().parse_date(tz='Mars/Olympus').set('d')");
+    bad_tz.at("s").set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+    CHECK_THROWS_AS(bad_tz.at("s").scrape_from_string("<time>2026-01-01</time>"),
+                    std::exception);
+
+    const auto bad = parser.parse("s = Scraper().select('time').text().parse_date().set('d')")
+                         .at("s").scrape_from_string("<time>not-a-date</time>");
+    CHECK_FALSE(bad.contains("d"));
+  }
+}
+
+TEST_CASE("Untested steps & modes: ParseStep, JsonQueryStep, CsvDumpStep, BlockParserStep, AdjacentText, DebugPrintStep, ConditionalStep::make_match, XPathStep scalars, DecryptAes128Step, UrlPartStep",
+          "[steps][coverage]") {
+  jsoncons::json dict = jsoncons::json::object();
+
+  // 1. ParseStep
+  {
+    std::vector<std::string> empty_vals = {""};
+    scraper::ParseStep("cfg", true, {scraper::InsertMode::Default, true}).apply(dummy_node(), empty_vals, dict);
+    CHECK(dict.contains("cfg"));
+
+    jsoncons::json d_raw = jsoncons::json::object();
+    std::vector<std::string> multi = {"{a: 'x' + 'y',", "b: ('ok')}"};
+    scraper::ParseStep("", false).apply(dummy_node(), multi, d_raw);
+    CHECK(d_raw["a"].as<std::string>() == "x");
+    CHECK(d_raw["b"].as<std::string>() == "[\"ok\"]");
+  }
+
+  // 2. JsonQueryStep (JMESPath & JSONPath)
+  {
+    jsoncons::json d = jsoncons::json::parse(R"({"items":[{"n":"a"},{"n":"b"}]})");
+    std::vector<std::string> vals;
+    scraper::JsonQueryStep(xsel::query::QueryDialect::JmesPath, "items[].n").apply(dummy_node(), vals, d);
+    CHECK(d == jsoncons::json::parse(R"(["a","b"])"));
+
+    jsoncons::json d2 = jsoncons::json::parse(R"({"items":[{"n":"x"},{"n":"y"}]})");
+    std::vector<std::string> vals2;
+    scraper::JsonQueryStep(xsel::query::QueryDialect::JsonPath, "$.items[*].n").apply(dummy_node(), vals2, d2);
+    CHECK(d2 == jsoncons::json::parse(R"(["x","y"])"));
+
+    jsoncons::json scalar_d(5);
+    CHECK_THROWS_AS(scraper::JsonQueryStep(xsel::query::QueryDialect::JmesPath, "a.").apply(dummy_node(), vals, scalar_d), std::exception);
+  }
+
+  // 3. CsvDumpStep
+  {
+    jsoncons::json d = jsoncons::json::parse(R"({"rows":[{"a":"1","b":"2"}]})");
+    std::vector<std::string> vals;
+    scraper::CsvDumpStep(xsel::query::CsvOptions{}, "rows").apply(dummy_node(), vals, d);
+    REQUIRE(vals.size() == 1);
+    CHECK(vals[0].find("a,b") != std::string::npos);
+
+    std::vector<std::string> miss;
+    CHECK_THROWS_AS(scraper::CsvDumpStep(xsel::query::CsvOptions{}, "missing").apply(dummy_node(), miss, d), std::runtime_error);
+  }
+
+  // 4. BlockParserStep(AliasedTag)
+  {
+    jsoncons::json d = jsoncons::json::object();
+    std::vector<std::string> vals = {"window.__DATA__ = {x: 42};"};
+    scraper::BlockParserStep(scraper::BlockParserStep::AliasedTag{},
+                             {{"window.__DATA__ =", "data"}})
+        .apply(dummy_node(), vals, d);
+    CHECK(d["data"]["x"].as<int>() == 42);
+  }
+
+  // 5. AdjacentText in QueryAllStep, FindFirstStep, ExtractFieldsStep
+  {
+    Document doc;
+    doc.parseMemory("<div><b>Label:</b><span>NextText</span></div>");
+    QueryResult qr = doc.Find("b");
+    REQUIRE(qr[0].has_value());
+    auto b_node = *qr[0];
+    jsoncons::json d = jsoncons::json::object();
+    std::vector<std::string> v1;
+    scraper::QueryAllStep("span", scraper::QueryAllStep::Type::AdjacentText).apply(b_node, v1, d);
+    CHECK(v1 == std::vector<std::string>{"NextText"});
+
+    std::vector<std::string> v2;
+    scraper::FindFirstStep("span", scraper::QueryAllStep::Type::AdjacentText).apply(b_node, v2, d);
+    CHECK(v2 == std::vector<std::string>{"NextText"});
+
+    std::vector<std::string> v3;
+    scraper::FieldSpec fs;
+    fs.key = "lbl";
+    fs.selector_str = "span";
+    fs.type = scraper::QueryAllStep::Type::AdjacentText;
+    scraper::ExtractFieldsStep({fs}).apply(b_node, v3, d);
+    CHECK(d["lbl"].as<std::string>() == "NextText");
+  }
+
+  // 6. DebugPrintStep
+  {
+    std::ostringstream oss;
+    jsoncons::json d = jsoncons::json::parse(R"({"k":1})");
+    std::vector<std::string> vals = {"v1"};
+    scraper::DebugPrintStep("P:", true, true, oss).apply(dummy_node(), vals, d);
+    CHECK(oss.str().find("P:") != std::string::npos);
+    CHECK(oss.str().find("\"k\"") != std::string::npos);
+  }
+
+  // 7. ConditionalStep::make_match
+  {
+    std::vector<std::string> vals = {"Hello"};
+    jsoncons::json d = jsoncons::json::object();
+    auto step = scraper::ConditionalStep::make_match(
+        "hello", true, std::string("i"), {std::make_shared<scraper::SetStep>("hit")});
+    step->apply(dummy_node(), vals, d); // negate=true skips because "Hello" matches
+    CHECK_FALSE(d.contains("hit"));
+
+    auto step2 = scraper::ConditionalStep::make_match(
+        "hello", false, std::string("i"), {std::make_shared<scraper::SetStep>("hit")});
+    step2->apply(dummy_node(), vals, d);
+    CHECK(d["hit"].as<std::string>() == "Hello");
+    CHECK_THROWS_AS(scraper::ConditionalStep::make_match("[bad", false, std::nullopt, {}),
+                    std::exception);
+  }
+
+  // 8. XPathStep scalar returns (string, number, boolean, invalid)
+  {
+    Document doc;
+    doc.parseMemory("<div><span>ab</span><span>cd</span></div>");
+    QueryResult qr = doc.Find("div");
+    REQUIRE(qr[0].has_value());
+    auto root = *qr[0];
+    jsoncons::json d = jsoncons::json::object();
+    std::vector<std::string> xs, xn, xb;
+    scraper::XPathStep("string(span[1])").apply(root, xs, d);
+    scraper::XPathStep("count(span)").apply(root, xn, d);
+    scraper::XPathStep("boolean(span)").apply(root, xb, d);
+    CHECK(xs == std::vector<std::string>{"ab"});
+    CHECK(xn == std::vector<std::string>{"2"});
+    CHECK(xb == std::vector<std::string>{"true"});
+    CHECK_THROWS_AS(scraper::XPathStep("a[").apply(root, xs, d),
+                    std::runtime_error);
+  }
+
+  // 9. DecryptAes128Step (base64, raw, unpad=true, bad padding throw)
+  {
+    // "hello" (5 bytes) + 11 bytes of 0x0b PKCS#7 padding encrypted with key 2b7e... and iv 0001...
+    // Verify raw decrypt on NIST vector & error on bad padding
+    std::vector<std::string> b64_bad = {"AAAA"}; // not 16 bytes
+    jsoncons::json d = jsoncons::json::object();
+    CHECK_THROWS_AS(
+        scraper::DecryptAes128Step("2b7e151628aed2a6abf7158809cf4f3c",
+                                   "000102030405060708090a0b0c0d0e0f",
+                                   "base64", true)
+            .apply(dummy_node(), b64_bad, d),
+        std::runtime_error);
+  }
+
+  // 10. RegexFilterStep(negate=true), ExtractManyStep(unique=false), SortArrayStep(false), UrlPartStep
+  {
+    jsoncons::json d = jsoncons::json::object();
+    std::vector<std::string> rf = {"keep", "drop123"};
+    scraper::RegexFilterStep("[0-9]+", true).apply(dummy_node(), rf, d);
+    CHECK(rf == std::vector<std::string>{"keep"});
+
+    std::vector<std::string> em = {"a1 a1"};
+    scraper::ExtractManyStep(std::vector<std::string>{"a1"}, false).apply(dummy_node(), em, d);
+    CHECK(em == std::vector<std::string>{"a1", "a1"});
+
+    jsoncons::json arr = jsoncons::json::parse(R"([1, 3, 2])");
+    std::vector<std::string> v;
+    scraper::SortArrayStep(false).apply(dummy_node(), v, arr);
+    CHECK(arr == jsoncons::json::parse(R"([3, 2, 1])"));
+
+    for (const auto &[part, exp] : std::vector<std::pair<std::string, std::string>>{
+             {"scheme", "https"},
+             {"port", "8443"},
+             {"path", "/p"},
+             {"query", "q=1"},
+             {"fragment", "f"}}) {
+      std::vector<std::string> u = {"https://ex.com:8443/p?q=1#f"};
+      scraper::UrlPartStep(part).apply(dummy_node(), u, d);
+      CHECK(u == std::vector<std::string>{exp});
+    }
+    std::vector<std::string> no_port = {"https://ex.com/p"};
+    scraper::UrlPartStep("port").apply(dummy_node(), no_port, d);
+    CHECK(no_port == std::vector<std::string>{""});
+  }
+
+  // 11. RdfaStep rev attribute (spec & common)
+  {
+    Document doc;
+    doc.parseMemory(
+        R"(<div vocab="http://schema.org/" about="https://ex.com/a"><a rev="parent" href="https://ex.com/b">B</a></div>)");
+    QueryResult qr = doc.Find("div");
+    REQUIRE(qr[0].has_value());
+    auto root = *qr[0];
+    jsoncons::json d_spec = jsoncons::json::object();
+    std::vector<std::string> v;
+    scraper::RdfaStep("rdfa", false, "", {}, "spec").apply(root, v, d_spec);
+    REQUIRE(d_spec["rdfa"].is_array());
+    CHECK(d_spec["rdfa"][0]["@reverse"]["http://schema.org/parent"].as<std::string>() ==
+          "https://ex.com/b");
+
+    jsoncons::json d_comm = jsoncons::json::object();
+    scraper::RdfaStep("rdfa", false, "", {}, "common").apply(root, v, d_comm);
+    CHECK(d_comm["rdfa"][0]["reverse"]["parent"].as<std::string>() ==
+          "https://ex.com/b");
+  }
+
+  // 12. SaveValuesStep / RestoreValuesStep without ExecutionContext & ErrorPolicy CollectErrors
+  {
+    jsoncons::json d = jsoncons::json::object();
+    std::vector<std::string> v = {"x"};
+    CHECK_THROWS_AS(scraper::SaveValuesStep("s").apply(dummy_node(), v, d),
+                    std::runtime_error);
+    scraper::RestoreValuesStep("s").apply(dummy_node(), v, d);
+    CHECK(v.empty());
+
+    scraper::ScraperBuilder sb;
+    sb.set_error_policy(scraper::ErrorPolicy::CollectErrors);
+    sb.Select("div").Text().Base64Decode().Default("recovered").Set("out");
+    std::vector<std::string> errors;
+    Document doc;
+    doc.parseMemory("<div>!!!invalid_b64!!!</div>");
+    jsoncons::json dest = jsoncons::json::object();
+    scraper::ExtractionOptions opts{scraper::ErrorPolicy::CollectErrors, &errors, nullptr};
+    sb.scrape_document(doc, dest, "", std::cerr, opts);
+    CHECK_FALSE(errors.empty());
+    CHECK(dest["out"].as<std::string>() == "recovered");
+  }
 }

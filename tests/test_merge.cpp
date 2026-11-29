@@ -1,3 +1,4 @@
+#include "scraper/dsl_parser.hpp"
 #include "scraper/merge.hpp"
 #include <catch2/catch_test_macros.hpp>
 
@@ -156,8 +157,12 @@ TEST_CASE("merge_into handles nested @key/@value and Merge mode conflicts",
   jsoncons::json d = jsoncons::json::parse(R"({"x": 1})");
   scraper::merge_into(d, jsoncons::json::parse(R"({"x": {"y": 2}})"),
                       scraper::InsertMode::Merge);
-  CHECK(d.contains("x"));
+  REQUIRE(d.contains("x"));
   CHECK(d.size() == 1);
+  REQUIRE(d["x"].is_array());
+  REQUIRE(d["x"].size() == 2);
+  CHECK(d["x"][0].as<int>() == 1);
+  CHECK(d["x"][1]["y"].as<int>() == 2);
 
   // Merge of null / empty object leaves destination unchanged
   jsoncons::json keep = jsoncons::json::parse(R"({"k": 1})");
@@ -167,10 +172,14 @@ TEST_CASE("merge_into handles nested @key/@value and Merge mode conflicts",
 
 TEST_CASE("split_dict_path edge cases: empty, leading/trailing/double dots",
           "[merge][edge]") {
-  CHECK(scraper::split_dict_path("", true).size() <= 1);
+  const auto empty_seg = scraper::split_dict_path("", true);
+  REQUIRE(empty_seg.size() == 1);
+  CHECK(empty_seg[0].empty());
   const auto dbl = scraper::split_dict_path("a..b", true);
-  CHECK(dbl.front() == "a");
-  CHECK(dbl.back() == "b");
+  REQUIRE(dbl.size() == 3);
+  CHECK(dbl[0] == "a");
+  CHECK(dbl[1].empty());
+  CHECK(dbl[2] == "b");
   const auto esc_end = scraper::split_dict_path(R"(a\.b\.)", true);
   REQUIRE(esc_end.size() == 1);
   CHECK(esc_end[0] == "a.b.");
@@ -202,4 +211,124 @@ TEST_CASE("insert_into_json UniqueSuffix and AppendToList on existing scalar",
   REQUIRE(d2["t"].size() == 2);
   CHECK(d2["t"][0].as<std::string>() == "one");
   CHECK(d2["t"][1].as<std::string>() == "two");
+}
+
+TEST_CASE("DSL merge model: escaped dot, UniqueSuffix, @key/@value, and multi-node merge",
+          "[merge][dsl][edge]") {
+  scraper::dsl::DslParser parser;
+
+  SECTION("escaped dot in DSL set produces literal dot key") {
+    auto s = parser.parse(R"(s = Scraper().select('h1').text().set('a\\.b'))");
+    const auto res = s.at("s").scrape_from_string("<h1>x</h1>");
+    REQUIRE(res.contains("a.b"));
+    CHECK(res["a.b"].as<std::string>() == "x");
+  }
+
+  SECTION("repeated set on same key inside one extractor uses UniqueSuffix") {
+    auto s = parser.parse(
+        "s = Scraper().select('h1').text().set('t').text().set('t')");
+    const auto res = s.at("s").scrape_from_string("<h1>x</h1>");
+    REQUIRE(res.is_object());
+    CHECK(res["t"].as<std::string>() == "x");
+    CHECK(res["t_0"].as<std::string>() == "x");
+  }
+
+  SECTION("@key/@value collapse and dangling @value erasure") {
+    auto s1 = parser.parse(R"(
+      s = Scraper().select('ul') {
+        each('li') { find('b') -> '@key' | find('i') -> '@value' }
+      }
+    )");
+    const auto r1 = s1.at("s").scrape_from_string("<ul><li><b>W</b><i>1kg</i></li></ul>");
+    REQUIRE(r1.contains("W"));
+    CHECK(r1["W"].as<std::string>() == "1kg");
+
+    const auto r2 = s1.at("s").scrape_from_string("<ul><li><i>orphan</i></li></ul>");
+    CHECK_FALSE(r2.contains("@value"));
+  }
+
+  SECTION("disjoint keys merge to root and overlapping keys become array") {
+    auto s1 = parser.parse(
+        "s = Scraper() | $('h1') { text -> 'title' } | $('.price') { text -> 'price' }");
+    const auto r1 = s1.at("s").scrape_from_string("<h1>x</h1><span class='price'>$5</span>");
+    CHECK(r1["title"].as<std::string>() == "x");
+    CHECK(r1["price"].as<std::string>() == "$5");
+
+    auto s2 = parser.parse("s = Scraper().select('div.card') { find('h2') -> 'title' }");
+    const auto r2 = s2.at("s").scrape_from_string(
+        "<div class='card'><h2>A</h2></div><div class='card'><h2>B</h2></div>");
+    REQUIRE(r2.is_array());
+    REQUIRE(r2.size() == 2);
+    CHECK(r2[0]["title"].as<std::string>() == "A");
+    CHECK(r2[1]["title"].as<std::string>() == "B");
+  }
+
+  SECTION("top-level omit_keys runs once even on 0-match selector") {
+    auto s = parser.parse(
+        "s = Scraper() | $('.absent') { text -> 'b' } | $('h1') { text -> 'a' } | omit_keys(['a'])");
+    const auto res = s.at("s").scrape_from_string("<h1>x</h1>");
+    CHECK_FALSE(res.contains("a"));
+    CHECK_FALSE(res.contains("b"));
+  }
+}
+
+TEST_CASE("merge_into const overloads, insert_into_json on null/array/scalar, and @key modes",
+          "[merge][edge]") {
+  // Const lvalue ref overloads
+  jsoncons::json dest = jsoncons::json::object();
+  const jsoncons::json src = jsoncons::json::parse(R"({"k": 1})");
+  scraper::merge_into(dest, src);
+  CHECK(dest["k"].as<int>() == 1);
+  const jsoncons::json src2 = jsoncons::json::parse(R"({"k": 2})");
+  scraper::merge_into(dest, src2, scraper::InsertMode::Merge);
+  CHECK(dest["k"].is_array());
+  CHECK(dest["k"].size() == 2);
+
+  // insert_into_json on null, array, scalar, and depth limit
+  jsoncons::json null_dest = jsoncons::json::null();
+  scraper::insert_into_json(null_dest, "a.b", jsoncons::json(1),
+                            {scraper::InsertMode::Default, false, true});
+  CHECK(null_dest["a"]["b"].as<int>() == 1);
+
+  jsoncons::json arr_dest = jsoncons::json::array();
+  scraper::insert_into_json(arr_dest, "", jsoncons::json(10));
+  scraper::insert_into_json(arr_dest, "k", jsoncons::json(20));
+  REQUIRE(arr_dest.size() == 2);
+  CHECK(arr_dest[0].as<int>() == 10);
+  CHECK(arr_dest[1]["k"].as<int>() == 20);
+
+  jsoncons::json scalar_dest(5);
+  scraper::insert_into_json(scalar_dest, "k", jsoncons::json(9));
+  CHECK(scalar_dest.as<int>() == 5);
+
+  std::string deep_key;
+  for (size_t i = 0; i <= xsel::common::MAX_JSON_DEPTH + 2; ++i) {
+    if (i > 0) deep_key += '.';
+    deep_key += 'k';
+  }
+  jsoncons::json d_depth = jsoncons::json::object();
+  CHECK_THROWS_AS(scraper::insert_into_json(d_depth, deep_key, jsoncons::json(1),
+                                            {scraper::InsertMode::Default, false, true}),
+                  std::runtime_error);
+
+  // AppendToList with incoming array & merge_into(arr1, arr2)
+  jsoncons::json list_dest = jsoncons::json::parse(R"({"x": 1})");
+  scraper::insert_into_json(list_dest, "x", jsoncons::json::parse("[2, 3]"),
+                            {scraper::InsertMode::AppendToList});
+  REQUIRE(list_dest["x"].is_array());
+  CHECK(list_dest["x"].size() == 3);
+
+  jsoncons::json a1 = jsoncons::json::parse("[1]");
+  scraper::merge_into(a1, jsoncons::json::parse("[2, 3]"));
+  REQUIRE(a1.is_array());
+  CHECK(a1.size() == 3);
+
+  // Other becomes empty after @value erasure -> dest unchanged
+  jsoncons::json d_keep = jsoncons::json::parse(R"({"a": 1})");
+  scraper::merge_into(d_keep, jsoncons::json::parse(R"({"@value": "orphan"})"));
+  CHECK(d_keep == jsoncons::json::parse(R"({"a": 1})"));
+
+  // has_no_common_key on non-objects
+  CHECK(scraper::has_no_common_key(jsoncons::json::array(),
+                                   jsoncons::json::object()));
 }

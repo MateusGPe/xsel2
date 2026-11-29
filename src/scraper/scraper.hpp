@@ -902,14 +902,20 @@ public:
   }
 
   Derived &Include(const Scraper &other) {
-    for (const auto &ext : other.get_extractors()) {
-      if (ext) {
-        extractors_.push_back(std::make_shared<Extractor>(*ext));
+    const auto &other_exts = other.get_extractors();
+    const auto &other_fins = other.get_finalize_steps();
+    const size_t ext_count = other_exts.size();
+    const size_t fin_count = other_fins.size();
+    extractors_.reserve(extractors_.size() + ext_count);
+    for (size_t i = 0; i < ext_count; ++i) {
+      if (other_exts[i]) {
+        extractors_.push_back(std::make_shared<Extractor>(*other_exts[i]));
       }
     }
-    for (const auto &fstep : other.get_finalize_steps()) {
-      if (fstep) {
-        finalize_steps_.push_back(fstep);
+    finalize_steps_.reserve(finalize_steps_.size() + fin_count);
+    for (size_t i = 0; i < fin_count; ++i) {
+      if (other_fins[i]) {
+        finalize_steps_.push_back(other_fins[i]);
       }
     }
     return self();

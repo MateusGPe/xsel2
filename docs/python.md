@@ -38,7 +38,7 @@ See `./scripts/pack_python.sh --help` for options (`--wheel-only`, `--sdist-only
 | `scrape_many(scrapers, html)` | Function | Parses `html` once and executes every `ScraperPy` in `scrapers` on the shared `Document` |
 | `Value` | Enum | Extraction target for `find` / `find_all` (`Text`, `OwnText`, `Attribute`, `ElementExists`, `AttributeExists`, `Adjacent`) |
 | `InsertMode` | Enum | Collision handling when writing keys (`Default`, `Overwrite`, `AppendToList`, `UniqueSuffix`, `Merge`) |
-| `InsertOptions` | Class | Controls `mode`, `allow_empty`, and `nested_path` on `set`, `count`, and `parse_js` |
+| `InsertOptions` | Class | Controls `mode`, `allow_empty`, and `nested_path` on `set`, `count`, `parse_js`, and structured extraction steps |
 | `AhoCorasick` | Class | Fast multi-pattern literal substring matcher |
 | `jmespath_eval(data, expr)` | Function | Evaluates a JMESPath expression against Python dicts/lists |
 | `jsonpath_query(data, expr)` | Function | Evaluates a JSONPath query against Python dicts/lists |
@@ -79,7 +79,7 @@ For the full list of pipeline steps and their parameters, see the [DSL & Pipelin
 
 ## Insertion Modes & Nested Paths (`InsertOptions`)
 
-`set()`, `count()`, and `parse_js()` accept an optional `InsertOptions` instance:
+The following methods accept an optional `InsertOptions` instance (`set()`, `count()`, `parse_js()`, `regex_groups()`, `parse_number()`, `parse_duration()`, `attrs()`, `table()`, `dl()`, `forms()`, `microdata()`, `extract_links()`, `extract_media()`, `readability()`, `extract_meta()`, `rdfa()`, `microformats()`, `coins()`, `parse_date()`):
 
 ```python
 opts = scraperpy.InsertOptions()
@@ -188,6 +188,6 @@ js_obj2 = scraperpy.json_parse("{unquoted: 'a' + 'b', n: 42, extra: undefined,}"
 raw = scraperpy.parse_js("{s: 'a' + 'b'}", simplify=False)  # {"s": "a"}
 ```
 
-> **Note:** When `lenient=True` on `json_parse`, `jsoncons` options (`allow_comments`, `allow_trailing_comma`, `allow_inf_and_nan`, `lossless_number`, `max_nesting_depth`) are ignored, and empty or unparseable input returns `None` instead of raising `RuntimeError`.
+> **Note:** When `lenient=True` on the module-level `scraperpy.json_parse(..., lenient=True, simplify=True)` (or `ScraperPy.json_parse(..., lenient=True)`), `jsoncons` options (`allow_comments`, `allow_trailing_comma`, `allow_inf_and_nan`, `lossless_number`, `max_nesting_depth`) are ignored, and empty or unparseable input returns `None` (or skips setting on `ScraperPy` when `strict=False`). Note that `simplify` is exposed on `scraperpy.json_parse` / `scraperpy.parse_js` (not on `ScraperPy.json_parse`).
 
 For a full runnable demonstration of all `ScraperPy` steps, `InsertMode`s, `AhoCorasick`, and JSON utilities, see [`examples/all_steps_showcase.py`](../examples/all_steps_showcase.py).

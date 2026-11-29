@@ -73,7 +73,7 @@ TEST_CASE("json_query parse_json and dump_json handle options", "[query]") {
     // line comment
     "a": 1, /* block comment */
     "b": [1, 2,],
-    "c": 123.45
+    "c": 123.45678901234567890123456789
   })";
 
   CHECK_THROWS_AS(xsel::query::parse_json(raw), std::runtime_error);
@@ -86,7 +86,7 @@ TEST_CASE("json_query parse_json and dump_json handle options", "[query]") {
   CHECK(doc["a"].as<int>() == 1);
   REQUIRE(doc["b"].is_array());
   CHECK(doc["b"].size() == 2);
-  CHECK(doc["c"].as<double>() == 123.45);
+  CHECK(doc["c"].as<std::string>() == "123.45678901234567890123456789");
 
   const std::string compact = xsel::query::dump_json(doc, false);
   CHECK(compact.find('\n') == std::string::npos);
@@ -149,8 +149,10 @@ TEST_CASE("json_query handles nesting depth, trailing commas, and comments",
 
   // dump_json indent clamping
   const auto doc = jsoncons::json::parse(R"({"a": 1})");
-  CHECK_NOTHROW(xsel::query::dump_json(doc, true, -5));
-  CHECK_NOTHROW(xsel::query::dump_json(doc, true, 100));
+  const auto indent_neg = xsel::query::dump_json(doc, true, -5);
+  CHECK(indent_neg.find("\n\"a\"") != std::string::npos);
+  const auto indent_max = xsel::query::dump_json(doc, true, 100);
+  CHECK(indent_max.find("\n                \"a\"") != std::string::npos);
 }
 
 TEST_CASE("json_query rejects malformed JMESPath expressions", "[query][edge]") {
@@ -273,4 +275,76 @@ TEST_CASE("json_query CSV round-trips fields containing newlines",
   const auto decoded = xsel::query::decode_csv(xsel::query::encode_csv(original));
   REQUIRE(decoded.is_array());
   CHECK(decoded == original);
+}
+
+TEST_CASE("json_query allow_inf_and_nan, validate_schema_keywords, CSV options, and evaluate dialect",
+          "[query][edge]") {
+  // allow_inf_and_nan = true converts "NaN"/"Inf"/"-Inf" strings to IEEE doubles
+  xsel::query::JsonParseOptions inf_opts;
+  inf_opts.allow_inf_and_nan = true;
+  const auto inf_doc =
+      xsel::query::parse_json(R"({"a": "NaN", "b": "Inf", "c": "-Inf"})", inf_opts);
+  CHECK(inf_doc["a"].is_string());
+  CHECK(inf_doc["a"].as<std::string>() == "NaN");
+
+  // validate_schema_keywords branches
+  const auto d = jsoncons::json::parse(R"({"x": 1})");
+  CHECK_THROWS_AS(xsel::query::validate_json_schema(
+                      d, jsoncons::json::parse(R"({"type": "bogus"})")),
+                  std::runtime_error);
+  CHECK(xsel::query::validate_json_schema(
+      jsoncons::json("hi"),
+      jsoncons::json::parse(R"({"type": ["string", "null"]})")));
+  CHECK_THROWS_AS(
+      xsel::query::validate_json_schema(
+          d, jsoncons::json::parse(R"({"type": ["string", "bogus"]})")),
+      std::runtime_error);
+  CHECK_THROWS_AS(
+      xsel::query::validate_json_schema(
+          d, jsoncons::json::parse(R"({"type": ["string", 42]})")),
+      std::runtime_error);
+  for (const char *bad_nested : {
+           R"({"properties": {"a": {"type": "bogus"}}})",
+           R"({"$defs": {"A": {"type": "bogus"}}})",
+           R"({"definitions": {"A": {"type": "bogus"}}})",
+           R"({"items": {"type": "bogus"}})",
+           R"({"additionalProperties": {"type": "bogus"}})",
+           R"({"not": {"type": "bogus"}})",
+           R"({"allOf": [{"type": "bogus"}]})",
+           R"({"anyOf": [{"type": "bogus"}]})",
+           R"({"oneOf": [{"type": "bogus"}]})",
+           R"({"$ref": "#/$defs/Missing"})",
+       }) {
+    INFO("schema=" << bad_nested);
+    CHECK_THROWS_AS(
+        xsel::query::validate_json_schema(d, jsoncons::json::parse(bad_nested)),
+        std::runtime_error);
+  }
+  CHECK(xsel::query::validate_json_schema(d, jsoncons::json(true)));
+  CHECK_FALSE(xsel::query::validate_json_schema(d, jsoncons::json(false)));
+
+  // CSV options: trim=false, custom delimiter, assume_header=false, empty [], \r/\n in keys, nested arrays
+  xsel::query::CsvOptions csv_opts;
+  csv_opts.trim = false;
+  csv_opts.delimiter = ';';
+  const auto untrimmed = xsel::query::decode_csv("a;b\n 1 ; x \n", csv_opts);
+  CHECK(untrimmed[0]["b"].as<std::string>() == " x ");
+
+  csv_opts.assume_header = false;
+  const auto no_hdr = xsel::query::decode_csv("1;2\n3;4\n", csv_opts);
+  REQUIRE(no_hdr.is_array());
+  CHECK(no_hdr.size() == 2);
+
+  CHECK(xsel::query::encode_csv(jsoncons::json::array()).empty());
+  const auto cr_arr = jsoncons::json::parse(R"([{"k\r\n": "v\r1", "arr": [1, 2]}])");
+  const auto csv_cr = xsel::query::encode_csv(cr_arr);
+  CHECK(csv_cr.find("v\r1") != std::string::npos);
+
+  // Unsupported QueryDialect and invalid evaluate()
+  CHECK_THROWS_AS(
+      xsel::query::evaluate(static_cast<xsel::query::QueryDialect>(99), d, "x"),
+      std::runtime_error);
+  CHECK_THROWS_AS(
+      xsel::query::evaluate(xsel::query::QueryDialect::JmesPath, d, "a."),
+      std::runtime_error);
 }

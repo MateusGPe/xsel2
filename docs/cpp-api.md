@@ -6,7 +6,7 @@
 
 | Target | Headers | Purpose |
 | --- | --- | --- |
-| `xsel_common` | `common/ahocorasick.hpp`, `common/fuzzy.hpp`, `common/hex_utils.hpp`, `common/json_utils.hpp`, `common/number_parse.hpp`, `common/string_utils.hpp`, `common/utf.hpp` | Aho-Corasick matcher, Jaro-Winkler & Levenshtein fuzzy matching, number/hex/string/UTF-8 & JSON helpers |
+| `xsel_common` | `common/aes128.hpp`, `common/ahocorasick.hpp`, `common/fuzzy.hpp`, `common/hex_utils.hpp`, `common/json_utils.hpp`, `common/number_parse.hpp`, `common/string_utils.hpp`, `common/utf.hpp` | AES-128-CBC decryption, Aho-Corasick matcher, Jaro-Winkler & Levenshtein fuzzy matching, number/hex/string/UTF-8 & JSON helpers |
 | `digger` | `digger/digger.hpp`, `digger/tokenizer.hpp`, `digger/scalar_parser.hpp` | Heuristic JS/JSON object extractor |
 | `xsel_query` | `query/json_query.hpp` | JMESPath, JSONPath, JSON Schema & CSV over `jsoncons::json` |
 | `scraper` | `scraper/scraper.hpp`, `scraper/dsl_parser.hpp`, `scraper/merge.hpp` | Full scraping pipeline, steps, and `xsel2` (`.dsl`) parser |

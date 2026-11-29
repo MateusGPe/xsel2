@@ -113,11 +113,13 @@ def test_dsl_multi_scraper_all_and_named():
 @pytest.mark.parametrize(
     "scraper_name,check",
     [
+        ("dom_and_text", lambda d: "hero" in d and "items" in d),
         ("urls_dates_unicode", lambda d: "link" in d and d["text_norm"]["slug"] == "cafe-resume-mechanical-gear"),
         ("algorithms_and_matching", lambda d: "regex_and_ac" in d and "fuzzy" in d),
         ("types_tables_and_dict", lambda d: "products" in d and "page_meta" in d),
         ("serialization", lambda d: "zipped" in d and "csv" in d),
         ("json_transforms", lambda d: isinstance(d, list) and "xsel2 Showcase" in d),
+        ("debug_trace", lambda d: isinstance(d, dict) and len(d) >= 1),
     ],
 )
 def test_all_steps_showcase_individual_scrapers(scraper_name, check):
@@ -295,44 +297,46 @@ def test_product_dsl_runs_via_cli():
 def test_empty_stdin_yields_no_matches():
     res = run_cli(["-s", "h1", "-c"], stdin_text="")
     assert res.returncode == 0
-    assert json.loads(res.stdout) == {"matches": {}} or json.loads(res.stdout) == {}
+    assert json.loads(res.stdout) == {}
 
 
 def test_malformed_html_on_stdin_does_not_crash():
     res = run_cli(["-s", "p", "-c"], stdin_text="<div><p>unclosed <b>bold")
     assert res.returncode == 0
-    assert "unclosed" in res.stdout
+    data = json.loads(res.stdout)
+    assert "unclosed" in data["matches"]["text"]
 
 
 def test_large_stdin_pipe(tmp_path):
     body = "".join(f"<li>{i}</li>" for i in range(50000))
     res = run_cli(["-s", "li", "-c"], stdin_text=f"<ul>{body}</ul>")
     assert res.returncode == 0
-    assert res.stdout.strip()
+    data = json.loads(res.stdout)
+    assert len(data["matches"]) == 50000
 
 
 def test_invalid_selector_reports_error():
     res = run_cli(["-s", "div[", "--html", "<div></div>"])
     assert res.returncode == 1
-    assert res.stderr.strip() != ""
+    assert "Error:" in res.stderr
 
 
 def test_missing_dsl_file_and_syntax_error(tmp_path):
     res = run_cli(["-d", str(tmp_path / "nope.dsl"), "--html", "<p>x</p>"])
     assert res.returncode == 1
-    assert res.stderr.strip() != ""
+    assert "Failed to open DSL file" in res.stderr
 
     bad = tmp_path / "bad.dsl"
     bad.write_text('s = Scraper().select("unterminated);\n', encoding="utf-8")
     res = run_cli(["-d", str(bad), "--html", "<p>x</p>"])
     assert res.returncode == 1
-    assert res.stderr.strip() != ""
+    assert "Error:" in res.stderr
 
     unknown = tmp_path / "unknown.dsl"
     unknown.write_text("s = Scraper().no_such_step();\n", encoding="utf-8")
     res = run_cli(["-d", str(unknown), "--html", "<p>x</p>"])
     assert res.returncode == 1
-    assert res.stderr.strip() != ""
+    assert "no_such_step" in res.stderr
 
 
 def test_batch_all_files_missing_with_threads(tmp_path):
@@ -371,6 +375,8 @@ def test_batch_mixed_corrupt_and_valid_files_threaded(tmp_path):
     arr = json.loads(res.stdout)
     assert [item["file"] for item in arr] == files
     assert arr[0]["result"] == {"matches": {"text": "OK"}}
+    assert "result" in arr[1]
+    assert arr[2]["result"] == {}
     assert arr[3]["result"] == {"matches": {"text": "OK"}}
 
 
@@ -380,3 +386,83 @@ def test_batch_directory_argument_is_reported_as_error(tmp_path):
     line = json.loads(res.stdout.strip().splitlines()[0])
     assert line["file"] == str(tmp_path)
     assert "error" in line
+
+
+def test_cli_pretty_batch_outdir_errors_dsl_batch_and_flag_validation(tmp_path):
+    f1 = tmp_path / "a.html"
+    f1.write_text("<h1>One</h1>", encoding="utf-8")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    f2 = sub / "a.html"
+    f2.write_text("<h1>Two</h1>", encoding="utf-8")
+
+    # Pretty-printed --json-array and --json-object without -c
+    res_arr = run_cli(["-s", "h1", "--batch", str(f1), "--json-array"])
+    assert res_arr.returncode == 0
+    assert "\n" in res_arr.stdout
+    assert json.loads(res_arr.stdout)[0]["result"]["matches"]["text"] == "One"
+
+    res_obj = run_cli(["-s", "h1", "--batch", str(f1), "--json-object"])
+    assert res_obj.returncode == 0
+    assert "\n" in res_obj.stdout
+    assert json.loads(res_obj.stdout)[str(f1)]["matches"]["text"] == "One"
+
+    # Pretty-printed --out-dir + basename collision overwrite
+    out_dir = tmp_path / "out"
+    res_od = run_cli(["-s", "h1", "--batch", str(f1), str(f2), "--out-dir", str(out_dir)])
+    assert res_od.returncode == 0
+    written = (out_dir / "a.html.json").read_text(encoding="utf-8")
+    assert "\n" in written
+    assert json.loads(written)["matches"]["text"] == "Two"
+
+    # --out-dir pointing to an existing regular file
+    reg = tmp_path / "not_a_dir"
+    reg.write_text("x", encoding="utf-8")
+    res_reg = run_cli(["-s", "h1", "--batch", str(f1), "--out-dir", str(reg)])
+    assert res_reg.returncode == 1
+
+    # --batch with -d / --dsl (single & multi scraper)
+    dsl_single = tmp_path / "single.dsl"
+    dsl_single.write_text("main = Scraper().select('h1').text().set('t')\n", encoding="utf-8")
+    res_s = run_cli(["-d", str(dsl_single), "--html", str(f1), "-c"])
+    assert res_s.returncode == 0
+    assert json.loads(res_s.stdout) == {"t": "One"}
+
+    res_bs = run_cli(["-d", str(dsl_single), "--batch", str(f1), "--json-array", "-c"])
+    assert res_bs.returncode == 0
+    assert json.loads(res_bs.stdout)[0]["result"] == {"t": "One"}
+
+    dsl_multi = tmp_path / "multi.dsl"
+    dsl_multi.write_text(
+        "s1 = Scraper().select('h1').text().set('t')\n"
+        "s2 = Scraper().select('h1').text().upper().set('u')\n",
+        encoding="utf-8",
+    )
+    res_bm = run_cli(["-d", str(dsl_multi), "--batch", str(f1), "--json-array", "-c"])
+    assert res_bm.returncode == 0
+    assert json.loads(res_bm.stdout)[0]["result"] == {"s1": {"t": "One"}, "s2": {"u": "ONE"}}
+
+    # Missing flag values, invalid ints, non-batch flags, conflicting format flags, --html <dir>, --html ""
+    for bad_args in [
+        ["--name"],
+        ["--selector"],
+        ["--threads"],
+        ["-s", "h1", "-j", "99999999999999999999"],
+        ["-s", "h1", "-j", ""],
+        ["-s", "h1", "-j", " 2"],
+        ["-s", "h1", "--ndjson"],
+        ["-s", "h1", "--json-object"],
+        ["-s", "h1", "--out-dir", str(out_dir)],
+        ["-s", "h1", "-j", "0"],
+        ["-s", "h1", "--batch", str(f1), "--ndjson", "--json-object"],
+        ["-s", "h1", "--batch", str(f1), "--json-array", "--json-object"],
+        ["-s", "h1", "--batch", str(f1), "--ndjson", "--out-dir", str(out_dir)],
+        ["-s", "h1", "--html", str(tmp_path)],
+    ]:
+        r = run_cli(bad_args)
+        assert r.returncode == 1, f"Expected failure for {bad_args}"
+
+    # -n with -s is ignored; --html "" -> {}; --html nonexistent.html -> inline fallback
+    assert run_cli(["-s", "h1", "-n", "ignored", "--html", "<h1>A</h1>", "-c"]).returncode == 0
+    assert json.loads(run_cli(["-s", "h1", "--html", "", "-c"]).stdout) == {}
+    assert run_cli(["-s", "h1", "--html", "nonexistent.html", "-c"]).returncode == 0

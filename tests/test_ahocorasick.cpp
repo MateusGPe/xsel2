@@ -208,7 +208,53 @@ TEST_CASE("AhoCorasick searching before Compile or after Clear throws logic_erro
   CHECK(matches.size() == 1u);
 
   ac.Clear();
+  CHECK(ac.PatternCount() == 0u);
+  CHECK(ac.AlphabetSize() == 1u);
   CHECK_THROWS_AS(ac.Find("abc", matches), std::logic_error);
+  CHECK_THROWS_AS(ac.HasAllPatterns("abc"), std::logic_error);
+}
+
+TEST_CASE("AhoCorasick empty automaton, double Compile, FindAny suffix chain, and >64 patterns",
+          "[ahocorasick][edge]") {
+  AhoCorasick empty_ac;
+  CHECK(empty_ac.AlphabetSize() == 1u);
+  empty_ac.Compile();
+  empty_ac.Compile();
+  AhoCorasick::MatchList matches;
+  CHECK_FALSE(empty_ac.Find("abc", matches));
+  CHECK_FALSE(empty_ac.FindAny("abc", matches));
+
+  AhoCorasick chain;
+  for (const char *p : {"a", "ab", "abc", "bc", "c"}) {
+    chain.AddPattern(p);
+  }
+  chain.Compile();
+  chain.Compile();
+  matches.push_back({999, 1, 1});
+  REQUIRE(chain.FindAny("zzabc", matches));
+  CHECK(matches.size() > 1u); // appends to existing MatchList
+  CHECK(matches[0].start == 999u);
+
+  // Out-of-alphabet byte resets failure link
+  AhoCorasick reset_ac;
+  reset_ac.AddPattern("ab");
+  reset_ac.Compile();
+  AhoCorasick::MatchList rmatches;
+  REQUIRE(reset_ac.Find("a\xFF" "ab", rmatches));
+  REQUIRE(rmatches.size() == 1u);
+  CHECK(rmatches[0].start == 2u);
+
+  // >64 patterns with HasAllPatterns on "" and repeated hits
+  AhoCorasick many;
+  std::string hay;
+  for (int i = 0; i < 70; ++i) {
+    const std::string pat = "p" + std::to_string(i) + "_";
+    many.AddPattern(pat);
+    hay += pat + pat;
+  }
+  many.Compile();
+  CHECK_FALSE(many.HasAllPatterns(""));
+  CHECK(many.HasAllPatterns(hay));
 }
 
 TEST_CASE("AhoCorasick reports every overlapping occurrence of one pattern",

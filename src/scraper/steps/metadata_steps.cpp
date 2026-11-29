@@ -839,6 +839,8 @@ jsoncons::json rdfa_node_to_common(const jsoncons::json &node) {
       std::string k = kv.key();
       if (k == "@id") {
         out.insert_or_assign("id", kv.value());
+      } else if (k == "@reverse") {
+        out.insert_or_assign("reverse", rdfa_node_to_common(kv.value()));
       } else if (k == "@type") {
         if (kv.value().is_string()) {
           out.insert_or_assign("type", short_rdfa_name(kv.value().as_string()));
@@ -901,6 +903,7 @@ void RdfaStep::apply(Node node, std::vector<std::string> &values,
     bool has_resource = has_attr(el, "resource");
     bool has_prop = has_attr(el, "property");
     bool has_rel = has_attr(el, "rel");
+    bool has_rev = has_attr(el, "rev");
 
     auto extract_literal_val = [&](xmlNodePtr target) -> jsoncons::json {
       std::string raw;
@@ -990,7 +993,7 @@ void RdfaStep::apply(Node node, std::vector<std::string> &values,
       }
     }
 
-    if (has_rel && current_subj) {
+    if ((has_rel || has_rev) && current_subj) {
       std::string target_iri;
       if (has_resource) {
         target_iri = maybe_resolve_rdfa(trim_ws(get_attr_str(el, "resource")),
@@ -1000,9 +1003,23 @@ void RdfaStep::apply(Node node, std::vector<std::string> &values,
                                         resolve_urls_, base_url_);
       }
       if (!target_iri.empty()) {
-        for (const auto &r : split_ws(get_attr_str(el, "rel"))) {
-          add_rdfa_prop(*current_subj, expand_rdfa_term(r, vocab, prefixes),
-                        jsoncons::json(target_iri));
+        if (has_rel) {
+          for (const auto &r : split_ws(get_attr_str(el, "rel"))) {
+            add_rdfa_prop(*current_subj, expand_rdfa_term(r, vocab, prefixes),
+                          jsoncons::json(target_iri));
+          }
+        }
+        if (has_rev) {
+          if (!current_subj->contains("@reverse") ||
+              !(*current_subj)["@reverse"].is_object()) {
+            current_subj->insert_or_assign("@reverse",
+                                           jsoncons::json::object());
+          }
+          auto &rev_obj = (*current_subj)["@reverse"];
+          for (const auto &r : split_ws(get_attr_str(el, "rev"))) {
+            add_rdfa_prop(rev_obj, expand_rdfa_term(r, vocab, prefixes),
+                          jsoncons::json(target_iri));
+          }
         }
       }
     }

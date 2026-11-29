@@ -295,21 +295,57 @@ bool TokenParser::handle_identifier_or_keyword(Token &out_token) {
     return true;
   }
 
-  static_assert(std::is_sorted(kKeywordActionMap.begin(),
-                               kKeywordActionMap.end(),
-                               [](const auto &a, const auto &b) {
-                                 return a.first < b.first;
-                               }),
-                "kKeywordActionMap must remain sorted for binary search");
-
-  const auto it = std::lower_bound(
-      kKeywordActionMap.begin(), kKeywordActionMap.end(), word,
-      [](const auto &entry, std::string_view key) { return entry.first < key; });
-  if (it != kKeywordActionMap.end() && it->first == word) {
-    if (it->second == KeywordAction::ExpectNextIdentifier) {
-      expect_next_identifier_ = true;
+  // Preserve JS keywords used as unquoted object keys (e.g. `{ async: true }`).
+  auto next_non_ws_is_colon = [&]() -> bool {
+    size_t p = pos_;
+    while (p < source_.size()) {
+      const char ch = source_[p];
+      if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+        ++p;
+        continue;
+      }
+      if (ch == '/' && p + 1 < source_.size()) {
+        if (source_[p + 1] == '/') {
+          p += 2;
+          while (p < source_.size() && source_[p] != '\n') {
+            ++p;
+          }
+          continue;
+        }
+        if (source_[p + 1] == '*') {
+          p += 2;
+          while (p + 1 < source_.size() &&
+                 !(source_[p] == '*' && source_[p + 1] == '/')) {
+            ++p;
+          }
+          p = (p + 1 < source_.size()) ? p + 2 : source_.size();
+          continue;
+        }
+      }
+      return ch == ':';
     }
     return false;
+  };
+
+  if (!next_non_ws_is_colon()) {
+    static_assert(std::is_sorted(kKeywordActionMap.begin(),
+                                 kKeywordActionMap.end(),
+                                 [](const auto &a, const auto &b) {
+                                   return a.first < b.first;
+                                 }),
+                  "kKeywordActionMap must remain sorted for binary search");
+
+    const auto it = std::lower_bound(
+        kKeywordActionMap.begin(), kKeywordActionMap.end(), word,
+        [](const auto &entry, std::string_view key) {
+          return entry.first < key;
+        });
+    if (it != kKeywordActionMap.end() && it->first == word) {
+      if (it->second == KeywordAction::ExpectNextIdentifier) {
+        expect_next_identifier_ = true;
+      }
+      return false;
+    }
   }
 
   out_token.type = TokenType::Identifier;
