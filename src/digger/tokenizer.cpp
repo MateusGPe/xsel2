@@ -41,12 +41,23 @@ void TokenParser::init(std::string_view source) noexcept {
   expect_next_identifier_ = false;
 }
 
-TokenParser::token_vector TokenParser::parse(std::string_view source) {
+TokenParser::token_vector TokenParser::parse(std::string_view source,
+                                             size_t max_tokens,
+                                             bool *limit_exceeded) {
   init(source);
+  if (limit_exceeded != nullptr) {
+    *limit_exceeded = false;
+  }
   token_vector tokens;
   tokens.reserve(source.size() / 4);
   Token tok;
   while (next_token(tok)) {
+    if (max_tokens > 0 && tokens.size() >= max_tokens) {
+      if (limit_exceeded != nullptr) {
+        *limit_exceeded = true;
+      }
+      break;
+    }
     tokens.push_back(std::move(tok));
   }
   return tokens;
@@ -396,17 +407,27 @@ bool TokenParser::next_token(Token &out_token) {
 }
 
 void tokenize_and_simplify(std::string_view source,
-                           TokenParser::token_vector &st, size_t depth) {
+                           TokenParser::token_vector &st, size_t depth,
+                           SimplifyState *state) {
   if (depth >= MAX_PARSE_DEPTH) {
+    if (state != nullptr) {
+      ++state->depth_overflows;
+    }
+    return;
+  }
+  if (state != nullptr && state->limit_exceeded) {
     return;
   }
 
   TokenParser parser;
   parser.init(source);
 
-  auto reduce_stack = [&st, depth]() {
+  auto reduce_stack = [&st, depth, state]() {
     bool reduced = true;
     while (reduced && st.size() >= 2) {
+      if (state != nullptr && state->limit_exceeded) {
+        return;
+      }
       reduced = false;
       const size_t n = st.size();
 
@@ -456,7 +477,7 @@ void tokenize_and_simplify(std::string_view source,
         std::string json_str = std::move(st[n - 1].text);
         st.pop_back();
         st.pop_back();
-        tokenize_and_simplify(json_str, st, depth + 1);
+        tokenize_and_simplify(json_str, st, depth + 1, state);
         reduced = true;
         continue;
       }
@@ -465,8 +486,18 @@ void tokenize_and_simplify(std::string_view source,
 
   Token t;
   while (parser.next_token(t)) {
+    if (state != nullptr) {
+      if (state->max_tokens > 0 && state->tokens_emitted >= state->max_tokens) {
+        state->limit_exceeded = true;
+        break;
+      }
+      ++state->tokens_emitted;
+    }
     st.push_back(std::move(t));
     reduce_stack();
+    if (state != nullptr && state->limit_exceeded) {
+      break;
+    }
   }
 }
 

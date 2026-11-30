@@ -939,3 +939,39 @@ def test_python_kwargs_value_enum_control_flow_and_untested_steps(tmp_path):
         cur = nxt
     with pytest.raises(RuntimeError):
         sp.jmespath_eval(deep_py, "a")
+
+
+def test_metrics_strict_js_and_resource_caps():
+    s = sp.ScraperPy()
+    s.select("script").text().js_block("window.__STATE__ =").parse_js("state")
+    res = s.from_string("<script>window.__STATE__ = {a: 1, b: 'ok'};</script>")
+    assert res == {"state": {"a": 1, "b": "ok"}}
+    m = s.metrics()
+    assert m["js_block_attempts"] == 1
+    assert m["js_block_hits"] == 1
+    assert m["js_block_prefix_misses"] == 0
+    assert m["parse_js_attempts"] == 1
+    assert m["bytes_scanned"] > 0
+
+    s.set_strict_js(True)
+    assert s.strict_js is True
+    s.set_error_policy(sp.ErrorPolicy.ThrowOnError)
+    with pytest.raises(RuntimeError, match="prefix not found"):
+        s.from_string("<script>var shifted = {a: 1};</script>")
+    assert s.metrics()["js_block_prefix_misses"] == 1
+
+    # Resource cap: max_digger_tokens discards partial output in non-strict mode
+    cap_s = sp.ScraperPy()
+    cap_s.set_max_digger_tokens(4)
+    assert cap_s.max_digger_tokens == 4
+    cap_s.select("script").text().parse_js("state")
+    cap_res = cap_s.from_string("<script>{a: 1, b: 2, c: 3, d: 4}</script>")
+    assert cap_res == {}
+    assert cap_s.metrics()["parse_js_limit_exceeded"] == 1
+
+    # Per-step strict=True
+    strict_step = sp.ScraperPy()
+    strict_step.set_error_policy(sp.ErrorPolicy.ThrowOnError)
+    strict_step.select("script").text().js_block("missing =", strict=True)
+    with pytest.raises(RuntimeError):
+        strict_step.from_string("<script>var x = 1;</script>")

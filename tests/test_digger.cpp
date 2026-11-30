@@ -342,3 +342,83 @@ TEST_CASE("digger parse_object with simplify=false and TokenParser direct API",
   digger::Token op_tok{digger::TokenType::Operator, "+"};
   CHECK(digger::parse_scalar(op_tok).as<std::string>() == "+");
 }
+
+TEST_CASE("digger ParseDiagnostics and token cap") {
+  // Normal balanced parse reports zero anomalies
+  {
+    jsoncons::json out = jsoncons::json::null();
+    digger::ParseDiagnostics diag;
+    digger::parse_object_into(R"({a: 1, b: [2, 3]})", out,
+                              digger::ParseOptions{true, 0}, &diag);
+    CHECK(out["a"].as<int64_t>() == 1);
+    CHECK(diag.bytes_scanned == 17);
+    CHECK(diag.tokens_processed > 0);
+    CHECK(diag.unclosed_frames == 0);
+    CHECK(diag.depth_overflows == 0);
+    CHECK_FALSE(diag.token_limit_exceeded);
+  }
+
+  // Unclosed/truncated nested object reports unclosed_frames > 0
+  {
+    jsoncons::json out = jsoncons::json::null();
+    digger::ParseDiagnostics diag;
+    digger::parse_object_into(R"({a: {b: 1)", out,
+                              digger::ParseOptions{true, 0}, &diag);
+    CHECK(diag.unclosed_frames > 0);
+    CHECK(diag.depth_overflows == 0);
+  }
+
+  // Depth bomb (> MAX_PARSE_DEPTH) reports depth_overflows > 0
+  {
+    std::string deep;
+    for (size_t i = 0; i < digger::MAX_PARSE_DEPTH + 16; ++i) {
+      deep += "[0,";
+    }
+    deep += "1";
+    for (size_t i = 0; i < digger::MAX_PARSE_DEPTH + 16; ++i) {
+      deep += "]";
+    }
+    jsoncons::json out = jsoncons::json::null();
+    digger::ParseDiagnostics diag;
+    digger::parse_object_into(deep, out, digger::ParseOptions{true, 0}, &diag);
+    CHECK(diag.depth_overflows > 0);
+  }
+
+  // Depth bomb with simplify=false on single-element nesting
+  {
+    std::string deep;
+    for (size_t i = 0; i < digger::MAX_PARSE_DEPTH + 16; ++i) {
+      deep += "[";
+    }
+    deep += "1";
+    for (size_t i = 0; i < digger::MAX_PARSE_DEPTH + 16; ++i) {
+      deep += "]";
+    }
+    jsoncons::json out = jsoncons::json::null();
+    digger::ParseDiagnostics diag;
+    digger::parse_object_into(deep, out, digger::ParseOptions{false, 0}, &diag);
+    CHECK(diag.depth_overflows > 0);
+  }
+
+  // Token cap discards partial output and sets token_limit_exceeded
+  {
+    jsoncons::json out = jsoncons::json::null();
+    digger::ParseDiagnostics diag;
+    digger::parse_object_into(
+        R"({a: 1, b: 2, c: 3, d: 4, e: 5, f: 6})", out,
+        digger::ParseOptions{true, 5}, &diag);
+    CHECK(diag.token_limit_exceeded);
+    CHECK(out.is_null());
+  }
+
+  // Token cap with simplify=false
+  {
+    jsoncons::json out = jsoncons::json::null();
+    digger::ParseDiagnostics diag;
+    digger::parse_object_into(
+        R"({a: 1, b: 2, c: 3, d: 4})", out,
+        digger::ParseOptions{false, 4}, &diag);
+    CHECK(diag.token_limit_exceeded);
+    CHECK(out.is_null());
+  }
+}

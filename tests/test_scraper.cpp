@@ -595,3 +595,61 @@ TEST_CASE("Scraper core methods, copy/self-Include, finalize_steps_, and Extract
   custom.set_finalize_steps({nullptr});
   CHECK(custom.scrape_from_string("<h1>x</h1>") == jsoncons::json::object());
 }
+
+TEST_CASE("Scraper ExtractionMetrics, strict_js, and structured parser telemetry",
+          "[scraper][metrics][strict]") {
+  // 1. JS block hit + parse_js + bytes_scanned
+  scraper::ScraperBuilder ok_sb;
+  ok_sb.Select("script").Text().JsBlock("window.__STATE__ =").ParseJs("state");
+  const auto ok_res = ok_sb.scrape_from_string(
+      R"(<script>window.__STATE__ = {a: 1, b: "ok"};</script>)");
+  CHECK(ok_res["state"]["a"].as<int64_t>() == 1);
+  CHECK(ok_sb.metrics().js_block_attempts == 1);
+  CHECK(ok_sb.metrics().js_block_hits == 1);
+  CHECK(ok_sb.metrics().js_block_prefix_misses == 0);
+  CHECK(ok_sb.metrics().parse_js_attempts == 1);
+  CHECK(ok_sb.metrics().bytes_scanned > 0);
+  CHECK(ok_sb.metrics().to_json()["js_block_hits"].as<size_t>() == 1);
+
+  // 2. Prefix miss + unbalanced block metrics in non-strict mode
+  scraper::ScraperBuilder miss_sb;
+  miss_sb.Select("script").Text().JsBlock("window.__STATE__ =").ParseJs("state");
+  (void)miss_sb.scrape_from_string("<script>var other = 1;</script>");
+  CHECK(miss_sb.metrics().js_block_prefix_misses == 1);
+  CHECK(miss_sb.metrics().js_block_hits == 0);
+
+  (void)miss_sb.scrape_from_string("<script>window.__STATE__ = {a: 1</script>");
+  CHECK(miss_sb.metrics().js_block_unbalanced == 1);
+  CHECK(miss_sb.metrics().js_block_prefix_misses == 0); // reset per document
+
+  // 3. strict_js + CollectErrors surfaces silent degradation
+  miss_sb.set_strict_js(true);
+  miss_sb.set_error_policy(scraper::ErrorPolicy::CollectErrors);
+  (void)miss_sb.scrape_from_string("<script>var shifted_marker = {a: 1};</script>");
+  REQUIRE(miss_sb.errors().size() == 2);
+  CHECK(miss_sb.errors()[0].find("prefix not found") != std::string::npos);
+  CHECK(miss_sb.errors()[1].find("no input values") != std::string::npos);
+
+  // 4. Non-strict json_parse, csv_parse, and parse_devalue failure counters
+  scraper::ScraperBuilder parse_sb;
+  parse_sb.Select("div.j").Text().JsonParse("j", {}, /*strict=*/false);
+  parse_sb.Select("div.c").Text().CsvParse("c", {}, /*strict=*/false);
+  parse_sb.Select("div.d").Text().ParseDevalue("d", /*strict=*/false);
+  const auto p_res = parse_sb.scrape_from_string(
+      "<div class='j'>{bad json</div>"
+      "<div class='c'>\"b\"c,d</div>"
+      "<div class='d'>not_devalue_json</div>");
+  CHECK_FALSE(p_res.contains("j"));
+  CHECK(parse_sb.metrics().json_parse_failures == 1);
+  CHECK(parse_sb.metrics().csv_parse_failures == 1);
+  CHECK(parse_sb.metrics().structured_parse_failures == 1);
+
+  // 5. Resource caps discard partial output in non-strict mode
+  scraper::ScraperBuilder cap_sb;
+  cap_sb.set_max_digger_tokens(4);
+  cap_sb.Select("script").Text().ParseJs("state");
+  const auto cap_res = cap_sb.scrape_from_string(
+      "<script>{a: 1, b: 2, c: 3, d: 4, e: 5}</script>");
+  CHECK_FALSE(cap_res.contains("state"));
+  CHECK(cap_sb.metrics().parse_js_limit_exceeded == 1);
+}

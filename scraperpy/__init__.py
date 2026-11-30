@@ -2,6 +2,7 @@ try:
     from _scraperpy import (
         AhoCorasick,
         Document,
+        ErrorPolicy,
         InsertMode,
         InsertOptions,
         ScraperPy,
@@ -20,6 +21,7 @@ except ModuleNotFoundError:
     from ._scraperpy import (
         AhoCorasick,
         Document,
+        ErrorPolicy,
         InsertMode,
         InsertOptions,
         ScraperPy,
@@ -38,6 +40,7 @@ except ModuleNotFoundError:
 __all__ = [
     "AhoCorasick",
     "Document",
+    "ErrorPolicy",
     "InsertMode",
     "InsertOptions",
     "ScraperPy",

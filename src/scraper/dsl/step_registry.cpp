@@ -385,7 +385,8 @@ get_method_registry() {
        }},
       {"js_block",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
-         b.JsBlock(opt_str(args, 0, "prefix", ""));
+         b.JsBlock(opt_str(args, 0, "prefix", ""),
+                   opt_bool(args, 1, "strict", false));
        }},
       {"js_blocks",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
@@ -420,12 +421,14 @@ get_method_registry() {
              entries.emplace_back(k, as_str(v));
            }
          }
-         b.JsBlocksAliased(std::move(entries));
+         b.JsBlocksAliased(std::move(entries),
+                           opt_bool(args, 2, "strict", false));
        }},
       {"parse_js",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
          b.ParseJs(as_str(require_arg(args, 0, "objname", name)),
-                   opt_bool(args, 1, "simplify", true));
+                   opt_bool(args, 1, "simplify", true), {},
+                   opt_bool(args, 2, "strict", false));
        }},
       {"flatten",
        [](ScraperBuilder &b, const DslArgList &, std::string_view) {

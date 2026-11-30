@@ -170,7 +170,7 @@ ScraperPy &py_apply_extract_fields(ScraperPy &self, const py::dict &spec,
 }
 
 ScraperPy &py_apply_js_blocks(ScraperPy &self, const py::object &prefixes,
-                              const py::object &aliases) {
+                              const py::object &aliases, bool strict = false) {
   std::vector<std::pair<std::string, std::string>> entries;
   if (py::isinstance<py::dict>(prefixes)) {
     for (const auto &item : prefixes.cast<py::dict>()) {
@@ -197,7 +197,7 @@ ScraperPy &py_apply_js_blocks(ScraperPy &self, const py::object &prefixes,
                            item.second.cast<std::string>());
     }
   }
-  return self.JsBlocksAliased(std::move(entries));
+  return self.JsBlocksAliased(std::move(entries), strict);
 }
 
 py::dict scrapers_to_py_dict(
@@ -273,11 +273,58 @@ PYBIND11_MODULE(_scraperpy, m) {
       .def_static("from_string", &DocumentPy::from_string, py::arg("content"))
       .def_static("from_file", &DocumentPy::from_file, py::arg("filename"));
 
+  py::enum_<scraper::ErrorPolicy>(m, "ErrorPolicy")
+      .value("LogAndContinue", scraper::ErrorPolicy::LogAndContinue)
+      .value("ThrowOnError", scraper::ErrorPolicy::ThrowOnError)
+      .value("CollectErrors", scraper::ErrorPolicy::CollectErrors);
+
   py::class_<ScraperPy>(m, "ScraperPy")
       .def(py::init<>())
       .def("from_string", &ScraperPy::from_string_py, py::arg("content"))
       .def("from_file", &ScraperPy::from_file_py, py::arg("filename"))
       .def("from_document", &ScraperPy::from_document_py, py::arg("document"))
+      .def("set_error_policy",
+           [](ScraperPy &self, scraper::ErrorPolicy policy) {
+             self.set_error_policy(policy);
+           },
+           py::arg("policy"))
+      .def("error_policy",
+           [](const ScraperPy &self) { return self.error_policy(); })
+      .def("errors", [](const ScraperPy &self) { return self.errors(); })
+      .def("clear_errors", [](ScraperPy &self) { self.clear_errors(); })
+      .def("metrics",
+           [](const ScraperPy &self) {
+             return xsel::python::json_to_python(self.metrics().to_json());
+           })
+      .def("reset_metrics", [](ScraperPy &self) { self.reset_metrics(); })
+      .def("set_strict_js",
+           [](ScraperPy &self, bool strict) { self.set_strict_js(strict); },
+           py::arg("strict") = true)
+      .def_property(
+          "strict_js", [](const ScraperPy &self) { return self.strict_js(); },
+          [](ScraperPy &self, bool strict) { self.set_strict_js(strict); })
+      .def("set_max_scan_bytes",
+           [](ScraperPy &self, size_t max_bytes) {
+             self.set_max_scan_bytes(max_bytes);
+           },
+           py::arg("max_bytes"))
+      .def_property(
+          "max_scan_bytes",
+          [](const ScraperPy &self) { return self.max_scan_bytes(); },
+          [](ScraperPy &self, size_t max_bytes) {
+            self.set_max_scan_bytes(max_bytes);
+          })
+      .def("set_max_digger_tokens",
+           [](ScraperPy &self, size_t max_tokens) {
+             self.set_max_digger_tokens(max_tokens);
+           },
+           py::arg("max_tokens"))
+      .def_property(
+          "max_digger_tokens",
+          [](const ScraperPy &self) { return self.max_digger_tokens(); },
+          [](ScraperPy &self, size_t max_tokens) {
+            self.set_max_digger_tokens(max_tokens);
+          })
       .def("select", &ScraperPy::Select, py::arg("selector"),
            py::arg("key") = "", py::return_value_policy::reference_internal)
       .def("text", &ScraperPy::Text, py::arg("own_text") = false,
@@ -430,18 +477,21 @@ PYBIND11_MODULE(_scraperpy, m) {
       .def("default", &ScraperPy::Default, py::arg("default_value"),
            py::return_value_policy::reference_internal)
       .def("js_block", &ScraperPy::JsBlock, py::arg("prefix") = "",
+           py::arg("strict") = false,
            py::return_value_policy::reference_internal)
       .def("extract_js_block", &ScraperPy::JsBlock, py::arg("prefix") = "",
+           py::arg("strict") = false,
            py::return_value_policy::reference_internal)
       .def("js_blocks", &py_apply_js_blocks, py::arg("prefixes"),
-           py::arg("aliases") = py::none(),
+           py::arg("aliases") = py::none(), py::arg("strict") = false,
            py::return_value_policy::reference_internal)
       .def("extract_js_blocks", &py_apply_js_blocks, py::arg("prefixes"),
-           py::arg("aliases") = py::none(),
+           py::arg("aliases") = py::none(), py::arg("strict") = false,
            py::return_value_policy::reference_internal)
       .def("parse_js", &ScraperPy::ParseJs, py::arg("objname"),
            py::arg("simplify") = true,
            py::arg("opts") = scraper::InsertOptions{},
+           py::arg("strict") = false,
            py::return_value_policy::reference_internal)
       .def("flatten", &ScraperPy::Flatten,
            py::return_value_policy::reference_internal)

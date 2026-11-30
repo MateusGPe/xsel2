@@ -63,6 +63,28 @@ public:
   }
   void clear_errors() noexcept { errors_.clear(); }
 
+  [[nodiscard]] const ExtractionMetrics &metrics() const noexcept {
+    return last_metrics_;
+  }
+  void reset_metrics() noexcept { last_metrics_.reset(); }
+
+  void set_strict_js(bool strict) noexcept { strict_js_ = strict; }
+  [[nodiscard]] bool strict_js() const noexcept { return strict_js_; }
+
+  void set_max_scan_bytes(size_t max_bytes) noexcept {
+    max_scan_bytes_ = max_bytes;
+  }
+  [[nodiscard]] size_t max_scan_bytes() const noexcept {
+    return max_scan_bytes_;
+  }
+
+  void set_max_digger_tokens(size_t max_tokens) noexcept {
+    max_digger_tokens_ = max_tokens;
+  }
+  [[nodiscard]] size_t max_digger_tokens() const noexcept {
+    return max_digger_tokens_;
+  }
+
   [[nodiscard]] const std::vector<std::shared_ptr<Extractor>> &
   get_extractors() const noexcept {
     return extractors_;
@@ -92,6 +114,10 @@ protected:
   ErrorPolicy error_policy_ = ErrorPolicy::LogAndContinue;
   std::vector<std::string> errors_;
   bool in_block_ = false;
+  ExtractionMetrics last_metrics_;
+  bool strict_js_ = false;
+  size_t max_scan_bytes_ = 0;
+  size_t max_digger_tokens_ = 0;
 };
 
 template <typename Derived> class ScraperBuilderBase : public Scraper {
@@ -334,26 +360,27 @@ public:
     return self();
   }
 
-  Derived &JsBlock(std::string_view prefix = "") {
-    add_step(std::make_shared<BlockSeekerStep>(prefix));
+  Derived &JsBlock(std::string_view prefix = "", bool strict = false) {
+    add_step(std::make_shared<BlockSeekerStep>(prefix, strict));
     return self();
   }
 
-  Derived &JsBlocks(std::vector<std::string> prefixes) {
-    add_step(std::make_shared<BlockParserStep>(std::move(prefixes)));
+  Derived &JsBlocks(std::vector<std::string> prefixes, bool strict = false) {
+    add_step(std::make_shared<BlockParserStep>(std::move(prefixes), strict));
     return self();
   }
 
   Derived &
-  JsBlocksAliased(std::vector<std::pair<std::string, std::string>> entries) {
+  JsBlocksAliased(std::vector<std::pair<std::string, std::string>> entries,
+                  bool strict = false) {
     add_step(std::make_shared<BlockParserStep>(BlockParserStep::AliasedTag{},
-                                               std::move(entries)));
+                                               std::move(entries), strict));
     return self();
   }
 
   Derived &ParseJs(std::string_view objname, bool simplify = true,
-                   InsertOptions opts = {}) {
-    add_step(std::make_shared<ParseStep>(objname, simplify, opts));
+                   InsertOptions opts = {}, bool strict = false) {
+    add_step(std::make_shared<ParseStep>(objname, simplify, opts, strict));
     return self();
   }
 

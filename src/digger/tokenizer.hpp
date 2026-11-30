@@ -27,7 +27,9 @@ public:
   TokenParser() = default;
 
   void init(std::string_view source) noexcept;
-  [[nodiscard]] token_vector parse(std::string_view source);
+  [[nodiscard]] token_vector parse(std::string_view source,
+                                   size_t max_tokens = 0,
+                                   bool *limit_exceeded = nullptr);
   [[nodiscard]] bool next_token(Token &out_token);
 
 private:
@@ -90,8 +92,16 @@ private:
   void decode_escape_sequence(std::string &out);
 };
 
+struct SimplifyState {
+  size_t max_tokens = 0;
+  size_t tokens_emitted = 0;
+  size_t depth_overflows = 0;
+  bool limit_exceeded = false;
+};
+
 void tokenize_and_simplify(std::string_view source,
                            TokenParser::token_vector &out_tokens,
-                           size_t depth = 0);
+                           size_t depth = 0,
+                           SimplifyState *state = nullptr);
 
 } // namespace digger

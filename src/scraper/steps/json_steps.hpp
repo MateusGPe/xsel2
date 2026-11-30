@@ -19,6 +19,9 @@ public:
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
 
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict, ExecutionContext &ctx) override;
+
 private:
   std::string objname_;
   xsel::query::JsonParseOptions opts_;
@@ -52,6 +55,9 @@ public:
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict, ExecutionContext &ctx) override;
 
 private:
   std::string objname_;
@@ -102,6 +108,9 @@ public:
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) final;
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict, ExecutionContext &ctx) final;
 
 protected:
   [[nodiscard]] virtual jsoncons::json

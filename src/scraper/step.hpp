@@ -1,6 +1,8 @@
 #pragma once
 
+#include "scraper/metrics.hpp"
 #include <absl/container/flat_hash_map.h>
+#include <cstddef>
 #include <jsoncons/json.hpp>
 #include <lxml2-query.h>
 #include <string>
@@ -10,12 +12,17 @@ namespace scraper {
 
 /**
  * Per-node execution context shared across steps inside an Extractor pass
- * (named value slots for save/restore and short-circuit control flags).
+ * (named value slots for save/restore, short-circuit control flags, metrics,
+ * and parser guardrails).
  */
 struct ExecutionContext {
   absl::flat_hash_map<std::string, std::vector<std::string>> slots;
   bool skip_item = false;
   bool abort_scraper = false;
+  ExtractionMetrics *metrics = nullptr;
+  bool strict_js = false;
+  size_t max_scan_bytes = 0;
+  size_t max_digger_tokens = 0;
 };
 
 /**

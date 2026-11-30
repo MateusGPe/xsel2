@@ -21,6 +21,10 @@ struct ExtractionOptions {
   ErrorPolicy error_policy = ErrorPolicy::LogAndContinue;
   std::vector<std::string> *errors = nullptr;
   bool *aborted = nullptr;
+  ExtractionMetrics *metrics = nullptr;
+  bool strict_js = false;
+  size_t max_scan_bytes = 0;
+  size_t max_digger_tokens = 0;
 };
 
 class Extractor {

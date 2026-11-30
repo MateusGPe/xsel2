@@ -2454,6 +2454,97 @@ TEST_CASE("block steps: unclosed, nested, and string-embedded delimiters",
   CHECK_NOTHROW((void)sc.scrape_from_string("<script>var cfg = </script>"));
 }
 
+TEST_CASE("block steps: adversarial regex, template interpolation, comment decoys, caps, and strict mode",
+          "[steps][block][adversarial]") {
+  SECTION("regex literals with braces vs division operator") {
+    const std::string js =
+        R"(var x = a / b / c; window.__STATE__ = {re: /[}\/{}]/g, ok: true};)";
+    auto res = scraper::detail::block_seeker_extract_with_status(
+        js, "window.__STATE__ =");
+    CHECK(res.status == scraper::BlockStatus::Ok);
+    CHECK(res.block == R"({re: /[}\/{}]/g, ok: true})");
+    CHECK(res.bytes_scanned > 0);
+  }
+
+  SECTION("division after identifier/paren does not swallow closing brace as regex") {
+    const std::string js =
+        R"(window.__STATE__ = {ratio: (a + b) / 2, next: c / 3, ok: true};)";
+    auto res = scraper::detail::block_seeker_extract_with_status(
+        js, "window.__STATE__ =");
+    CHECK(res.status == scraper::BlockStatus::Ok);
+    CHECK(res.block == R"({ratio: (a + b) / 2, next: c / 3, ok: true})");
+  }
+
+  SECTION("template literal with nested ${...} object and escaped backtick") {
+    const std::string js =
+        R"(window.__STATE__ = {t: `hi ${fn({nested: 1})} \`end\``, ok: true};)";
+    auto res = scraper::detail::block_seeker_extract_with_status(
+        js, "window.__STATE__ =");
+    CHECK(res.status == scraper::BlockStatus::Ok);
+    CHECK(res.block == R"({t: `hi ${fn({nested: 1})} \`end\``, ok: true})");
+  }
+
+  SECTION("prefix inside comment or string literal is ignored before real assignment") {
+    const std::string js =
+        R"(/* window.__STATE__ = {stale: 1} */ const s = "window.__STATE__ = {fake: 2}"; window.__STATE__ = {real: 3};)";
+    auto res = scraper::detail::block_seeker_extract_with_status(
+        js, "window.__STATE__ =");
+    CHECK(res.status == scraper::BlockStatus::Ok);
+    CHECK(res.block == R"({real: 3})");
+  }
+
+  SECTION("BlockStatus distinguishes PrefixNotFound, NoOpeningDelimiter, UnbalancedBlock, ScanLimitExceeded") {
+    auto r1 = scraper::detail::block_seeker_extract_with_status(
+        "var other = {a:1};", "window.__STATE__ =");
+    CHECK(r1.status == scraper::BlockStatus::PrefixNotFound);
+    CHECK(r1.block.empty());
+
+    auto r2 = scraper::detail::block_seeker_extract_with_status(
+        "window.__STATE__ = 42;", "window.__STATE__ =");
+    CHECK(r2.status == scraper::BlockStatus::NoOpeningDelimiter);
+    CHECK(r2.block.empty());
+
+    auto r3 = scraper::detail::block_seeker_extract_with_status(
+        "window.__STATE__ = {a: {b: 1};", "window.__STATE__ =");
+    CHECK(r3.status == scraper::BlockStatus::UnbalancedBlock);
+    CHECK(r3.block.empty());
+
+    auto r4 = scraper::detail::block_seeker_extract_with_status(
+        "window.__STATE__ = {a: 1, b: 2, c: 3};", "window.__STATE__ =", 12);
+    CHECK(r4.status == scraper::BlockStatus::ScanLimitExceeded);
+    CHECK(r4.block.empty());
+  }
+
+  SECTION("strict=true throws on prefix miss, unbalanced block, empty/partial parse_js, and scan limit") {
+    scraper::ExecutionContext ctx;
+    scraper::ExtractionMetrics metrics;
+    ctx.metrics = &metrics;
+
+    std::vector<std::string> miss_vals = {"var x = 1;"};
+    jsoncons::json dict = jsoncons::json::object();
+    CHECK_THROWS_AS(
+        scraper::BlockSeekerStep("window.__STATE__ =", true)
+            .apply(dummy_node(), miss_vals, dict, ctx),
+        std::runtime_error);
+    CHECK(metrics.js_block_attempts == 1);
+    CHECK(metrics.js_block_prefix_misses == 1);
+
+    std::vector<std::string> unbal_vals = {"window.__STATE__ = {a: 1"};
+    CHECK_THROWS_AS(
+        scraper::BlockSeekerStep("window.__STATE__ =", true)
+            .apply(dummy_node(), unbal_vals, dict, ctx),
+        std::runtime_error);
+    CHECK(metrics.js_block_unbalanced == 1);
+
+    std::vector<std::string> partial_vals = {"{a: {b: 1"};
+    CHECK_THROWS_AS(
+        scraper::ParseStep("state", true, scraper::InsertOptions{}, true)
+            .apply(dummy_node(), partial_vals, dict, ctx),
+        std::runtime_error);
+    CHECK(metrics.parse_js_partial == 1);
+  }
+}
+
 TEST_CASE("metadata steps tolerate empty and malformed documents", "[steps][metadata][edge]") {
   for (const char *step : {"extract_meta()", "microdata()", "extract_links()"}) {
     INFO("step=" << step);
