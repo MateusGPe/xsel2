@@ -41,11 +41,20 @@ void flush_top_frame(std::vector<BuildFrame> &frames) {
   }
 }
 
+void bump_overflow(size_t &overflow_depth, size_t &virtual_depth,
+                   ParseDiagnostics *diag) {
+  ++overflow_depth;
+  ++virtual_depth;
+  if (diag != nullptr) {
+    ++diag->depth_overflows;
+  }
+}
+
 void handle_start(const Token &token, std::vector<BuildFrame> &frames,
-                  size_t &virtual_depth, size_t &overflow_depth) {
+                  size_t &virtual_depth, size_t &overflow_depth,
+                  ParseDiagnostics *diag) {
   if (overflow_depth > 0 || frames.size() >= MAX_PARSE_DEPTH) {
-    ++overflow_depth;
-    ++virtual_depth;
+    bump_overflow(overflow_depth, virtual_depth, diag);
     return;
   }
 
@@ -77,8 +86,7 @@ void handle_start(const Token &token, std::vector<BuildFrame> &frames,
         ++virtual_depth;
         return;
       }
-      ++overflow_depth;
-      ++virtual_depth;
+      bump_overflow(overflow_depth, virtual_depth, diag);
       return;
     }
     std::string key =
@@ -91,8 +99,7 @@ void handle_start(const Token &token, std::vector<BuildFrame> &frames,
     return;
   }
 
-  ++overflow_depth;
-  ++virtual_depth;
+  bump_overflow(overflow_depth, virtual_depth, diag);
 }
 
 void handle_scalar(const Token &token, BuildFrame &top) {
@@ -140,7 +147,7 @@ void handle_operator(const Token &token, BuildFrame &top) {
 }
 
 void build_json_from_tokens(const TokenParser::token_vector &tokens,
-                            jsoncons::json &out) {
+                            jsoncons::json &out, ParseDiagnostics *diag) {
   std::vector<BuildFrame> frames;
   frames.reserve(16);
   const bool root_is_map = out.is_object();
@@ -155,7 +162,7 @@ void build_json_from_tokens(const TokenParser::token_vector &tokens,
     }
     switch (token.type) {
     case TokenType::Start:
-      handle_start(token, frames, virtual_depth, overflow_depth);
+      handle_start(token, frames, virtual_depth, overflow_depth, diag);
       break;
     case TokenType::Identifier:
     case TokenType::String:
@@ -188,6 +195,9 @@ void build_json_from_tokens(const TokenParser::token_vector &tokens,
     }
   }
 
+  if (diag != nullptr && frames.size() > 1) {
+    diag->unclosed_frames += frames.size() - 1;
+  }
   while (frames.size() > 1) {
     flush_top_frame(frames);
   }
@@ -204,15 +214,41 @@ jsoncons::json parse_object(std::string_view source, bool simplify) {
 
 void parse_object_into(std::string_view source, jsoncons::json &out,
                        bool simplify) {
+  parse_object_into(source, out, ParseOptions{simplify, 0}, nullptr);
+}
+
+void parse_object_into(std::string_view source, jsoncons::json &out,
+                       ParseOptions opts, ParseDiagnostics *diag) {
+  if (diag != nullptr) {
+    *diag = ParseDiagnostics{};
+    diag->bytes_scanned = source.size();
+  }
   TokenParser::token_vector tokens;
-  if (simplify) {
+  bool limit_exceeded = false;
+  if (opts.simplify) {
     tokens.reserve(source.size() / 4);
-    tokenize_and_simplify(source, tokens);
+    SimplifyState state;
+    state.max_tokens = opts.max_tokens;
+    tokenize_and_simplify(source, tokens, 0, &state);
+    limit_exceeded = state.limit_exceeded;
+    if (diag != nullptr) {
+      diag->tokens_processed = state.tokens_emitted;
+      diag->depth_overflows += state.depth_overflows;
+      diag->token_limit_exceeded = limit_exceeded;
+    }
   } else {
     TokenParser parser;
-    tokens = parser.parse(source);
+    tokens = parser.parse(source, opts.max_tokens, &limit_exceeded);
+    if (diag != nullptr) {
+      diag->tokens_processed = tokens.size();
+      diag->token_limit_exceeded = limit_exceeded;
+    }
   }
-  build_json_from_tokens(tokens, out);
+  if (limit_exceeded) {
+    out = jsoncons::json::null();
+    return;
+  }
+  build_json_from_tokens(tokens, out, diag);
 }
 
 } // namespace digger

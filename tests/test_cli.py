@@ -466,3 +466,36 @@ def test_cli_pretty_batch_outdir_errors_dsl_batch_and_flag_validation(tmp_path):
     assert run_cli(["-s", "h1", "-n", "ignored", "--html", "<h1>A</h1>", "-c"]).returncode == 0
     assert json.loads(run_cli(["-s", "h1", "--html", "", "-c"]).stdout) == {}
     assert run_cli(["-s", "h1", "--html", "nonexistent.html", "-c"]).returncode == 0
+
+
+def test_cli_metrics_and_strict_js(tmp_path):
+    dsl_file = tmp_path / "state.dsl"
+    dsl_file.write_text(
+        's = Scraper() | $("script") { text | js_block("window.__S__ =") | parse_js("s") };\n',
+        encoding="utf-8",
+    )
+    html_ok = "<script>window.__S__ = {x: 42};</script>"
+    metrics_file = tmp_path / "metrics.json"
+
+    res = run_cli([
+        "-d", str(dsl_file),
+        "--html", html_ok,
+        "-c",
+        "--metrics",
+        "--metrics-file", str(metrics_file),
+    ])
+    assert res.returncode == 0
+    assert json.loads(res.stdout) == {"s": {"x": 42}}
+    stderr_metrics = json.loads(res.stderr.strip().splitlines()[-1])
+    assert stderr_metrics["js_block_hits"] == 1
+    assert stderr_metrics["bytes_scanned"] > 0
+    assert json.loads(metrics_file.read_text(encoding="utf-8"))["js_block_hits"] == 1
+
+    # --strict-js fails visibly when marker shifts
+    fail_res = run_cli([
+        "-d", str(dsl_file),
+        "--html", "<script>var shifted = {x: 42};</script>",
+        "--strict-js",
+    ])
+    assert fail_res.returncode != 0
+    assert "prefix not found" in fail_res.stderr

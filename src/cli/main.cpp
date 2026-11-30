@@ -9,6 +9,7 @@
 #include <iostream>
 #include <jsoncons/json.hpp>
 #include <libxml/parser.h>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -47,6 +48,11 @@ struct CliOptions {
   bool has_batch_format = false;
   std::string out_dir;
   int threads = 1;
+  bool emit_metrics = false;
+  std::string metrics_file;
+  bool strict_js = false;
+  size_t max_scan_bytes = 0;
+  size_t max_digger_tokens = 0;
 };
 
 struct BatchResult {
@@ -74,6 +80,11 @@ void print_usage() {
       << "      --json-object      Batch output: single JSON object keyed by file path\n"
       << "      --out-dir <dir>    Batch output: write <dir>/<filename>.json per file\n"
       << "  -j, --threads <N>      Worker threads for --batch (default: 1, 0 = auto)\n"
+      << "      --metrics          Print JSON extraction metrics to stderr\n"
+      << "      --metrics-file <p> Write JSON extraction metrics to file\n"
+      << "      --strict-js        Fail visibly on js_block/parse_js degradation\n"
+      << "      --max-scan-bytes <N>    Cap bytes scanned by js_block (0 = unlimited)\n"
+      << "      --max-digger-tokens <N> Cap tokens parsed by parse_js (0 = unlimited)\n"
       << "  -h, --help             Print this help message\n";
 }
 
@@ -172,6 +183,18 @@ CliOptions parse_args(const std::vector<std::string_view> &args) {
       opts.out_dir = require_flag_value(args, i);
     } else if (arg == "-j" || arg == "--threads") {
       opts.threads = parse_non_negative_int(require_flag_value(args, i), arg);
+    } else if (arg == "--metrics") {
+      opts.emit_metrics = true;
+    } else if (arg == "--metrics-file") {
+      opts.metrics_file = require_flag_value(args, i);
+    } else if (arg == "--strict-js") {
+      opts.strict_js = true;
+    } else if (arg == "--max-scan-bytes") {
+      opts.max_scan_bytes = static_cast<size_t>(
+          parse_non_negative_int(require_flag_value(args, i), arg));
+    } else if (arg == "--max-digger-tokens") {
+      opts.max_digger_tokens = static_cast<size_t>(
+          parse_non_negative_int(require_flag_value(args, i), arg));
     } else {
       throw std::runtime_error("Unknown flag: " + std::string(arg));
     }
@@ -212,7 +235,58 @@ struct ScraperTemplate {
     }
     return xsel::cli::run_dsl_scrapers(dsl_scrapers, scraper_name, html);
   }
+
+  scraper::ExtractionMetrics collect_metrics() const {
+    if (use_selector) {
+      return selector_builder.metrics();
+    }
+    scraper::ExtractionMetrics total;
+    if (!scraper_name.empty()) {
+      auto it = dsl_scrapers.find(scraper_name);
+      if (it != dsl_scrapers.end()) {
+        total.add(it->second.metrics());
+      }
+      return total;
+    }
+    for (const auto &[name, builder] : dsl_scrapers) {
+      (void)name;
+      total.add(builder.metrics());
+    }
+    return total;
+  }
 };
+
+void configure_builder(scraper::ScraperBuilder &b, const CliOptions &opts) {
+  if (opts.strict_js) {
+    b.set_strict_js(true);
+    b.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+  }
+  if (opts.max_scan_bytes > 0) {
+    b.set_max_scan_bytes(opts.max_scan_bytes);
+  }
+  if (opts.max_digger_tokens > 0) {
+    b.set_max_digger_tokens(opts.max_digger_tokens);
+  }
+}
+
+void emit_metrics_if_requested(const CliOptions &opts,
+                               const scraper::ExtractionMetrics &metrics) {
+  if (!opts.emit_metrics && opts.metrics_file.empty()) {
+    return;
+  }
+  const std::string json_str = metrics.to_json().to_string();
+  if (opts.emit_metrics) {
+    std::cerr << json_str << '\n';
+  }
+  if (!opts.metrics_file.empty()) {
+    std::ofstream ofs{opts.metrics_file};
+    if (!ofs.is_open()) {
+      throw std::runtime_error("Cannot write metrics file: " +
+                               opts.metrics_file);
+    }
+    ofs << json_str << '\n';
+  }
+}
 
 ScraperTemplate build_template(const CliOptions &opts) {
   ScraperTemplate tpl;
@@ -223,6 +297,7 @@ ScraperTemplate build_template(const CliOptions &opts) {
         .Text()
         .Squish()
         .Set("text");
+    configure_builder(tpl.selector_builder, opts);
     return tpl;
   }
 
@@ -234,6 +309,10 @@ ScraperTemplate build_template(const CliOptions &opts) {
   if (!opts.scraper_name.empty() &&
       !tpl.dsl_scrapers.contains(opts.scraper_name)) {
     throw std::runtime_error("Scraper '" + opts.scraper_name + "' not found.");
+  }
+  for (auto &[name, builder] : tpl.dsl_scrapers) {
+    (void)name;
+    configure_builder(builder, opts);
   }
   return tpl;
 }
@@ -344,9 +423,12 @@ int run_batch(const CliOptions &opts, const ScraperTemplate &tpl) {
 
   std::vector<BatchResult> results(n);
   std::atomic<size_t> next_idx{0};
+  scraper::ExtractionMetrics total_metrics;
+  std::mutex metrics_mu;
 
   auto worker = [&]() {
     ScraperTemplate local_tpl = tpl;
+    scraper::ExtractionMetrics worker_metrics;
     while (true) {
       const size_t idx = next_idx.fetch_add(1, std::memory_order_relaxed);
       if (idx >= n) {
@@ -360,7 +442,10 @@ int run_batch(const CliOptions &opts, const ScraperTemplate &tpl) {
       } catch (const std::exception &e) {
         results[idx].error = e.what();
       }
+      worker_metrics.add(local_tpl.collect_metrics());
     }
+    std::lock_guard<std::mutex> lock(metrics_mu);
+    total_metrics.add(worker_metrics);
   };
 
   if (num_workers == 1) {
@@ -376,7 +461,9 @@ int run_batch(const CliOptions &opts, const ScraperTemplate &tpl) {
     }
   }
 
-  return write_batch_results(opts, results);
+  const int rc = write_batch_results(opts, results);
+  emit_metrics_if_requested(opts, total_metrics);
+  return rc;
 }
 
 } // namespace
@@ -442,6 +529,7 @@ int main(int argc, char *argv[]) {
     const std::string html =
         opts.has_html ? read_arg_or_file(opts.html_input) : read_stream(std::cin);
     xsel::cli::print_json(tpl.run(html), opts.compact);
+    emit_metrics_if_requested(opts, tpl.collect_metrics());
     return 0;
   } catch (const std::exception &e) {
     std::cerr << "Error: " << e.what() << '\n';

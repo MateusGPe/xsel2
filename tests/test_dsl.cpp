@@ -1303,3 +1303,35 @@ b,2</div>
   CHECK_THROWS_AS(parser.parse("s = Scraper().finalize('bad') { set('x') }"),
                   std::runtime_error);
 }
+
+TEST_CASE("DSL js_block, js_blocks, and parse_js strict argument",
+          "[dsl][strict][metrics]") {
+  scraper::dsl::DslParser parser;
+
+  auto scrapers = parser.parse(R"(
+    s = Scraper()
+      | $("script") { text | js_block("window.__STATE__ =", true) | parse_js("state", true, true) };
+  )");
+  auto &sc = scrapers.at("s");
+  sc.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+
+  const auto ok = sc.scrape_from_string(
+      "<script>window.__STATE__ = {a: 1};</script>");
+  CHECK(ok["state"]["a"].as<int64_t>() == 1);
+  CHECK(sc.metrics().js_block_hits == 1);
+
+  CHECK_THROWS_AS(
+      (void)sc.scrape_from_string("<script>var other = {a: 1};</script>"),
+      std::runtime_error);
+  CHECK(sc.metrics().js_block_prefix_misses == 1);
+
+  auto multi = parser.parse(R"(
+    m = Scraper()
+      | $("script") { text | js_blocks(["window.__A__ ="], null, true) };
+  )");
+  auto &msc = multi.at("m");
+  msc.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+  CHECK_THROWS_AS(
+      (void)msc.scrape_from_string("<script>var none = 1;</script>"),
+      std::runtime_error);
+}

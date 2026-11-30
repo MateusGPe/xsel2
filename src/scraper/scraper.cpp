@@ -7,7 +7,10 @@ namespace scraper {
 
 Scraper::Scraper(const Scraper &other)
     : finalize_steps_(other.finalize_steps_), error_policy_(other.error_policy_),
-      errors_(other.errors_), in_block_(other.in_block_) {
+      errors_(other.errors_), in_block_(other.in_block_),
+      last_metrics_(other.last_metrics_), strict_js_(other.strict_js_),
+      max_scan_bytes_(other.max_scan_bytes_),
+      max_digger_tokens_(other.max_digger_tokens_) {
   extractors_.reserve(other.extractors_.size());
   for (const auto &ext : other.extractors_) {
     extractors_.push_back(ext ? std::make_shared<Extractor>(*ext) : nullptr);
@@ -26,6 +29,10 @@ Scraper &Scraper::operator=(const Scraper &other) {
     error_policy_ = other.error_policy_;
     errors_ = other.errors_;
     in_block_ = other.in_block_;
+    last_metrics_ = other.last_metrics_;
+    strict_js_ = other.strict_js_;
+    max_scan_bytes_ = other.max_scan_bytes_;
+    max_digger_tokens_ = other.max_digger_tokens_;
   }
   return *this;
 }
@@ -51,7 +58,8 @@ void Scraper::add_dict_step(std::shared_ptr<Step> step) {
 void Scraper::scrape_document(Document &document, jsoncons::json &data,
                               std::string_view error_prefix,
                               std::ostream &error_stream) {
-  ExtractionOptions opts{error_policy_, &errors_};
+  ExtractionOptions opts{error_policy_, &errors_, nullptr, &last_metrics_,
+                         strict_js_, max_scan_bytes_, max_digger_tokens_};
   scrape_document(document, data, error_prefix, error_stream, opts);
 }
 
@@ -66,7 +74,8 @@ void Scraper::scrape_document(Document &document, jsoncons::json &data,
 void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
                                  std::string_view error_prefix,
                                  std::ostream &error_stream) {
-  ExtractionOptions opts{error_policy_, &errors_};
+  ExtractionOptions opts{error_policy_, &errors_, nullptr, &last_metrics_,
+                         strict_js_, max_scan_bytes_, max_digger_tokens_};
   perform_extraction(selection, data, error_prefix, error_stream, opts);
 }
 
@@ -77,9 +86,24 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
   if (opts.errors == &errors_) {
     errors_.clear();
   }
+  if (opts.metrics == nullptr || opts.metrics == &last_metrics_) {
+    last_metrics_.reset();
+  }
   bool aborted = false;
   ExtractionOptions local_opts = opts;
   local_opts.aborted = &aborted;
+  if (local_opts.metrics == nullptr) {
+    local_opts.metrics = &last_metrics_;
+  }
+  if (!local_opts.strict_js) {
+    local_opts.strict_js = strict_js_;
+  }
+  if (local_opts.max_scan_bytes == 0) {
+    local_opts.max_scan_bytes = max_scan_bytes_;
+  }
+  if (local_opts.max_digger_tokens == 0) {
+    local_opts.max_digger_tokens = max_digger_tokens_;
+  }
   for (auto &ext : extractors_) {
     ext->extract(selection, data, error_prefix, error_stream, local_opts);
     if (aborted) {
@@ -91,6 +115,10 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
   if (!finalize_steps_.empty()) {
     Node root_node = selection.front().value_or(Node(nullptr));
     ExecutionContext ctx;
+    ctx.metrics = local_opts.metrics;
+    ctx.strict_js = local_opts.strict_js;
+    ctx.max_scan_bytes = local_opts.max_scan_bytes;
+    ctx.max_digger_tokens = local_opts.max_digger_tokens;
     std::vector<std::string> empty_vals;
     for (const auto &step : finalize_steps_) {
       if (!step) {

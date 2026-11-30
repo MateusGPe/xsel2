@@ -53,13 +53,13 @@ jobs:
           - os: windows-latest
             platform: windows-amd64
         variant:
-          - name: default
+          - name: libxml2-only
             cmake_flags: >-
               -DXSEL_FETCH_LIBXML2=ON
               -DXSEL_USE_XPATH3=ON
               -DLXML2_QUERY_HTML5=OFF
               -DLXML2_QUERY_CSS_RE2=OFF
-          - name: full
+          - name: lexbor-html5
             cmake_flags: >-
               -DXSEL_FETCH_LIBXML2=ON
               -DXSEL_USE_XPATH3=ON

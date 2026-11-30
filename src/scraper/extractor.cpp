@@ -70,6 +70,10 @@ void Extractor::extract(QueryResult &selection, jsoncons::json &dest,
     jsoncons::json item = jsoncons::json::null();
     std::vector<std::string> values;
     ExecutionContext ctx;
+    ctx.metrics = opts.metrics;
+    ctx.strict_js = opts.strict_js;
+    ctx.max_scan_bytes = opts.max_scan_bytes;
+    ctx.max_digger_tokens = opts.max_digger_tokens;
 
     for (const auto &step : steps_) {
       try {

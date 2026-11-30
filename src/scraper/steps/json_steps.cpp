@@ -1,7 +1,7 @@
 #include "scraper/steps/json_steps.hpp"
 #include "common/json_utils.hpp"
 #include "common/string_utils.hpp"
-#include "digger/digger.hpp"
+#include "scraper/steps/block_steps.hpp"
 #include <absl/strings/ascii.h>
 #include <absl/strings/numbers.h>
 #include <absl/strings/str_format.h>
@@ -33,12 +33,17 @@ std::string join_values(const std::vector<std::string> &values) {
 template <typename ParseFn>
 void parse_and_store(std::vector<std::string> &values, jsoncons::json &dict,
                      const std::string &objname, bool strict,
-                     const InsertOptions &insert_opts, ParseFn &&parse_fn) {
+                     const InsertOptions &insert_opts, ExecutionContext &ctx,
+                     size_t ExtractionMetrics::*failure_counter,
+                     bool track_bytes, ParseFn &&parse_fn) {
   if (values.empty()) {
     return;
   }
   const std::string combined = join_values(values);
   values.clear();
+  if (track_bytes && ctx.metrics != nullptr) {
+    ctx.metrics->bytes_scanned += combined.size();
+  }
   try {
     jsoncons::json parsed = parse_fn(combined);
     if (xsel::common::is_empty_json(parsed) && !insert_opts.allow_empty) {
@@ -50,7 +55,10 @@ void parse_and_store(std::vector<std::string> &values, jsoncons::json &dict,
       insert_into_json(dict, objname, std::move(parsed), insert_opts);
     }
   } catch (const std::exception &) {
-    if (strict) {
+    if (ctx.metrics != nullptr && failure_counter != nullptr) {
+      ++(ctx.metrics->*failure_counter);
+    }
+    if (strict || ctx.strict_js) {
       throw;
     }
   }
@@ -78,15 +86,25 @@ void dump_from_dict(std::vector<std::string> &values, const jsoncons::json &dict
 
 } // namespace
 
-void JsonParseStep::apply(Node, std::vector<std::string> &values,
+void JsonParseStep::apply(Node node, std::vector<std::string> &values,
                           jsoncons::json &dict) {
-  parse_and_store(values, dict, objname_, strict_, insert_opts_,
-                  [this](std::string_view input) {
-                    if (lenient_) {
-                      return digger::parse_object(input, /*simplify=*/true);
-                    }
-                    return xsel::query::parse_json(input, opts_);
-                  });
+  ExecutionContext empty_ctx;
+  apply(node, values, dict, empty_ctx);
+}
+
+void JsonParseStep::apply(Node, std::vector<std::string> &values,
+                          jsoncons::json &dict, ExecutionContext &ctx) {
+  const bool is_strict = strict_ || ctx.strict_js;
+  parse_and_store(
+      values, dict, objname_, is_strict, insert_opts_, ctx,
+      &ExtractionMetrics::json_parse_failures, !lenient_,
+      [this, &ctx, is_strict](std::string_view input) {
+        if (lenient_) {
+          return detail::parse_js_with_metrics(
+              input, /*simplify=*/true, is_strict, insert_opts_.allow_empty, ctx);
+        }
+        return xsel::query::parse_json(input, opts_);
+      });
 }
 
 void JsonDumpStep::apply(Node, std::vector<std::string> &values,
@@ -96,9 +114,16 @@ void JsonDumpStep::apply(Node, std::vector<std::string> &values,
   });
 }
 
-void CsvParseStep::apply(Node, std::vector<std::string> &values,
+void CsvParseStep::apply(Node node, std::vector<std::string> &values,
                          jsoncons::json &dict) {
-  parse_and_store(values, dict, objname_, strict_, insert_opts_,
+  ExecutionContext empty_ctx;
+  apply(node, values, dict, empty_ctx);
+}
+
+void CsvParseStep::apply(Node, std::vector<std::string> &values,
+                         jsoncons::json &dict, ExecutionContext &ctx) {
+  parse_and_store(values, dict, objname_, strict_, insert_opts_, ctx,
+                  &ExtractionMetrics::csv_parse_failures, true,
                   [this](std::string_view input) {
                     return xsel::query::decode_csv(input, opts_);
                   });
@@ -134,9 +159,16 @@ jsoncons::json JsonSchemaStep::transform(const jsoncons::json &input) const {
   return out;
 }
 
-void StructuredParseStep::apply(Node, std::vector<std::string> &values,
+void StructuredParseStep::apply(Node node, std::vector<std::string> &values,
                                 jsoncons::json &dict) {
-  parse_and_store(values, dict, objname_, strict_, insert_opts_,
+  ExecutionContext empty_ctx;
+  apply(node, values, dict, empty_ctx);
+}
+
+void StructuredParseStep::apply(Node, std::vector<std::string> &values,
+                                jsoncons::json &dict, ExecutionContext &ctx) {
+  parse_and_store(values, dict, objname_, strict_, insert_opts_, ctx,
+                  &ExtractionMetrics::structured_parse_failures, true,
                   [this](std::string_view input) { return parse(input); });
 }
 
