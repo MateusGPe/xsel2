@@ -11,14 +11,31 @@
 
 namespace xsel::cli {
 
-inline void print_json(const jsoncons::json &doc, bool compact) {
+[[nodiscard]] inline std::string format_json(const jsoncons::json &doc,
+                                             bool compact) {
+  std::string out;
   if (compact) {
-    std::string out;
     doc.dump(out);
-    std::cout << out << '\n';
   } else {
-    std::cout << jsoncons::pretty_print(doc) << '\n';
+    doc.dump_pretty(out);
   }
+  return out;
+}
+
+inline void write_json(std::ostream &os, const jsoncons::json &doc,
+                       bool compact) {
+  os << format_json(doc, compact) << '\n';
+}
+
+inline void print_json(const jsoncons::json &doc, bool compact) {
+  write_json(std::cout, doc, compact);
+}
+
+[[nodiscard]] inline scraper::ScraperBuilder
+make_quick_selector_builder(std::string_view selector) {
+  scraper::ScraperBuilder builder;
+  builder.Select(selector, "matches").Text().Squish().Set("text");
+  return builder;
 }
 
 [[nodiscard]] inline jsoncons::json run_dsl_scrapers(

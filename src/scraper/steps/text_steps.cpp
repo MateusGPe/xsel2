@@ -5,13 +5,16 @@
 #endif
 #include "common/fuzzy.hpp"
 #include "common/hex_utils.hpp"
+#include "common/number_parse.hpp"
 #include "common/string_utils.hpp"
 #include "common/utf.hpp"
 #include <absl/strings/ascii.h>
 #include <absl/strings/escaping.h>
+#include <absl/strings/match.h>
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -68,21 +71,7 @@ std::vector<std::string> split_string(std::string_view s,
 }
 
 std::string url_unescape(std::string_view escaped_url) {
-  std::string out;
-  out.reserve(escaped_url.size());
-  for (size_t i = 0; i < escaped_url.size(); ++i) {
-    if (escaped_url[i] == '%' && i + 2 < escaped_url.size()) {
-      const int hi = xsel::common::hex_nibble(escaped_url[i + 1]);
-      const int lo = xsel::common::hex_nibble(escaped_url[i + 2]);
-      if (hi >= 0 && lo >= 0) {
-        out.push_back(static_cast<char>((hi << 4) | lo));
-        i += 2;
-        continue;
-      }
-    }
-    out.push_back(escaped_url[i]);
-  }
-  return out;
+  return xsel::common::percent_decode(escaped_url, false);
 }
 
 } // namespace detail
@@ -458,15 +447,20 @@ std::array<uint8_t, 32> sha256_bytes(std::string_view data) {
 } // namespace
 
 HashStep::HashStep(std::string_view algo) {
-  const std::string lower = absl::AsciiStrToLower(algo);
-  if (lower == "fnv1a64" || lower == "fnv1a") {
-    algo_ = Algo::Fnv1a64;
-  } else if (lower == "sha256" || lower == "sha-256") {
-    algo_ = Algo::Sha256;
-  } else {
-    throw std::runtime_error("hash: unknown algorithm '" + std::string(algo) +
-                             "' (expected 'fnv1a64' or 'sha256')");
+  static constexpr std::array<std::pair<std::string_view, Algo>, 4> kAlgos = {{
+      {"fnv1a64", Algo::Fnv1a64},
+      {"fnv1a", Algo::Fnv1a64},
+      {"sha256", Algo::Sha256},
+      {"sha-256", Algo::Sha256},
+  }};
+  for (const auto &[name, val] : kAlgos) {
+    if (absl::EqualsIgnoreCase(algo, name)) {
+      algo_ = val;
+      return;
+    }
   }
+  throw std::runtime_error("hash: unknown algorithm '" + std::string(algo) +
+                           "' (expected 'fnv1a64' or 'sha256')");
 }
 
 void HashStep::apply(Node, std::vector<std::string> &values,
@@ -509,20 +503,21 @@ std::string run_utf8proc(std::string_view input, utf8proc_option_t options) {
 } // namespace
 
 UnicodeNormalizeStep::UnicodeNormalizeStep(std::string_view form) {
-  const std::string upper = absl::AsciiStrToUpper(form);
-  if (upper == "NFC") {
-    form_ = Form::NFC;
-  } else if (upper == "NFD") {
-    form_ = Form::NFD;
-  } else if (upper == "NFKC") {
-    form_ = Form::NFKC;
-  } else if (upper == "NFKD") {
-    form_ = Form::NFKD;
-  } else {
-    throw std::invalid_argument("unicode_normalize: unknown form '" +
-                                std::string(form) +
-                                "' (expected NFC, NFD, NFKC, or NFKD)");
+  static constexpr std::array<std::pair<std::string_view, Form>, 4> kForms = {{
+      {"NFC", Form::NFC},
+      {"NFD", Form::NFD},
+      {"NFKC", Form::NFKC},
+      {"NFKD", Form::NFKD},
+  }};
+  for (const auto &[name, val] : kForms) {
+    if (absl::EqualsIgnoreCase(form, name)) {
+      form_ = val;
+      return;
+    }
   }
+  throw std::invalid_argument("unicode_normalize: unknown form '" +
+                              std::string(form) +
+                              "' (expected NFC, NFD, NFKC, or NFKD)");
 }
 
 void UnicodeNormalizeStep::apply(Node, std::vector<std::string> &values,
@@ -624,10 +619,16 @@ void SimilarityStep::apply(Node, std::vector<std::string> &values,
     }
     values.clear();
   } else {
+    char buf[64];
     for (size_t i = 0; i < values.size(); ++i) {
-      std::ostringstream oss;
-      oss << scores[i];
-      values[i] = oss.str();
+      const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), scores[i]);
+      if (ec == std::errc{}) {
+        values[i].assign(buf, static_cast<size_t>(ptr - buf));
+      } else {
+        std::ostringstream oss;
+        oss << scores[i];
+        values[i] = oss.str();
+      }
     }
   }
 }
@@ -645,27 +646,6 @@ void MapValuesStep::apply(Node, std::vector<std::string> &values,
 }
 
 namespace {
-
-void append_utf8_codepoint(uint32_t cp, std::string &out) {
-  if (cp == 0 || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
-    return;
-  }
-  if (cp <= 0x7Fu) {
-    out.push_back(static_cast<char>(cp));
-  } else if (cp <= 0x7FFu) {
-    out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
-    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-  } else if (cp <= 0xFFFFu) {
-    out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
-    out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-  } else {
-    out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
-    out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
-    out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-  }
-}
 
 std::string decode_html_entities_str(std::string_view input) {
   static const absl::flat_hash_map<std::string_view, std::string_view>
@@ -741,9 +721,8 @@ std::string decode_html_entities_str(std::string_view input) {
           }
         }
       }
-      if (valid && cp > 0 && cp <= 0x10FFFFu &&
-          !(cp >= 0xD800u && cp <= 0xDFFFu)) {
-        append_utf8_codepoint(cp, out);
+      if (valid && cp > 0 &&
+          xsel::common::try_append_utf8_codepoint(out, cp)) {
         i = semi;
         continue;
       }
@@ -806,10 +785,8 @@ std::vector<SrcsetCandidate> parse_srcset_candidates(std::string_view input) {
             std::tolower(static_cast<unsigned char>(desc.back())));
         if (unit == 'w' || unit == 'x') {
           double val = 0.0;
-          std::string num_str(desc.substr(0, desc.size() - 1));
-          char *end_ptr = nullptr;
-          val = std::strtod(num_str.c_str(), &end_ptr);
-          if (end_ptr == num_str.c_str() + num_str.size() && val > 0.0) {
+          if (xsel::common::parse_double(desc.substr(0, desc.size() - 1), val) &&
+              val > 0.0) {
             weight = val;
           }
         }
@@ -835,18 +812,21 @@ void UnescapeHtmlStep::apply(Node, std::vector<std::string> &values,
 }
 
 ParseSrcsetStep::ParseSrcsetStep(std::string_view mode) {
-  const std::string lower = absl::AsciiStrToLower(mode);
-  if (lower == "largest" || lower == "best") {
-    mode_ = Mode::Largest;
-  } else if (lower == "smallest") {
-    mode_ = Mode::Smallest;
-  } else if (lower == "all") {
-    mode_ = Mode::All;
-  } else {
-    throw std::invalid_argument(
-        "parse_srcset: unknown mode '" + std::string(mode) +
-        "' (expected 'largest', 'best', 'smallest', or 'all')");
+  static constexpr std::array<std::pair<std::string_view, Mode>, 4> kModes = {{
+      {"largest", Mode::Largest},
+      {"best", Mode::Largest},
+      {"smallest", Mode::Smallest},
+      {"all", Mode::All},
+  }};
+  for (const auto &[name, val] : kModes) {
+    if (absl::EqualsIgnoreCase(mode, name)) {
+      mode_ = val;
+      return;
+    }
   }
+  throw std::invalid_argument(
+      "parse_srcset: unknown mode '" + std::string(mode) +
+      "' (expected 'largest', 'best', 'smallest', or 'all')");
 }
 
 void ParseSrcsetStep::apply(Node, std::vector<std::string> &values,

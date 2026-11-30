@@ -1,3 +1,5 @@
+#include "common/number_parse.hpp"
+#include "common/string_utils.hpp"
 #include "scraper/steps/metadata_steps.hpp"
 #include "common/string_utils.hpp"
 #include "scraper/steps/xml_helpers.hpp"
@@ -12,28 +14,24 @@ namespace scraper {
 namespace {
 
 using namespace xml_helpers;
+using xml_helpers::add_or_append_json;
+using xml_helpers::push_element_children_reverse;
+using xml_helpers::split_ws_tokens;
 using xsel::common::trim_ws;
 
 std::vector<std::string> split_ws(std::string_view s) {
+  const auto views = split_ws_tokens(s);
   std::vector<std::string> out;
-  size_t i = 0;
-  while (i < s.size()) {
-    while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) {
-      ++i;
-    }
-    size_t start = i;
-    while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i]))) {
-      ++i;
-    }
-    if (i > start) {
-      out.emplace_back(s.substr(start, i - start));
-    }
+  out.reserve(views.size());
+  for (std::string_view v : views) {
+    out.emplace_back(v);
   }
   return out;
 }
 
 bool has_class_token_exact(xmlNodePtr el, std::string_view token) {
-  for (const auto &cls : split_ws(get_attr_str(el, "class"))) {
+  const std::string cls_attr = get_attr_str(el, "class");
+  for (std::string_view cls : split_ws_tokens(cls_attr)) {
     if (cls == token) {
       return true;
     }
@@ -41,60 +39,13 @@ bool has_class_token_exact(xmlNodePtr el, std::string_view token) {
   return false;
 }
 
-int hex_val(char c) noexcept {
-  if (c >= '0' && c <= '9') {
-    return c - '0';
-  }
-  if (c >= 'a' && c <= 'f') {
-    return 10 + (c - 'a');
-  }
-  if (c >= 'A' && c <= 'F') {
-    return 10 + (c - 'A');
-  }
-  return -1;
-}
-
 std::string url_decode_kev(std::string_view in) {
-  std::string out;
-  out.reserve(in.size());
-  for (size_t i = 0; i < in.size(); ++i) {
-    char c = in[i];
-    if (c == '+') {
-      out.push_back(' ');
-    } else if (c == '%' && i + 2 < in.size()) {
-      int hi = hex_val(in[i + 1]);
-      int lo = hex_val(in[i + 2]);
-      if (hi >= 0 && lo >= 0) {
-        out.push_back(static_cast<char>((hi << 4) | lo));
-        i += 2;
-      } else {
-        out.push_back(c);
-      }
-    } else {
-      out.push_back(c);
-    }
-  }
-  return out;
+  return xsel::common::percent_decode(in, true);
 }
 
 void push_kev_value(jsoncons::json &obj, std::string_view key,
                     std::string val, bool force_array = false) {
-  if (!obj.contains(key)) {
-    if (force_array) {
-      jsoncons::json arr = jsoncons::json::array();
-      arr.push_back(std::move(val));
-      obj.insert_or_assign(key, std::move(arr));
-    } else {
-      obj.insert_or_assign(key, std::move(val));
-    }
-  } else if (obj[key].is_array()) {
-    obj[key].push_back(std::move(val));
-  } else {
-    jsoncons::json arr = jsoncons::json::array();
-    arr.push_back(std::move(obj[key]));
-    arr.push_back(std::move(val));
-    obj.insert_or_assign(key, std::move(arr));
-  }
+  add_or_append_json(obj, key, jsoncons::json(std::move(val)), force_array);
 }
 
 jsoncons::json parse_coins_spec(std::string_view title) {
@@ -308,17 +259,18 @@ std::string serialize_inner_html(xmlNodePtr el) {
     return {};
   }
   std::string out;
+  std::unique_ptr<xmlBuffer, decltype(&xmlBufferFree)> buf(xmlBufferCreate(),
+                                                           &xmlBufferFree);
+  if (!buf) {
+    return {};
+  }
   for (xmlNodePtr c = el->children; c != nullptr; c = c->next) {
-    xmlBufferPtr buf = xmlBufferCreate();
-    if (!buf) {
-      continue;
-    }
-    int len = xmlNodeDump(buf, el->doc, c, 0, 0);
-    if (len > 0 && xmlBufferContent(buf)) {
-      out.append(reinterpret_cast<const char *>(xmlBufferContent(buf)),
+    xmlBufferEmpty(buf.get());
+    int len = xmlNodeDump(buf.get(), el->doc, c, 0, 0);
+    if (len > 0 && xmlBufferContent(buf.get())) {
+      out.append(reinterpret_cast<const char *>(xmlBufferContent(buf.get())),
                  static_cast<size_t>(len));
     }
-    xmlBufferFree(buf);
   }
   return trim_ws(out);
 }
@@ -809,16 +761,7 @@ std::string short_rdfa_name(std::string_view iri) {
 
 void add_rdfa_prop(jsoncons::json &obj, std::string_view key,
                    jsoncons::json val) {
-  if (!obj.contains(key)) {
-    obj.insert_or_assign(key, std::move(val));
-  } else if (obj[key].is_array()) {
-    obj[key].push_back(std::move(val));
-  } else {
-    jsoncons::json arr = jsoncons::json::array();
-    arr.push_back(std::move(obj[key]));
-    arr.push_back(std::move(val));
-    obj.insert_or_assign(key, std::move(arr));
-  }
+  add_or_append_json(obj, key, std::move(val));
 }
 
 std::string maybe_resolve_rdfa(std::string_view val, bool resolve_urls,
@@ -884,19 +827,26 @@ void RdfaStep::apply(Node node, std::vector<std::string> &values,
   jsoncons::json items = jsoncons::json::array();
   int blank_counter = 0;
 
-  auto walk_rdfa = [&](auto &self, xmlNodePtr el, std::string vocab,
-                       PrefixMap prefixes, jsoncons::json *current_subj,
-                       int depth) -> void {
+  auto walk_rdfa = [&](auto &self, xmlNodePtr el, std::string_view parent_vocab,
+                       const PrefixMap &parent_prefixes,
+                       jsoncons::json *current_subj, int depth) -> void {
     if (!el || el->type != XML_ELEMENT_NODE || depth > kMaxMf2Depth) {
       return;
     }
 
+    std::string local_vocab;
+    std::string_view vocab = parent_vocab;
     if (has_attr(el, "vocab")) {
-      vocab = trim_ws(get_attr_str(el, "vocab"));
+      local_vocab = trim_ws(get_attr_str(el, "vocab"));
+      vocab = local_vocab;
     }
+    std::optional<PrefixMap> local_prefixes;
     if (has_attr(el, "prefix")) {
-      parse_rdfa_prefixes(get_attr_str(el, "prefix"), prefixes);
+      local_prefixes.emplace(parent_prefixes);
+      parse_rdfa_prefixes(get_attr_str(el, "prefix"), *local_prefixes);
     }
+    const PrefixMap &prefixes =
+        local_prefixes ? *local_prefixes : parent_prefixes;
 
     bool has_typeof = has_attr(el, "typeof");
     bool has_about = has_attr(el, "about");
@@ -1053,22 +1003,7 @@ void push_str_or_array(jsoncons::json &obj, std::string_view key,
   if (val.empty()) {
     return;
   }
-  if (!obj.contains(key)) {
-    if (always_array) {
-      jsoncons::json arr = jsoncons::json::array();
-      arr.push_back(std::move(val));
-      obj.insert_or_assign(key, std::move(arr));
-    } else {
-      obj.insert_or_assign(key, std::move(val));
-    }
-  } else if (obj[key].is_array()) {
-    obj[key].push_back(std::move(val));
-  } else {
-    jsoncons::json arr = jsoncons::json::array();
-    arr.push_back(std::move(obj[key]));
-    arr.push_back(std::move(val));
-    obj.insert_or_assign(key, std::move(arr));
-  }
+  add_or_append_json(obj, key, jsoncons::json(std::move(val)), always_array);
 }
 
 std::optional<int> parse_int_strict(std::string_view s) {
@@ -1100,20 +1035,13 @@ std::optional<std::pair<double, double>> parse_lat_lon(std::string_view raw,
   if (pos == std::string_view::npos) {
     return std::nullopt;
   }
-  std::string s1 = trim_ws(raw.substr(0, pos));
-  std::string s2 = trim_ws(raw.substr(pos + 1));
-  if (s1.empty() || s2.empty()) {
-    return std::nullopt;
-  }
-  try {
-    size_t p1 = 0;
-    size_t p2 = 0;
-    double lat = std::stod(s1, &p1);
-    double lon = std::stod(s2, &p2);
-    if (p1 == s1.size() && p2 == s2.size()) {
-      return std::make_pair(lat, lon);
-    }
-  } catch (const std::exception &) {
+  const std::string_view s1 = xsel::common::trim_ws_sv(raw.substr(0, pos));
+  const std::string_view s2 = xsel::common::trim_ws_sv(raw.substr(pos + 1));
+  double lat = 0.0;
+  double lon = 0.0;
+  if (!s1.empty() && !s2.empty() && xsel::common::parse_double(s1, lat) &&
+      xsel::common::parse_double(s2, lon)) {
+    return std::make_pair(lat, lon);
   }
   return std::nullopt;
 }

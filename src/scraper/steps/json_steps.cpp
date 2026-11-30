@@ -2,6 +2,8 @@
 #include "common/json_utils.hpp"
 #include "common/string_utils.hpp"
 #include "scraper/steps/block_steps.hpp"
+#include <absl/container/flat_hash_map.h>
+#include <absl/container/flat_hash_set.h>
 #include <absl/strings/ascii.h>
 #include <absl/strings/numbers.h>
 #include <absl/strings/str_format.h>
@@ -11,8 +13,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace scraper {
@@ -382,8 +382,8 @@ jsoncons::json parse_rsc_record(std::string_view payload) {
 
 jsoncons::json resolve_rsc_refs(
     const jsoncons::json &val,
-    const std::unordered_map<std::string, jsoncons::json> &chunks,
-    std::unordered_set<std::string> &visiting) {
+    const absl::flat_hash_map<std::string, jsoncons::json> &chunks,
+    absl::flat_hash_set<std::string> &visiting) {
   if (val.is_string()) {
     const std::string &s = val.as_string();
     if (s.size() >= 2 && s[0] == '$') {
@@ -392,12 +392,11 @@ jsoncons::json resolve_rsc_refs(
       if (!ref.empty() && (ref[0] == 'L' || ref[0] == '@')) {
         ref.remove_prefix(1);
       }
-      const std::string key(ref);
-      auto it = chunks.find(key);
-      if (it != chunks.end() && visiting.find(key) == visiting.end()) {
-        visiting.insert(key);
+      auto it = chunks.find(ref);
+      if (it != chunks.end() && visiting.find(ref) == visiting.end()) {
+        visiting.emplace(ref);
         auto resolved = resolve_rsc_refs(it->second, chunks, visiting);
-        visiting.erase(key);
+        visiting.erase(ref);
         return resolved;
       }
     }
@@ -484,7 +483,7 @@ jsoncons::json ParseDevalueStep::parse(std::string_view input) const {
 
 jsoncons::json ParseRscStep::parse(std::string_view input) const {
   const std::string stream = extract_rsc_stream(input);
-  std::unordered_map<std::string, jsoncons::json> chunks;
+  absl::flat_hash_map<std::string, jsoncons::json> chunks;
   std::vector<std::string> order;
   size_t start = 0;
   while (start < stream.size()) {
@@ -513,7 +512,7 @@ jsoncons::json ParseRscStep::parse(std::string_view input) const {
   if (chunks.empty()) {
     throw std::runtime_error("parse_rsc: no Flight records found");
   }
-  std::unordered_set<std::string> visiting;
+  absl::flat_hash_set<std::string> visiting;
   auto it0 = chunks.find("0");
   if (it0 != chunks.end() && order.size() == 1) {
     visiting.insert("0");

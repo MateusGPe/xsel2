@@ -27,11 +27,14 @@ namespace scraper {
 
 namespace {
 
-bool has_non_whitespace(std::string_view s) noexcept {
-  return std::any_of(s.begin(), s.end(), [](unsigned char c) {
-    return !std::isspace(c);
-  });
-}
+using xml_helpers::has_non_whitespace;
+using xml_helpers::normalize_header_key;
+using xml_helpers::push_element_children_reverse;
+using xml_helpers::select_css;
+using xml_helpers::tag_equals_ci;
+using xml_helpers::xml_char_to_string;
+using xml_helpers::XmlCharDeleter;
+using xsel::common::trim_ws;
 
 std::string extract_first_attr(const Node &n,
                                const std::vector<std::string> &attrs) {
@@ -90,11 +93,7 @@ xmlNodePtr find_first_match(xmlNodePtr root, const Selector &sel) {
     }
     if (cur->type == XML_ELEMENT_NODE || cur->type == XML_HTML_DOCUMENT_NODE ||
         cur->type == XML_DOCUMENT_NODE) {
-      for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-        if (c->type == XML_ELEMENT_NODE) {
-          stack.push_back(c);
-        }
-      }
+      push_element_children_reverse(cur, stack);
     }
   }
   return nullptr;
@@ -293,11 +292,7 @@ void FindFirstStep::apply(Node node, std::vector<std::string> &values,
     }
     if (cur->type == XML_ELEMENT_NODE || cur->type == XML_HTML_DOCUMENT_NODE ||
         cur->type == XML_DOCUMENT_NODE) {
-      for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-        if (c->type == XML_ELEMENT_NODE) {
-          stack.push_back(c);
-        }
-      }
+      push_element_children_reverse(cur, stack);
     }
   }
 
@@ -404,11 +399,7 @@ void ExtractFieldsStep::apply(Node node, std::vector<std::string> &,
       if (cur->type == XML_ELEMENT_NODE ||
           cur->type == XML_HTML_DOCUMENT_NODE ||
           cur->type == XML_DOCUMENT_NODE) {
-        for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-          if (c->type == XML_ELEMENT_NODE) {
-            stack.push_back(c);
-          }
-        }
+        push_element_children_reverse(cur, stack);
       }
     }
   }
@@ -742,50 +733,11 @@ void DebugPrintStep::apply(Node node, std::vector<std::string> &values,
 
 namespace {
 
-struct XmlCharDeleter {
-  void operator()(xmlChar *p) const noexcept {
-    if (p) {
-      xmlFree(p);
-    }
-  }
-};
-
 #if LIBXML_VERSION >= 21200
 void silent_xpath_error(void *, const xmlError *) noexcept {}
 #else
 void silent_xpath_error(void *, xmlErrorPtr) noexcept {}
 #endif
-
-std::string xml_char_to_string(xmlChar *ptr) {
-  if (!ptr) {
-    return {};
-  }
-  std::unique_ptr<xmlChar, XmlCharDeleter> guard(ptr);
-  return std::string(reinterpret_cast<const char *>(guard.get()));
-}
-
-std::string trim_ws(std::string_view s) {
-  return std::string(absl::StripAsciiWhitespace(s));
-}
-
-std::string normalize_header_key(std::string_view raw) {
-  std::string out;
-  out.reserve(raw.size());
-  bool prev_underscore = true;
-  for (unsigned char c : raw) {
-    if (std::isalnum(c)) {
-      out.push_back(static_cast<char>(std::tolower(c)));
-      prev_underscore = false;
-    } else if (!prev_underscore) {
-      out.push_back('_');
-      prev_underscore = true;
-    }
-  }
-  while (!out.empty() && out.back() == '_') {
-    out.pop_back();
-  }
-  return out;
-}
 
 int parse_colspan(xmlNodePtr cell) {
   xmlChar *attr = xmlGetProp(cell, reinterpret_cast<const xmlChar *>("colspan"));
@@ -799,22 +751,6 @@ int parse_colspan(xmlNodePtr cell) {
     return 1;
   }
   return std::min(val, 64);
-}
-
-bool tag_equals_ci(xmlNodePtr n, std::string_view target) {
-  if (!n || n->type != XML_ELEMENT_NODE || !n->name) {
-    return false;
-  }
-  return absl::EqualsIgnoreCase(reinterpret_cast<const char *>(n->name),
-                                target);
-}
-
-QueryResult select_css(Node node, const char *css) {
-  auto sel = SelectorParser::Create(css);
-  if (!sel) {
-    return {};
-  }
-  return sel->MatchAll(node);
 }
 
 constexpr int kMaxTableDepth = 64;
@@ -1092,12 +1028,7 @@ void TableStep::apply(Node node, std::vector<std::string> &values,
     }
   }
 
-  if (!key_.empty()) {
-    insert_into_json(dict, key_, std::move(result), opts_);
-    values.clear();
-  } else {
-    values.push_back(result.to_string());
-  }
+  xml_helpers::store_step_json(key_, std::move(result), opts_, values, dict);
 }
 
 void ExtractMetaStep::apply(Node node, std::vector<std::string> &,

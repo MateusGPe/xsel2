@@ -21,6 +21,16 @@ namespace detail {
 [[nodiscard]] xmlNodePtr find_first_match(xmlNodePtr root, const Selector &sel);
 } // namespace detail
 
+namespace detail {
+[[nodiscard]] inline std::vector<std::string>
+make_attr_vec(std::string_view attr) {
+  if (attr.empty()) {
+    return {};
+  }
+  return {std::string(attr)};
+}
+} // namespace detail
+
 class QueryAllStep final : public Step {
 public:
   enum class Type {
@@ -41,7 +51,7 @@ public:
                bool squish = false, bool required = false)
       : QueryAllStep(
             sel, type,
-            make_attr_vec(std::string_view(std::forward<AttrStr>(attr))),
+            detail::make_attr_vec(std::string_view(std::forward<AttrStr>(attr))),
             squish, required) {}
 
   void apply(Node node, std::vector<std::string> &values,
@@ -50,13 +60,6 @@ public:
              jsoncons::json &dict, ExecutionContext &ctx) override;
 
 private:
-  static std::vector<std::string> make_attr_vec(std::string_view attr) {
-    if (attr.empty()) {
-      return {};
-    }
-    return {std::string(attr)};
-  }
-
   SelectorPtr selector_;
   Type query_type_;
   std::vector<std::string> attrs_;
@@ -78,7 +81,7 @@ public:
                 bool squish = true, bool required = false)
       : FindFirstStep(
             sel, type,
-            make_attr_vec(std::string_view(std::forward<AttrStr>(attr))),
+            detail::make_attr_vec(std::string_view(std::forward<AttrStr>(attr))),
             squish, required) {}
 
   void apply(Node node, std::vector<std::string> &values,
@@ -87,13 +90,6 @@ public:
              jsoncons::json &dict, ExecutionContext &ctx) override;
 
 private:
-  static std::vector<std::string> make_attr_vec(std::string_view attr) {
-    if (attr.empty()) {
-      return {};
-    }
-    return {std::string(attr)};
-  }
-
   SelectorPtr selector_;
   QueryAllStep::Type query_type_;
   std::vector<std::string> attrs_;

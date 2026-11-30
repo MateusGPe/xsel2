@@ -49,6 +49,21 @@ public:
 };
 
 /**
+ * Convenience base class for steps whose primary logic lives in the
+ * 4-argument `ExecutionContext` overload.
+ */
+class ContextAwareStep : public Step {
+public:
+  using Step::apply;
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) final {
+    ExecutionContext empty_ctx;
+    apply(node, values, dict, empty_ctx);
+  }
+};
+
+/**
  * Convenience base class for JSON-transforming steps that operate directly
  * on the target dictionary/document.
  */

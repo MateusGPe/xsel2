@@ -1,6 +1,7 @@
 #include "scraper/steps/dict_steps.hpp"
 #include "common/json_utils.hpp"
 #include "scraper/merge.hpp"
+#include "scraper/steps/xml_helpers.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -8,22 +9,7 @@ namespace scraper {
 
 namespace {
 
-void add_or_append_json(jsoncons::json &obj, const std::string &key,
-                        const jsoncons::json &val) {
-  if (!obj.contains(key)) {
-    obj.insert_or_assign(key, val);
-    return;
-  }
-  jsoncons::json &existing = obj.at(key);
-  if (existing.is_array()) {
-    existing.push_back(val);
-  } else {
-    jsoncons::json arr = jsoncons::json::array();
-    arr.push_back(std::move(existing));
-    arr.push_back(val);
-    existing = std::move(arr);
-  }
-}
+using xml_helpers::add_or_append_json;
 
 void flatten_recursive(const jsoncons::json &cur, jsoncons::json &out,
                        const std::string &prefix, int depth) {

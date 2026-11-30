@@ -1,8 +1,12 @@
+#include "common/string_utils.hpp"
 #include "scraper/steps/url_steps.hpp"
+#include "scraper/steps/xml_helpers.hpp"
 #include <absl/container/flat_hash_map.h>
 #include <absl/strings/ascii.h>
+#include <absl/strings/match.h>
 #include <absl/strings/str_join.h>
 #include <absl/strings/str_split.h>
+#include <array>
 #include <libxml/uri.h>
 #include <libxml/xmlmemory.h>
 #include <limits>
@@ -13,22 +17,6 @@ namespace scraper {
 
 namespace {
 
-struct XmlCharDeleter {
-  void operator()(xmlChar *p) const noexcept {
-    if (p) {
-      xmlFree(p);
-    }
-  }
-};
-
-struct CharDeleter {
-  void operator()(char *p) const noexcept {
-    if (p) {
-      xmlFree(p);
-    }
-  }
-};
-
 struct XmlUriDeleter {
   void operator()(xmlURI *p) const noexcept {
     if (p) {
@@ -37,8 +25,7 @@ struct XmlUriDeleter {
   }
 };
 
-using XmlStringPtr = std::unique_ptr<xmlChar, XmlCharDeleter>;
-using XmlCharBufPtr = std::unique_ptr<char, CharDeleter>;
+using XmlStringPtr = std::unique_ptr<xmlChar, xml_helpers::XmlCharDeleter>;
 using XmlUriPtr = std::unique_ptr<xmlURI, XmlUriDeleter>;
 
 std::string decode_uri_component(std::string_view encoded) {
@@ -48,19 +35,7 @@ std::string decode_uri_component(std::string_view encoded) {
   if (encoded.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
     throw std::overflow_error("decode_uri_component: input exceeds INT_MAX");
   }
-  // Replace '+' with ' ' for application/x-www-form-urlencoded query params.
-  std::string tmp(encoded);
-  for (char &c : tmp) {
-    if (c == '+') {
-      c = ' ';
-    }
-  }
-  XmlCharBufPtr unescaped(
-      xmlURIUnescapeString(tmp.c_str(), static_cast<int>(tmp.size()), nullptr));
-  if (!unescaped) {
-    return tmp;
-  }
-  return std::string(unescaped.get());
+  return xsel::common::percent_decode(encoded, true);
 }
 
 // Extracts raw query string tolerating unencoded '[' / ']' that libxml2's
@@ -214,22 +189,21 @@ void ResolveUrlStep::apply(Node, std::vector<std::string> &values,
 }
 
 UrlPartStep::UrlPartStep(std::string_view part) {
-  const std::string lower = absl::AsciiStrToLower(part);
-  if (lower == "scheme") {
-    part_ = Part::Scheme;
-  } else if (lower == "host") {
-    part_ = Part::Host;
-  } else if (lower == "port") {
-    part_ = Part::Port;
-  } else if (lower == "path") {
-    part_ = Part::Path;
-  } else if (lower == "query") {
-    part_ = Part::Query;
-  } else if (lower == "fragment") {
-    part_ = Part::Fragment;
-  } else {
-    throw std::runtime_error("Unknown URL part: " + std::string(part));
+  static constexpr std::array<std::pair<std::string_view, Part>, 6> kParts = {{
+      {"scheme", Part::Scheme},
+      {"host", Part::Host},
+      {"port", Part::Port},
+      {"path", Part::Path},
+      {"query", Part::Query},
+      {"fragment", Part::Fragment},
+  }};
+  for (const auto &[name, val] : kParts) {
+    if (absl::EqualsIgnoreCase(part, name)) {
+      part_ = val;
+      return;
+    }
   }
+  throw std::runtime_error("Unknown URL part: " + std::string(part));
 }
 
 void UrlPartStep::apply(Node, std::vector<std::string> &values,

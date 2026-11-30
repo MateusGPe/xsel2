@@ -73,4 +73,9 @@ private:
   std::vector<std::string> name_segments_;
 };
 
+/// Formats and handles a step exception according to `opts.error_policy`.
+void handle_step_error(const std::exception &e, std::string_view err_prefix,
+                       std::string_view name, std::ostream &stream,
+                       const ExtractionOptions &opts);
+
 } // namespace scraper

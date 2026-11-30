@@ -22,7 +22,11 @@ using xml_helpers::has_attr;
 using xml_helpers::has_non_whitespace;
 using xml_helpers::normalize_header_key;
 using xml_helpers::resolve_url_against;
+using xml_helpers::add_or_append_json;
+using xml_helpers::push_element_children_reverse;
+using xml_helpers::select_css;
 using xml_helpers::set_if_non_empty;
+using xml_helpers::split_ws_tokens;
 using xml_helpers::store_step_json;
 using xml_helpers::tag_equals_ci;
 using xml_helpers::xml_char_to_string;
@@ -32,32 +36,6 @@ using xsel::common::trim_ws_sv;
 namespace {
 
 constexpr int kMaxWalkDepth = 64;
-
-QueryResult select_css(Node node, const char *css) {
-  auto sel = SelectorParser::Create(css);
-  if (!sel) {
-    return {};
-  }
-  return sel->MatchAll(node);
-}
-
-std::vector<std::string> split_ws_tokens(std::string_view s) {
-  std::vector<std::string> out;
-  size_t i = 0;
-  while (i < s.size()) {
-    while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) {
-      ++i;
-    }
-    const size_t start = i;
-    while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i]))) {
-      ++i;
-    }
-    if (i > start) {
-      out.emplace_back(s.substr(start, i - start));
-    }
-  }
-  return out;
-}
 
 // ── DlStep helpers ──────────────────────────────────────────────────────────
 
@@ -303,18 +281,9 @@ std::string maybe_resolve(std::string_view url, bool resolve_urls,
   return resolve_url_against(url, base_url);
 }
 
-void add_microdata_prop(jsoncons::json &obj, const std::string &prop,
+void add_microdata_prop(jsoncons::json &obj, std::string_view prop,
                         jsoncons::json val) {
-  if (!obj.contains(prop)) {
-    obj.insert_or_assign(prop, std::move(val));
-  } else if (obj[prop].is_array()) {
-    obj[prop].push_back(std::move(val));
-  } else {
-    jsoncons::json arr = jsoncons::json::array();
-    arr.push_back(std::move(obj[prop]));
-    arr.push_back(std::move(val));
-    obj.insert_or_assign(prop, std::move(arr));
-  }
+  add_or_append_json(obj, prop, std::move(val));
 }
 
 jsoncons::json extract_microdata_item(xmlNodePtr item_node, xmlNodePtr doc_root,
@@ -620,21 +589,23 @@ std::string serialize_inner_html_clean(xmlNodePtr root) {
     return {};
   }
   std::string out;
+  std::unique_ptr<xmlBuffer, decltype(&xmlBufferFree)> buf(xmlBufferCreate(),
+                                                           &xmlBufferFree);
+  if (!buf) {
+    return {};
+  }
   for (xmlNodePtr c = root->children; c != nullptr; c = c->next) {
     if (c->type == XML_ELEMENT_NODE && is_boilerplate_node(c)) {
       continue;
     }
-    xmlBufferPtr buf = xmlBufferCreate();
-    if (buf) {
-      if (root->doc) {
-        htmlNodeDump(buf, root->doc, c);
-      } else {
-        xmlNodeDump(buf, nullptr, c, 0, 0);
-      }
-      if (const xmlChar *content = xmlBufferContent(buf)) {
-        out.append(reinterpret_cast<const char *>(content));
-      }
-      xmlBufferFree(buf);
+    xmlBufferEmpty(buf.get());
+    if (root->doc) {
+      htmlNodeDump(buf.get(), root->doc, c);
+    } else {
+      xmlNodeDump(buf.get(), nullptr, c, 0, 0);
+    }
+    if (const xmlChar *content = xmlBufferContent(buf.get())) {
+      out.append(reinterpret_cast<const char *>(content));
     }
   }
   return trim_ws(out);

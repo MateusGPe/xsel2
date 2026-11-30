@@ -169,22 +169,22 @@ Token Lexer::next_token() {
   if (std::isdigit(static_cast<unsigned char>(c)) ||
       (c == '-' && pos_ + 1 < src_.size() &&
        std::isdigit(static_cast<unsigned char>(src_[pos_ + 1])))) {
-    std::string num;
+    const size_t start = pos_;
     bool is_float = false;
     if (c == '-') {
-      num += advance();
+      advance();
     }
     while (pos_ < src_.size() &&
            std::isdigit(static_cast<unsigned char>(peek()))) {
-      num += advance();
+      advance();
     }
     if (peek() == '.' && pos_ + 1 < src_.size() &&
         std::isdigit(static_cast<unsigned char>(src_[pos_ + 1]))) {
       is_float = true;
-      num += advance();
+      advance();
       while (pos_ < src_.size() &&
              std::isdigit(static_cast<unsigned char>(peek()))) {
-        num += advance();
+        advance();
       }
     }
     if (peek() == 'e' || peek() == 'E') {
@@ -196,38 +196,41 @@ Token Lexer::next_token() {
       if (exp_pos < src_.size() &&
           std::isdigit(static_cast<unsigned char>(src_[exp_pos]))) {
         is_float = true;
-        num += advance(); // 'e' or 'E'
+        advance(); // 'e' or 'E'
         if (peek() == '+' || peek() == '-') {
-          num += advance();
+          advance();
         }
         while (pos_ < src_.size() &&
                std::isdigit(static_cast<unsigned char>(peek()))) {
-          num += advance();
+          advance();
         }
       }
     }
     return {is_float ? Token::Type::FLOAT : Token::Type::NUMBER,
-            std::move(num), tok_line, tok_col};
+            src_.substr(start, pos_ - start), tok_line, tok_col};
   }
 
   if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
-    std::string ident;
+    const size_t start = pos_;
     while (pos_ < src_.size()) {
       const char ch = peek();
       if (std::isalnum(static_cast<unsigned char>(ch)) || ch == '_') {
-        ident += advance();
+        advance();
       } else {
         break;
       }
     }
-    if (peek() == '.' && (ident == "Value" || ident == "Number")) {
-      ident += advance();
+    const std::string_view base_ident =
+        std::string_view(src_).substr(start, pos_ - start);
+    if (peek() == '.' && (base_ident == "Value" || base_ident == "Number")) {
+      advance();
       while (pos_ < src_.size() &&
              (std::isalnum(static_cast<unsigned char>(peek())) ||
               peek() == '_')) {
-        ident += advance();
+        advance();
       }
     }
+    std::string ident = src_.substr(start, pos_ - start);
     if (ident == "let") {
       return {Token::Type::LET, ident, tok_line, tok_col};
     }

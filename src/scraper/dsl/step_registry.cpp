@@ -1,5 +1,6 @@
 #include "scraper/dsl/step_registry.hpp"
 #include <absl/container/flat_hash_map.h>
+#include <array>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -8,27 +9,57 @@ namespace scraper::dsl {
 
 namespace {
 
-QueryAllStep::Type parse_value_type(const std::string &s) {
-  if (s == "Value.Text" || s == "Text" || s == "text") {
-    return QueryAllStep::Type::Text;
+QueryAllStep::Type parse_value_type(std::string_view s) {
+  static constexpr std::array<std::pair<std::string_view, QueryAllStep::Type>, 18>
+      kMap = {{
+          {"Value.Text", QueryAllStep::Type::Text},
+          {"Text", QueryAllStep::Type::Text},
+          {"text", QueryAllStep::Type::Text},
+          {"Value.OwnText", QueryAllStep::Type::OwnText},
+          {"OwnText", QueryAllStep::Type::OwnText},
+          {"own_text", QueryAllStep::Type::OwnText},
+          {"Value.Attribute", QueryAllStep::Type::Attribute},
+          {"Attribute", QueryAllStep::Type::Attribute},
+          {"attr", QueryAllStep::Type::Attribute},
+          {"Value.ElementExists", QueryAllStep::Type::ElementExists},
+          {"ElementExists", QueryAllStep::Type::ElementExists},
+          {"exists", QueryAllStep::Type::ElementExists},
+          {"Value.AttributeExists", QueryAllStep::Type::AttributeExists},
+          {"AttributeExists", QueryAllStep::Type::AttributeExists},
+          {"attr_exists", QueryAllStep::Type::AttributeExists},
+          {"Value.Adjacent", QueryAllStep::Type::AdjacentText},
+          {"Adjacent", QueryAllStep::Type::AdjacentText},
+          {"adjacent", QueryAllStep::Type::AdjacentText},
+      }};
+  for (const auto &[name, val] : kMap) {
+    if (s == name) {
+      return val;
+    }
   }
-  if (s == "Value.OwnText" || s == "OwnText" || s == "own_text") {
-    return QueryAllStep::Type::OwnText;
+  throw std::runtime_error("Unknown Value enum in DSL: " + std::string(s));
+}
+
+template <auto Method>
+void zero_arg_step(ScraperBuilder &b, const DslArgList &, std::string_view) {
+  (b.*Method)();
+}
+
+template <auto Method>
+void to_typed_step(ScraperBuilder &b, const DslArgList &args,
+                   std::string_view) {
+  std::optional<jsoncons::json> def;
+  if (const DslValue *dv = find_arg(args, 1, "default_val");
+      dv && !dv->is_null()) {
+    def = dsl_value_to_json(*dv);
   }
-  if (s == "Value.Attribute" || s == "Attribute" || s == "attr") {
-    return QueryAllStep::Type::Attribute;
-  }
-  if (s == "Value.ElementExists" || s == "ElementExists" || s == "exists") {
-    return QueryAllStep::Type::ElementExists;
-  }
-  if (s == "Value.AttributeExists" || s == "AttributeExists" ||
-      s == "attr_exists") {
-    return QueryAllStep::Type::AttributeExists;
-  }
-  if (s == "Value.Adjacent" || s == "Adjacent" || s == "adjacent") {
-    return QueryAllStep::Type::AdjacentText;
-  }
-  throw std::runtime_error("Unknown Value enum in DSL: " + s);
+  (b.*Method)(opt_str(args, 0, "key", ""), std::move(def), InsertOptions{});
+}
+
+template <auto Method>
+void parse_format_step(ScraperBuilder &b, const DslArgList &args,
+                       std::string_view) {
+  (b.*Method)(opt_str(args, 0, "objname", ""), opt_bool(args, 1, "strict", true),
+              InsertOptions{});
 }
 
 struct ParsedFindArgs {
@@ -542,33 +573,9 @@ get_method_registry() {
          b.ParseDuration(opt_str(args, 0, "key", ""),
                          opt_str(args, 1, "unit", "seconds"));
        }},
-      {"to_int",
-       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
-         std::optional<jsoncons::json> def;
-         if (const DslValue *dv = find_arg(args, 1, "default_val");
-             dv && !dv->is_null()) {
-           def = dsl_value_to_json(*dv);
-         }
-         b.ToInt(opt_str(args, 0, "key", ""), std::move(def));
-       }},
-      {"to_float",
-       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
-         std::optional<jsoncons::json> def;
-         if (const DslValue *dv = find_arg(args, 1, "default_val");
-             dv && !dv->is_null()) {
-           def = dsl_value_to_json(*dv);
-         }
-         b.ToFloat(opt_str(args, 0, "key", ""), std::move(def));
-       }},
-      {"to_bool",
-       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
-         std::optional<jsoncons::json> def;
-         if (const DslValue *dv = find_arg(args, 1, "default_val");
-             dv && !dv->is_null()) {
-           def = dsl_value_to_json(*dv);
-         }
-         b.ToBool(opt_str(args, 0, "key", ""), std::move(def));
-       }},
+      {"to_int", to_typed_step<&ScraperBuilder::ToInt>},
+      {"to_float", to_typed_step<&ScraperBuilder::ToFloat>},
+      {"to_bool", to_typed_step<&ScraperBuilder::ToBool>},
       {"cast_keys",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
          const auto &obj = require_arg(args, 0, "schema", name);
@@ -902,59 +909,26 @@ get_method_registry() {
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
          b.SkipIfExists(as_str(require_arg(args, 0, "selector", name)));
        }},
-      {"skip_if_empty",
-       [](ScraperBuilder &b, const DslArgList &, std::string_view) {
-         b.SkipIfEmpty();
-       }},
+      {"skip_if_empty", zero_arg_step<&ScraperBuilder::SkipIfEmpty>},
       {"abort_if_exists",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
          b.AbortIfExists(as_str(require_arg(args, 0, "selector", name)),
                          opt_str(args, 1, "key", ""),
                          opt_str(args, 2, "reason", ""));
        }},
-      {"unescape_html",
-       [](ScraperBuilder &b, const DslArgList &, std::string_view) {
-         b.UnescapeHtml();
-       }},
+      {"unescape_html", zero_arg_step<&ScraperBuilder::UnescapeHtml>},
       {"parse_srcset",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
          b.ParseSrcset(opt_str(args, 0, "mode", "largest"));
        }},
-      {"css_url",
-       [](ScraperBuilder &b, const DslArgList &, std::string_view) {
-         b.CssUrl();
-       }},
-      {"decode_cf_email",
-       [](ScraperBuilder &b, const DslArgList &, std::string_view) {
-         b.DecodeCfEmail();
-       }},
-      {"rot13",
-       [](ScraperBuilder &b, const DslArgList &, std::string_view) {
-         b.Rot13();
-       }},
-      {"reverse_text",
-       [](ScraperBuilder &b, const DslArgList &, std::string_view) {
-         b.ReverseText();
-       }},
-      {"visible_text",
-       [](ScraperBuilder &b, const DslArgList &, std::string_view) {
-         b.VisibleText();
-       }},
-      {"parse_devalue",
-       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
-         b.ParseDevalue(opt_str(args, 0, "objname", ""),
-                        opt_bool(args, 1, "strict", true));
-       }},
-      {"parse_rsc",
-       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
-         b.ParseRsc(opt_str(args, 0, "objname", ""),
-                    opt_bool(args, 1, "strict", true));
-       }},
-      {"parse_m3u8",
-       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
-         b.ParseM3u8(opt_str(args, 0, "objname", ""),
-                     opt_bool(args, 1, "strict", true));
-       }},
+      {"css_url", zero_arg_step<&ScraperBuilder::CssUrl>},
+      {"decode_cf_email", zero_arg_step<&ScraperBuilder::DecodeCfEmail>},
+      {"rot13", zero_arg_step<&ScraperBuilder::Rot13>},
+      {"reverse_text", zero_arg_step<&ScraperBuilder::ReverseText>},
+      {"visible_text", zero_arg_step<&ScraperBuilder::VisibleText>},
+      {"parse_devalue", parse_format_step<&ScraperBuilder::ParseDevalue>},
+      {"parse_rsc", parse_format_step<&ScraperBuilder::ParseRsc>},
+      {"parse_m3u8", parse_format_step<&ScraperBuilder::ParseM3u8>},
 #ifdef XSEL_USE_AES
       {"decrypt_aes128",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {

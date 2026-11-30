@@ -34,7 +34,8 @@ namespace xsel::python {
     return py::float_(val.as<double>());
   }
   if (val.is_string()) {
-    return py::str(val.as<std::string>());
+    const auto sv = val.as_string_view();
+    return py::str(sv.data(), sv.size());
   }
   if (val.is_array()) {
     py::list list;
@@ -46,8 +47,8 @@ namespace xsel::python {
   if (val.is_object()) {
     py::dict dict;
     for (const auto &kv : val.object_range()) {
-      dict[py::str(std::string(kv.key()))] =
-          json_to_python(kv.value(), depth + 1);
+      const auto k = kv.key();
+      dict[py::str(k.data(), k.size())] = json_to_python(kv.value(), depth + 1);
     }
     return dict;
   }
@@ -90,8 +91,11 @@ namespace xsel::python {
   }
   if (py::isinstance<py::dict>(obj)) {
     jsoncons::json out = jsoncons::json::object();
-    for (const auto &item : obj.cast<py::dict>()) {
-      out.insert_or_assign(py::str(item.first).cast<std::string>(),
+    for (const auto &item : py::reinterpret_borrow<py::dict>(obj)) {
+      std::string key = py::isinstance<py::str>(item.first)
+                            ? item.first.cast<std::string>()
+                            : py::str(item.first).cast<std::string>();
+      out.insert_or_assign(std::move(key),
                            python_to_json(item.second, depth + 1));
     }
     return out;

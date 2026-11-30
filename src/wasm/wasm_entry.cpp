@@ -11,41 +11,30 @@
 
 namespace {
 
-std::string format_json(const jsoncons::json &doc, bool compact) {
-  if (compact) {
-    std::string out;
-    doc.dump(out);
-    return out;
-  }
-  std::ostringstream oss;
-  oss << jsoncons::pretty_print(doc);
-  return oss.str();
+std::string dump_envelope(jsoncons::json &res, bool ok, double elapsed_ms) {
+  res.insert_or_assign("ok", ok);
+  res.insert_or_assign("elapsedMs", elapsed_ms);
+  std::string dumped;
+  res.dump(dumped);
+  return dumped;
 }
 
 std::string make_envelope(bool ok, const std::string &output,
                           const std::string &error, double elapsed_ms) {
   jsoncons::json res = jsoncons::json::object();
-  res.insert_or_assign("ok", ok);
   res.insert_or_assign("output", output);
   res.insert_or_assign("error", error);
-  res.insert_or_assign("elapsedMs", elapsed_ms);
-  std::string dumped;
-  res.dump(dumped);
-  return dumped;
+  return dump_envelope(res, ok, elapsed_ms);
 }
 
 std::string make_cli_envelope(bool ok, const std::string &stdout_str,
                               const std::string &stderr_str, int exit_code,
                               double elapsed_ms) {
   jsoncons::json res = jsoncons::json::object();
-  res.insert_or_assign("ok", ok);
   res.insert_or_assign("stdout", stdout_str);
   res.insert_or_assign("stderr", stderr_str);
   res.insert_or_assign("exitCode", exit_code);
-  res.insert_or_assign("elapsedMs", elapsed_ms);
-  std::string dumped;
-  res.dump(dumped);
-  return dumped;
+  return dump_envelope(res, ok, elapsed_ms);
 }
 
 double elapsed_since(std::chrono::steady_clock::time_point start) {
@@ -129,7 +118,7 @@ std::string run_dsl(const std::string &html, const std::string &dsl,
     auto scrapers = parser.parse(dsl);
     const jsoncons::json out =
         xsel::cli::run_dsl_scrapers(scrapers, scraper_name, html);
-    return make_envelope(true, format_json(out, compact), "",
+    return make_envelope(true, xsel::cli::format_json(out, compact), "",
                          elapsed_since(start));
   } catch (const std::exception &e) {
     return make_envelope(false, "", e.what(), elapsed_since(start));
@@ -144,10 +133,9 @@ std::string run_selector(const std::string &html, const std::string &selector,
     if (selector.empty()) {
       throw std::runtime_error("CSS selector cannot be empty.");
     }
-    scraper::ScraperBuilder builder;
-    builder.Select(selector, "matches").Text().Squish().Set("text");
+    auto builder = xsel::cli::make_quick_selector_builder(selector);
     const jsoncons::json out = builder.scrape_from_string(html);
-    return make_envelope(true, format_json(out, compact), "",
+    return make_envelope(true, xsel::cli::format_json(out, compact), "",
                          elapsed_since(start));
   } catch (const std::exception &e) {
     return make_envelope(false, "", e.what(), elapsed_since(start));
@@ -229,18 +217,17 @@ std::string run_cli(const std::string &command_line, const std::string &html,
             : html;
 
     if (!selector.empty()) {
-      scraper::ScraperBuilder builder;
-      builder.Select(selector, "matches").Text().Squish().Set("text");
+      auto builder = xsel::cli::make_quick_selector_builder(selector);
       const jsoncons::json out = builder.scrape_from_string(effective_html);
-      return make_cli_envelope(true, format_json(out, compact), "", 0,
-                               elapsed_since(start));
+      return make_cli_envelope(true, xsel::cli::format_json(out, compact), "",
+                               0, elapsed_since(start));
     }
 
     scraper::dsl::DslParser parser;
     auto scrapers = parser.parse(dsl);
     const jsoncons::json out =
         xsel::cli::run_dsl_scrapers(scrapers, scraper_name, effective_html);
-    return make_cli_envelope(true, format_json(out, compact), "", 0,
+    return make_cli_envelope(true, xsel::cli::format_json(out, compact), "", 0,
                              elapsed_since(start));
   } catch (const std::exception &e) {
     return make_cli_envelope(false, "", std::string("Error: ") + e.what(), 1,

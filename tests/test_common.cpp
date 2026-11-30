@@ -614,3 +614,38 @@ TEST_CASE("string_utils, utf, hex_utils, and number_parse additional edge cases"
   REQUIRE(parse_double(long_num, d));
   CHECK(d == 1.0);
 }
+
+TEST_CASE("Slice 1 TDD: is_ascii_ws, percent_decode, reverse_utf8, and json object ordering",
+          "[common][slice1][tdd]") {
+  using namespace xsel::common;
+
+  CHECK(is_ascii_ws(' '));
+  CHECK(is_ascii_ws('\t'));
+  CHECK(is_ascii_ws('\n'));
+  CHECK(is_ascii_ws('\r'));
+  CHECK(is_ascii_ws('\f'));
+  CHECK(is_ascii_ws('\v'));
+  CHECK_FALSE(is_ascii_ws('a'));
+  CHECK_FALSE(is_ascii_ws('\0'));
+
+  CHECK(percent_decode("", false).empty());
+  CHECK(percent_decode("hello%20world+1%2B2%ZZ%2", false) ==
+        "hello world+1+2%ZZ%2");
+  CHECK(percent_decode("hello+world%21", true) == "hello world!");
+  CHECK(percent_decode("%C3%A9", false) == "\xC3\xA9");
+
+  CHECK(reverse_utf8("").empty());
+  CHECK(reverse_utf8("x") == "x");
+  CHECK(reverse_utf8("a\xF0\x9F\x98\x80z") == "z\xF0\x9F\x98\x80" "a");
+  // Stray continuation byte after valid 2-byte sequence
+  CHECK(reverse_utf8("\xC3\xA9\x80") == "\x80\xC3\xA9");
+  // Truncated 3-byte sequence at EOF
+  CHECK(reverse_utf8("a\xE2\x82") == "\xE2\x82" "a");
+
+  const jsoncons::json j1 = jsoncons::json::parse(R"({"b":{"y":2,"x":1},"a":[3,4]})");
+  const jsoncons::json j2 = jsoncons::json::parse(R"({"a":[3,4],"b":{"x":1,"y":2}})");
+  CHECK(canonical_json_key(j1) == canonical_json_key(j2));
+  CHECK(compare_json(j1, j2) == 0);
+  const jsoncons::json j3 = jsoncons::json::parse(R"({"a":[3,4],"b":{"x":1,"y":3}})");
+  CHECK(compare_json(j1, j3) < 0);
+}

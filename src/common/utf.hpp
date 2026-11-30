@@ -268,17 +268,27 @@ static inline void dump_string(const char *str, size_t len, std::ostream &out) {
 namespace xsel::common {
 
 /// Appends a Unicode codepoint encoded as UTF-8 to `out`.
-/// Rejects UTF-16 surrogates (U+D800..U+DFFF) and out-of-range codepoints
-/// (> U+10FFFF) by emitting the UTF-8 replacement character U+FFFD.
-inline void append_utf8_codepoint(std::string &out, uint32_t cp) {
+/// Returns false for UTF-16 surrogates (U+D800..U+DFFF) or > U+10FFFF.
+[[nodiscard]] inline bool try_append_utf8_codepoint(std::string &out,
+                                                    uint32_t cp) {
   if (cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
-    out.append("\xEF\xBF\xBD", 3);
-    return;
+    return false;
   }
   char buf[4];
   size_t len = 0;
-  if (utf8_encode(static_cast<int32_t>(cp), buf, &len) == 0) {
-    out.append(buf, len);
+  if (utf8_encode(static_cast<int32_t>(cp), buf, &len) != 0) {
+    return false;
+  }
+  out.append(buf, len);
+  return true;
+}
+
+/// Appends a Unicode codepoint encoded as UTF-8 to `out`.
+/// Rejects UTF-16 surrogates (U+D800..U+DFFF) and out-of-range codepoints
+/// (> U+10FFFF) by emitting the UTF-8 replacement character U+FFFD.
+inline void append_utf8_codepoint(std::string &out, uint32_t cp) {
+  if (!try_append_utf8_codepoint(out, cp)) {
+    out.append("\xEF\xBF\xBD", 3);
   }
 }
 

@@ -332,3 +332,23 @@ TEST_CASE("merge_into const overloads, insert_into_json on null/array/scalar, an
   CHECK(scraper::has_no_common_key(jsoncons::json::array(),
                                    jsoncons::json::object()));
 }
+
+TEST_CASE("Slice 2 TDD: merge_into empty other, nested merge_item_at_path, and @key/@value",
+          "[merge][slice2][tdd]") {
+  jsoncons::json dest = jsoncons::json::parse(R"({"x": 1})");
+  const jsoncons::json empty_obj = jsoncons::json::object();
+  scraper::merge_into(dest, empty_obj);
+  CHECK(dest == jsoncons::json::parse(R"({"x": 1})"));
+
+  scraper::merge_item_at_path(dest, {"a", "b", "c"},
+                              jsoncons::json::parse(R"({"k": 42})"));
+  CHECK(dest["a"]["b"]["c"]["k"].as<int>() == 42);
+
+  jsoncons::json kv_obj =
+      jsoncons::json::parse(R"({"@key": "price", "@value": 99, "keep": true})");
+  scraper::preprocess_key_value(kv_obj);
+  CHECK(kv_obj["price"].as<int>() == 99);
+  CHECK(kv_obj["keep"].as<bool>() == true);
+  CHECK_FALSE(kv_obj.contains("@key"));
+  CHECK_FALSE(kv_obj.contains("@value"));
+}

@@ -5,26 +5,31 @@
 
 namespace scraper {
 
+namespace {
+
+std::vector<std::shared_ptr<Extractor>>
+clone_extractors(const std::vector<std::shared_ptr<Extractor>> &src) {
+  std::vector<std::shared_ptr<Extractor>> out;
+  out.reserve(src.size());
+  for (const auto &ext : src) {
+    out.push_back(ext ? std::make_shared<Extractor>(*ext) : nullptr);
+  }
+  return out;
+}
+
+} // namespace
+
 Scraper::Scraper(const Scraper &other)
-    : finalize_steps_(other.finalize_steps_), error_policy_(other.error_policy_),
+    : extractors_(clone_extractors(other.extractors_)),
+      finalize_steps_(other.finalize_steps_), error_policy_(other.error_policy_),
       errors_(other.errors_), in_block_(other.in_block_),
       last_metrics_(other.last_metrics_), strict_js_(other.strict_js_),
       max_scan_bytes_(other.max_scan_bytes_),
-      max_digger_tokens_(other.max_digger_tokens_) {
-  extractors_.reserve(other.extractors_.size());
-  for (const auto &ext : other.extractors_) {
-    extractors_.push_back(ext ? std::make_shared<Extractor>(*ext) : nullptr);
-  }
-}
+      max_digger_tokens_(other.max_digger_tokens_) {}
 
 Scraper &Scraper::operator=(const Scraper &other) {
   if (this != &other) {
-    std::vector<std::shared_ptr<Extractor>> cloned;
-    cloned.reserve(other.extractors_.size());
-    for (const auto &ext : other.extractors_) {
-      cloned.push_back(ext ? std::make_shared<Extractor>(*ext) : nullptr);
-    }
-    extractors_ = std::move(cloned);
+    extractors_ = clone_extractors(other.extractors_);
     finalize_steps_ = other.finalize_steps_;
     error_policy_ = other.error_policy_;
     errors_ = other.errors_;
@@ -123,24 +128,8 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
       try {
         step->apply(root_node, empty_vals, data, ctx);
       } catch (const std::exception &e) {
-        if (local_opts.metrics != nullptr) {
-          ++local_opts.metrics->step_errors;
-        }
-        if (local_opts.error_policy == ErrorPolicy::ThrowOnError) {
-          throw;
-        }
-        std::string msg;
-        if (!error_prefix.empty()) {
-          msg = "[" + std::string(error_prefix) + "] ";
-        }
-        msg += "Extractor error (finalize): " + std::string(e.what());
-        if (local_opts.error_policy == ErrorPolicy::CollectErrors) {
-          if (local_opts.errors != nullptr) {
-            local_opts.errors->push_back(std::move(msg));
-          }
-        } else {
-          error_stream << msg << '\n';
-        }
+        handle_step_error(e, error_prefix, "finalize", error_stream,
+                          local_opts);
         empty_vals.clear();
       }
       if (ctx.abort_scraper) {

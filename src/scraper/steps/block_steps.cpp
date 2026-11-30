@@ -427,10 +427,16 @@ void ParseStep::apply(Node, std::vector<std::string> &values,
   }
 
   std::string combined;
+  size_t total_len = values.size() > 0 ? values.size() - 1 : 0;
+  for (const auto &v : values) {
+    total_len += v.size();
+  }
+  combined.reserve(total_len);
   for (size_t i = 0; i < values.size(); ++i) {
-    if (i > 0)
+    if (i > 0) {
       combined.push_back('\n');
-    combined += values[i];
+    }
+    combined.append(values[i]);
   }
   values.clear();
 

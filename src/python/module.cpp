@@ -83,26 +83,82 @@ scraper::QueryAllStep::Type py_parse_value_type(const py::object &obj) {
     return obj.cast<scraper::QueryAllStep::Type>();
   }
   const std::string s = obj.cast<std::string>();
-  if (s == "Value.Text" || s == "Text" || s == "text") {
-    return scraper::QueryAllStep::Type::Text;
-  }
-  if (s == "Value.OwnText" || s == "OwnText" || s == "own_text") {
-    return scraper::QueryAllStep::Type::OwnText;
-  }
-  if (s == "Value.Attribute" || s == "Attribute" || s == "attr") {
-    return scraper::QueryAllStep::Type::Attribute;
-  }
-  if (s == "Value.ElementExists" || s == "ElementExists" || s == "exists") {
-    return scraper::QueryAllStep::Type::ElementExists;
-  }
-  if (s == "Value.AttributeExists" || s == "AttributeExists" ||
-      s == "attr_exists") {
-    return scraper::QueryAllStep::Type::AttributeExists;
-  }
-  if (s == "Value.Adjacent" || s == "Adjacent" || s == "adjacent") {
-    return scraper::QueryAllStep::Type::AdjacentText;
+  static constexpr std::array<
+      std::pair<std::string_view, scraper::QueryAllStep::Type>, 18>
+      kMap = {{
+          {"Value.Text", scraper::QueryAllStep::Type::Text},
+          {"Text", scraper::QueryAllStep::Type::Text},
+          {"text", scraper::QueryAllStep::Type::Text},
+          {"Value.OwnText", scraper::QueryAllStep::Type::OwnText},
+          {"OwnText", scraper::QueryAllStep::Type::OwnText},
+          {"own_text", scraper::QueryAllStep::Type::OwnText},
+          {"Value.Attribute", scraper::QueryAllStep::Type::Attribute},
+          {"Attribute", scraper::QueryAllStep::Type::Attribute},
+          {"attr", scraper::QueryAllStep::Type::Attribute},
+          {"Value.ElementExists", scraper::QueryAllStep::Type::ElementExists},
+          {"ElementExists", scraper::QueryAllStep::Type::ElementExists},
+          {"exists", scraper::QueryAllStep::Type::ElementExists},
+          {"Value.AttributeExists", scraper::QueryAllStep::Type::AttributeExists},
+          {"AttributeExists", scraper::QueryAllStep::Type::AttributeExists},
+          {"attr_exists", scraper::QueryAllStep::Type::AttributeExists},
+          {"Value.Adjacent", scraper::QueryAllStep::Type::AdjacentText},
+          {"Adjacent", scraper::QueryAllStep::Type::AdjacentText},
+          {"adjacent", scraper::QueryAllStep::Type::AdjacentText},
+      }};
+  for (const auto &[name, val] : kMap) {
+    if (s == name) {
+      return val;
+    }
   }
   throw std::runtime_error("Unknown Value type: " + s);
+}
+
+template <bool IsAll>
+ScraperPy &py_apply_find(ScraperPy &self, const std::string &sel,
+                         const py::object &type_obj, const py::object &attr,
+                         bool squish, bool required) {
+  std::vector<std::string> attrs = py_attr_list(attr);
+  const scraper::QueryAllStep::Type type =
+      !type_obj.is_none()
+          ? py_parse_value_type(type_obj)
+          : (attrs.empty() ? scraper::QueryAllStep::Type::Text
+                           : scraper::QueryAllStep::Type::Attribute);
+  if constexpr (IsAll) {
+    return self.FindAll(sel, type, std::move(attrs), squish, required);
+  } else {
+    return self.Find(sel, type, std::move(attrs), squish, required);
+  }
+}
+
+std::optional<jsoncons::json> py_optional_json(const py::object &obj) {
+  if (obj.is_none()) {
+    return std::nullopt;
+  }
+  return xsel::python::python_to_json(obj);
+}
+
+xsel::query::JsonParseOptions make_json_parse_options(bool allow_comments,
+                                                      bool allow_trailing_comma,
+                                                      bool allow_inf_and_nan,
+                                                      bool lossless_number,
+                                                      int max_nesting_depth) {
+  xsel::query::JsonParseOptions opts;
+  opts.allow_comments = allow_comments;
+  opts.allow_trailing_comma = allow_trailing_comma;
+  opts.allow_inf_and_nan = allow_inf_and_nan;
+  opts.lossless_number = lossless_number;
+  opts.max_nesting_depth = max_nesting_depth;
+  return opts;
+}
+
+xsel::query::CsvOptions make_csv_options(bool assume_header,
+                                         const std::string &delimiter,
+                                         bool trim) {
+  xsel::query::CsvOptions opts;
+  opts.assume_header = assume_header;
+  opts.delimiter = delimiter.empty() ? ',' : delimiter[0];
+  opts.trim = trim;
+  return opts;
 }
 
 ScraperPy &py_apply_extract_fields(ScraperPy &self, const py::dict &spec,
@@ -338,42 +394,14 @@ PYBIND11_MODULE(_scraperpy, m) {
             return self.AttrFallback(py_str_or_list(attr_name));
           },
           py::arg("attr_name"), py::return_value_policy::reference_internal)
-      .def(
-          "find_all",
-          [](ScraperPy &self, const std::string &sel,
-             const py::object &type_obj, const py::object &attr, bool squish,
-             bool required) -> ScraperPy & {
-            std::vector<std::string> attrs = py_attr_list(attr);
-            const bool has_type = !type_obj.is_none();
-            scraper::QueryAllStep::Type type =
-                has_type ? py_parse_value_type(type_obj)
-                         : (attrs.empty()
-                                ? scraper::QueryAllStep::Type::Text
-                                : scraper::QueryAllStep::Type::Attribute);
-            return self.FindAll(sel, type, std::move(attrs), squish, required);
-          },
-          py::arg("sel"), py::arg("type") = py::none(),
-          py::arg("attr") = py::str(""), py::arg("squish") = false,
-          py::arg("required") = false,
-          py::return_value_policy::reference_internal)
-      .def(
-          "find",
-          [](ScraperPy &self, const std::string &sel,
-             const py::object &type_obj, const py::object &attr, bool squish,
-             bool required) -> ScraperPy & {
-            std::vector<std::string> attrs = py_attr_list(attr);
-            const bool has_type = !type_obj.is_none();
-            scraper::QueryAllStep::Type type =
-                has_type ? py_parse_value_type(type_obj)
-                         : (attrs.empty()
-                                ? scraper::QueryAllStep::Type::Text
-                                : scraper::QueryAllStep::Type::Attribute);
-            return self.Find(sel, type, std::move(attrs), squish, required);
-          },
-          py::arg("sel"), py::arg("type") = py::none(),
-          py::arg("attr") = py::str(""), py::arg("squish") = true,
-          py::arg("required") = false,
-          py::return_value_policy::reference_internal)
+      .def("find_all", &py_apply_find<true>, py::arg("sel"),
+           py::arg("type") = py::none(), py::arg("attr") = py::str(""),
+           py::arg("squish") = false, py::arg("required") = false,
+           py::return_value_policy::reference_internal)
+      .def("find", &py_apply_find<false>, py::arg("sel"),
+           py::arg("type") = py::none(), py::arg("attr") = py::str(""),
+           py::arg("squish") = true, py::arg("required") = false,
+           py::return_value_policy::reference_internal)
       .def("extract_fields", &py_apply_extract_fields, py::arg("spec"),
            py::arg("allow_empty") = false,
            py::return_value_policy::reference_internal)
@@ -554,14 +582,12 @@ PYBIND11_MODULE(_scraperpy, m) {
              bool allow_trailing_comma, bool allow_inf_and_nan,
              bool lossless_number, int max_nesting_depth, bool strict,
              bool lenient) -> ScraperPy & {
-            xsel::query::JsonParseOptions opts;
-            opts.allow_comments = allow_comments;
-            opts.allow_trailing_comma = allow_trailing_comma;
-            opts.allow_inf_and_nan = allow_inf_and_nan;
-            opts.lossless_number = lossless_number;
-            opts.max_nesting_depth = max_nesting_depth;
-            return self.JsonParse(objname, opts, strict,
-                                  scraper::InsertOptions{}, lenient);
+            return self.JsonParse(
+                objname,
+                make_json_parse_options(allow_comments, allow_trailing_comma,
+                                        allow_inf_and_nan, lossless_number,
+                                        max_nesting_depth),
+                strict, scraper::InsertOptions{}, lenient);
           },
           py::arg("objname") = "", py::arg("allow_comments") = false,
           py::arg("allow_trailing_comma") = false,
@@ -578,11 +604,9 @@ PYBIND11_MODULE(_scraperpy, m) {
           [](ScraperPy &self, const std::string &objname, bool assume_header,
              const std::string &delimiter, bool trim,
              bool strict) -> ScraperPy & {
-            xsel::query::CsvOptions opts;
-            opts.assume_header = assume_header;
-            opts.delimiter = delimiter.empty() ? ',' : delimiter[0];
-            opts.trim = trim;
-            return self.CsvParse(objname, opts, strict);
+            return self.CsvParse(
+                objname, make_csv_options(assume_header, delimiter, trim),
+                strict);
           },
           py::arg("objname") = "", py::arg("assume_header") = true,
           py::arg("delimiter") = ",", py::arg("trim") = true,
@@ -591,11 +615,8 @@ PYBIND11_MODULE(_scraperpy, m) {
           "csv_dump",
           [](ScraperPy &self, bool assume_header, const std::string &delimiter,
              bool trim, const std::string &source_key) -> ScraperPy & {
-            xsel::query::CsvOptions opts;
-            opts.assume_header = assume_header;
-            opts.delimiter = delimiter.empty() ? ',' : delimiter[0];
-            opts.trim = trim;
-            return self.CsvDump(opts, source_key);
+            return self.CsvDump(
+                make_csv_options(assume_header, delimiter, trim), source_key);
           },
           py::arg("assume_header") = true, py::arg("delimiter") = ",",
           py::arg("trim") = true, py::arg("source_key") = "",
@@ -622,47 +643,36 @@ PYBIND11_MODULE(_scraperpy, m) {
       .def(
           "to_int",
           [](ScraperPy &self, const std::string &key,
-             py::object default_val) -> ScraperPy & {
-            std::optional<jsoncons::json> def;
-            if (!default_val.is_none()) {
-              def = xsel::python::python_to_json(default_val);
-            }
-            return self.ToInt(key, std::move(def));
+             const py::object &default_val) -> ScraperPy & {
+            return self.ToInt(key, py_optional_json(default_val));
           },
           py::arg("key") = "", py::arg("default_val") = py::none(),
           py::return_value_policy::reference_internal)
       .def(
           "to_float",
           [](ScraperPy &self, const std::string &key,
-             py::object default_val) -> ScraperPy & {
-            std::optional<jsoncons::json> def;
-            if (!default_val.is_none()) {
-              def = xsel::python::python_to_json(default_val);
-            }
-            return self.ToFloat(key, std::move(def));
+             const py::object &default_val) -> ScraperPy & {
+            return self.ToFloat(key, py_optional_json(default_val));
           },
           py::arg("key") = "", py::arg("default_val") = py::none(),
           py::return_value_policy::reference_internal)
       .def(
           "to_bool",
           [](ScraperPy &self, const std::string &key,
-             py::object default_val) -> ScraperPy & {
-            std::optional<jsoncons::json> def;
-            if (!default_val.is_none()) {
-              def = xsel::python::python_to_json(default_val);
-            }
-            return self.ToBool(key, std::move(def));
+             const py::object &default_val) -> ScraperPy & {
+            return self.ToBool(key, py_optional_json(default_val));
           },
           py::arg("key") = "", py::arg("default_val") = py::none(),
           py::return_value_policy::reference_internal)
       .def(
           "cast_keys",
-          [](ScraperPy &self,
-             const std::unordered_map<std::string, std::string> &schema)
-              -> ScraperPy & {
+          [](ScraperPy &self, const py::dict &schema) -> ScraperPy & {
             absl::flat_hash_map<std::string, scraper::ValueType> typed;
-            for (const auto &[k, v] : schema) {
-              typed.emplace(k, scraper::parse_value_type_name(v));
+            typed.reserve(schema.size());
+            for (const auto &item : schema) {
+              typed.emplace(item.first.cast<std::string>(),
+                            scraper::parse_value_type_name(
+                                item.second.cast<std::string>()));
             }
             return self.CastKeys(std::move(typed));
           },
@@ -843,11 +853,14 @@ PYBIND11_MODULE(_scraperpy, m) {
           py::return_value_policy::reference_internal)
       .def(
           "map_values",
-          [](ScraperPy &self,
-             const std::unordered_map<std::string, std::string> &mapping,
+          [](ScraperPy &self, const py::dict &mapping,
              std::optional<std::string> default_val) -> ScraperPy & {
-            absl::flat_hash_map<std::string, std::string> map(mapping.begin(),
-                                                              mapping.end());
+            absl::flat_hash_map<std::string, std::string> map;
+            map.reserve(mapping.size());
+            for (const auto &item : mapping) {
+              map.emplace(item.first.cast<std::string>(),
+                          item.second.cast<std::string>());
+            }
             return self.MapValues(std::move(map), std::move(default_val));
           },
           py::arg("mapping"), py::arg("default_val") = std::nullopt,
@@ -927,14 +940,10 @@ PYBIND11_MODULE(_scraperpy, m) {
           return xsel::python::json_to_python(
               digger::parse_object(text, simplify));
         }
-        xsel::query::JsonParseOptions opts;
-        opts.allow_comments = allow_comments;
-        opts.allow_trailing_comma = allow_trailing_comma;
-        opts.allow_inf_and_nan = allow_inf_and_nan;
-        opts.lossless_number = lossless_number;
-        opts.max_nesting_depth = max_nesting_depth;
-        return xsel::python::json_to_python(
-            xsel::query::parse_json(text, opts));
+        return xsel::python::json_to_python(xsel::query::parse_json(
+            text, make_json_parse_options(allow_comments, allow_trailing_comma,
+                                          allow_inf_and_nan, lossless_number,
+                                          max_nesting_depth)));
       },
       py::arg("text"), py::arg("allow_comments") = false,
       py::arg("allow_trailing_comma") = false,

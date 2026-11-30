@@ -1335,3 +1335,42 @@ TEST_CASE("DSL js_block, js_blocks, and parse_js strict argument",
       (void)msc.scrape_from_string("<script>var none = 1;</script>"),
       std::runtime_error);
 }
+
+TEST_CASE("Slice 5 TDD: DslValue formatting, Lexer slicing, brace subchains, and zero-arg steps",
+          "[dsl][slice5][tdd]") {
+  // DslValue formatting
+  CHECK(scraper::dsl::DslValue(3.5).to_string() == "3.5");
+  CHECK(scraper::dsl::as_str(scraper::dsl::DslValue(2.25)) == "2.25");
+  CHECK(scraper::dsl::as_str(scraper::dsl::DslValue(42)) == "42");
+  CHECK(scraper::dsl::as_str(scraper::dsl::DslValue(true)) == "true");
+  CHECK(scraper::dsl::as_str(scraper::dsl::DslValue()) == "null");
+
+  // Lexer number & identifier slicing
+  scraper::dsl::Lexer lex("-12.5e+2 Value.OwnText let true null");
+  const auto t1 = lex.next_token();
+  CHECK(t1.type == scraper::dsl::Token::Type::FLOAT);
+  CHECK(t1.value == "-12.5e+2");
+  const auto t2 = lex.next_token();
+  CHECK(t2.type == scraper::dsl::Token::Type::IDENTIFIER);
+  CHECK(t2.value == "Value.OwnText");
+  CHECK(lex.next_token().type == scraper::dsl::Token::Type::LET);
+  CHECK(lex.next_token().type == scraper::dsl::Token::Type::BOOL);
+  CHECK(lex.next_token().type == scraper::dsl::Token::Type::NULL_LIT);
+
+  // Brace subchains & string interpolation & zero-arg steps
+  scraper::dsl::DslParser parser;
+  auto s = parser.parse(R"(
+    let tag = "h1";
+    pipe clean { trim() | lower() };
+    s = Scraper()
+      | $("${tag}") {
+          when_exists(".sub") { find(".sub") -> "sub" }
+          | unless_exists(".nope") { text() | use(clean) -> "title" }
+        }
+      | finalize { flatten() };
+  )");
+  const auto out = s.at("s").scrape_from_string(
+      "<h1>  HELLO  <span class='sub'>world</span></h1>");
+  CHECK(out["title"].as<std::string>() == "hello  world");
+  CHECK(out["sub"].as<std::string>() == "world");
+}

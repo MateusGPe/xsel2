@@ -1,27 +1,29 @@
 #pragma once
 
+#include "common/hex_utils.hpp"
 #include "common/utf.hpp"
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <utility>
-#include <vector>
 
 namespace xsel::common {
+
+/// Returns true for ASCII whitespace characters.
+[[nodiscard]] constexpr bool is_ascii_ws(char ch) noexcept {
+  const unsigned char c = static_cast<unsigned char>(ch);
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' ||
+         c == '\v';
+}
 
 /// Trims leading and trailing ASCII whitespace, returning a view.
 [[nodiscard]] constexpr std::string_view
 trim_ws_sv(std::string_view sv) noexcept {
-  auto is_ws = [](unsigned char c) constexpr noexcept {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' ||
-           c == '\v';
-  };
-  while (!sv.empty() && is_ws(static_cast<unsigned char>(sv.front()))) {
+  while (!sv.empty() && is_ascii_ws(sv.front())) {
     sv.remove_prefix(1);
   }
-  while (!sv.empty() && is_ws(static_cast<unsigned char>(sv.back()))) {
+  while (!sv.empty() && is_ascii_ws(sv.back())) {
     sv.remove_suffix(1);
   }
   return sv;
@@ -37,47 +39,70 @@ trim_ws_sv(std::string_view sv) noexcept {
   if (v.size() <= 1) {
     return std::string(v);
   }
-  std::vector<std::pair<size_t, size_t>> spans;
-  spans.reserve(v.size());
-  size_t i = 0;
-  while (i < v.size()) {
-    const unsigned char b = static_cast<unsigned char>(v[i]);
-    size_t len = 1;
-    if ((b & 0x80) == 0) {
-      len = 1;
-    } else if ((b & 0xE0) == 0xC0) {
-      len = 2;
-    } else if ((b & 0xF0) == 0xE0) {
-      len = 3;
-    } else if ((b & 0xF8) == 0xF0) {
-      len = 4;
-    }
-    if (i + len > v.size()) {
-      len = v.size() - i;
-    }
-    spans.emplace_back(i, len);
-    i += len;
-  }
   std::string out;
   out.reserve(v.size());
-  for (auto it = spans.rbegin(); it != spans.rend(); ++it) {
-    out.append(v, it->first, it->second);
+  size_t end = v.size();
+  while (end > 0) {
+    size_t start = end - 1;
+    // Scan left over up to 3 UTF-8 continuation bytes (10xxxxxx).
+    size_t cont = 0;
+    while (start > 0 && cont < 3 &&
+           (static_cast<unsigned char>(v[start]) & 0xC0u) == 0x80u) {
+      --start;
+      ++cont;
+    }
+    const unsigned char lead = static_cast<unsigned char>(v[start]);
+    size_t expected = 1;
+    if ((lead & 0xE0u) == 0xC0u) {
+      expected = 2;
+    } else if ((lead & 0xF0u) == 0xE0u) {
+      expected = 3;
+    } else if ((lead & 0xF8u) == 0xF0u) {
+      expected = 4;
+    }
+    const size_t span_len = end - start;
+    // Accept the multi-byte span if it matches the leader's expected length,
+    // or if it is a truncated sequence at the very end of `v`.
+    const bool valid_span =
+        (expected > 1) &&
+        (span_len == expected || (end == v.size() && span_len < expected));
+    if (!valid_span) {
+      start = end - 1;
+    }
+    out.append(v, start, end - start);
+    end = start;
   }
   return out;
 }
 
-/// Appends a Unicode codepoint as UTF-8 bytes using `utf8_encode`.
+/// Appends a Unicode codepoint as UTF-8 bytes, returning false if invalid.
 [[nodiscard]] inline bool append_utf8_codepoint(uint32_t cp, std::string &out) {
-  if (cp > 0x10FFFF) {
-    return false;
+  return try_append_utf8_codepoint(out, cp);
+}
+
+/// Decodes `%XX` percent-encoded sequences (and optionally `+` -> space).
+[[nodiscard]] inline std::string percent_decode(std::string_view input,
+                                                  bool plus_as_space = false) {
+  std::string out;
+  out.reserve(input.size());
+  for (size_t i = 0; i < input.size(); ++i) {
+    const char c = input[i];
+    if (plus_as_space && c == '+') {
+      out.push_back(' ');
+    } else if (c == '%' && i + 2 < input.size()) {
+      const int hi = hex_nibble(input[i + 1]);
+      const int lo = hex_nibble(input[i + 2]);
+      if (hi >= 0 && lo >= 0) {
+        out.push_back(static_cast<char>((hi << 4) | lo));
+        i += 2;
+        continue;
+      }
+      out.push_back(c);
+    } else {
+      out.push_back(c);
+    }
   }
-  char buf[4];
-  size_t len = 0;
-  if (utf8_encode(static_cast<int32_t>(cp), buf, &len) != 0) {
-    return false;
-  }
-  out.append(buf, len);
-  return true;
+  return out;
 }
 
 /// Strips C/JS-style `//` and `/* ... */` comments while preserving string
