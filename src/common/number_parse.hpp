@@ -6,8 +6,7 @@
 #include <string>
 #include <string_view>
 
-#if defined(__APPLE__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && \
-    __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 130300
+#if defined(__APPLE__)
 #define XSEL_USE_STRTOD_DOUBLE_FALLBACK 1
 #include <cerrno>
 #include <cstdlib>
@@ -20,7 +19,7 @@ namespace xsel::common {
 
 /// Parses a strict finite decimal/scientific `double` matching `std::from_chars`
 /// semantics (no leading whitespace, no leading `+`, no hex floats, full match).
-/// Uses `strtod_l` with the C locale on older macOS deployment targets where
+/// Uses `strtod_l` with the C locale on Apple platforms where
 /// `std::from_chars(..., double)` is unavailable in Apple libc++.
 [[nodiscard]] inline bool parse_double(std::string_view sv, double &out) noexcept {
   if (sv.empty()) {

@@ -20,6 +20,11 @@ export default defineConfig({
     }),
     starlight({
       title: 'xsel2',
+      logo: {
+        src: './src/assets/xsel2-logo.svg',
+        alt: 'xsel2',
+      },
+      favicon: '/favicon.svg',
       description:
         'Declarative, compiled HTML/XML & JSON extraction pipelines in C++20, Python, and WebAssembly.',
       expressiveCode: {

@@ -1,11 +1,6 @@
 name: Pack & Publish scraperpy
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
     inputs:
       publish_target:

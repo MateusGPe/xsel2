@@ -3,6 +3,8 @@ name: Deploy Docs & WASM Playground
 on:
   push:
     branches: [main]
+    paths:
+      - "docs-site/**"
   workflow_dispatch:
 
 permissions:

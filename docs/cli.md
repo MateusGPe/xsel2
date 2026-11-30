@@ -1,4 +1,12 @@
+<p>
+  <a href="../README.md">
+    <img src="./images/xsel2-logo.svg" alt="xsel2" width="40" align="left" />
+  </a>
+</p>
+
 # CLI Reference
+
+<br clear="left" />
 
 `xsel2` is a unified command-line HTML/XML scraping tool that supports single inputs, Unix `stdin` pipelines, and multi-threaded batch processing.
 

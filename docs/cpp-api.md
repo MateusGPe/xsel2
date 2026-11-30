@@ -1,4 +1,12 @@
+<p>
+  <a href="../README.md">
+    <img src="./images/xsel2-logo.svg" alt="xsel2" width="40" align="left" />
+  </a>
+</p>
+
 # C++20 API Guide
+
+<br clear="left" />
 
 `xsel2` is organized into four static CMake libraries that you can embed directly in C++20 applications.
 
