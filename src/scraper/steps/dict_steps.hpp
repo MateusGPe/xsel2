@@ -130,7 +130,7 @@ public:
 
 protected:
   [[nodiscard]] jsoncons::json
-  transform(const jsoncons::json &input) const override;
+  transform(const jsoncons::json &input, ExecutionContext &ctx) const override;
 
 private:
   std::string keys_key_;
@@ -190,7 +190,7 @@ public:
 
 protected:
   [[nodiscard]] jsoncons::json
-  transform(const jsoncons::json &input) const override;
+  transform(const jsoncons::json &input, ExecutionContext &ctx) const override;
 
 private:
   std::vector<Rule> rules_;

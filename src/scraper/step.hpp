@@ -23,6 +23,12 @@ struct ExecutionContext {
   bool strict_js = false;
   size_t max_scan_bytes = 0;
   size_t max_digger_tokens = 0;
+
+  void inc(size_t ExtractionMetrics::*field, size_t delta = 1) noexcept {
+    if (metrics != nullptr && field != nullptr) {
+      metrics->*field += delta;
+    }
+  }
 };
 
 /**
@@ -48,13 +54,27 @@ public:
  */
 class JsonTransformStep : public Step {
 public:
-  void apply(Node, std::vector<std::string> &, jsoncons::json &dict) final {
-    dict = transform(dict);
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) final {
+    ExecutionContext empty_ctx;
+    apply(node, values, dict, empty_ctx);
+  }
+
+  void apply(Node, std::vector<std::string> &, jsoncons::json &dict,
+             ExecutionContext &ctx) final {
+    dict = transform(dict, ctx);
   }
 
 protected:
   [[nodiscard]] virtual jsoncons::json
-  transform(const jsoncons::json &input) const = 0;
+  transform(const jsoncons::json &input) const {
+    return input;
+  }
+
+  [[nodiscard]] virtual jsoncons::json
+  transform(const jsoncons::json &input, ExecutionContext &) const {
+    return transform(input);
+  }
 };
 
 } // namespace scraper

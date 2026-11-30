@@ -65,11 +65,13 @@ void parse_and_store(std::vector<std::string> &values, jsoncons::json &dict,
 }
 
 const jsoncons::json &select_source_json(const jsoncons::json &dict,
-                                         const std::string &source_key) {
+                                         const std::string &source_key,
+                                         ExecutionContext &ctx) {
   if (source_key.empty()) {
     return dict;
   }
   if (!dict.is_object() || !dict.contains(source_key)) {
+    ctx.inc(&ExtractionMetrics::dict_key_misses);
     static const jsoncons::json kNull = jsoncons::json::null();
     return kNull;
   }
@@ -78,8 +80,9 @@ const jsoncons::json &select_source_json(const jsoncons::json &dict,
 
 template <typename DumpFn>
 void dump_from_dict(std::vector<std::string> &values, const jsoncons::json &dict,
-                    const std::string &source_key, DumpFn &&dump_fn) {
-  const auto &src = select_source_json(dict, source_key);
+                    const std::string &source_key, ExecutionContext &ctx,
+                    DumpFn &&dump_fn) {
+  const auto &src = select_source_json(dict, source_key, ctx);
   values.clear();
   values.push_back(dump_fn(src));
 }
@@ -107,11 +110,18 @@ void JsonParseStep::apply(Node, std::vector<std::string> &values,
       });
 }
 
-void JsonDumpStep::apply(Node, std::vector<std::string> &values,
+void JsonDumpStep::apply(Node node, std::vector<std::string> &values,
                          jsoncons::json &dict) {
-  dump_from_dict(values, dict, source_key_, [this](const jsoncons::json &src) {
-    return xsel::query::dump_json(src, pretty_, indent_);
-  });
+  ExecutionContext empty_ctx;
+  apply(node, values, dict, empty_ctx);
+}
+
+void JsonDumpStep::apply(Node, std::vector<std::string> &values,
+                         jsoncons::json &dict, ExecutionContext &ctx) {
+  dump_from_dict(values, dict, source_key_, ctx,
+                 [this](const jsoncons::json &src) {
+                   return xsel::query::dump_json(src, pretty_, indent_);
+                 });
 }
 
 void CsvParseStep::apply(Node node, std::vector<std::string> &values,
@@ -129,11 +139,18 @@ void CsvParseStep::apply(Node, std::vector<std::string> &values,
                   });
 }
 
-void CsvDumpStep::apply(Node, std::vector<std::string> &values,
+void CsvDumpStep::apply(Node node, std::vector<std::string> &values,
                         jsoncons::json &dict) {
-  dump_from_dict(values, dict, source_key_, [this](const jsoncons::json &src) {
-    return xsel::query::encode_csv(src, opts_);
-  });
+  ExecutionContext empty_ctx;
+  apply(node, values, dict, empty_ctx);
+}
+
+void CsvDumpStep::apply(Node, std::vector<std::string> &values,
+                        jsoncons::json &dict, ExecutionContext &ctx) {
+  dump_from_dict(values, dict, source_key_, ctx,
+                 [this](const jsoncons::json &src) {
+                   return xsel::query::encode_csv(src, opts_);
+                 });
 }
 
 jsoncons::json JsonSchemaStep::transform(const jsoncons::json &input) const {

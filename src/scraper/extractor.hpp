@@ -25,6 +25,22 @@ struct ExtractionOptions {
   bool strict_js = false;
   size_t max_scan_bytes = 0;
   size_t max_digger_tokens = 0;
+
+  [[nodiscard]] ExecutionContext make_context() const noexcept {
+    ExecutionContext ctx;
+    ctx.metrics = metrics;
+    ctx.strict_js = strict_js;
+    ctx.max_scan_bytes = max_scan_bytes;
+    ctx.max_digger_tokens = max_digger_tokens;
+    return ctx;
+  }
+
+  void inherit_from(const ExecutionContext &ctx) noexcept {
+    metrics = ctx.metrics;
+    strict_js = ctx.strict_js;
+    max_scan_bytes = ctx.max_scan_bytes;
+    max_digger_tokens = ctx.max_digger_tokens;
+  }
 };
 
 class Extractor {

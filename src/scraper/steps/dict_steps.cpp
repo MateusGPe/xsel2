@@ -285,9 +285,13 @@ JsonQueryStep::transform(const jsoncons::json &input) const {
   return xsel::query::evaluate(dialect_, input, expr_);
 }
 
-jsoncons::json ZipKeysStep::transform(const jsoncons::json &input) const {
+jsoncons::json ZipKeysStep::transform(const jsoncons::json &input,
+                                      ExecutionContext &ctx) const {
   if (!input.is_object() || !input.contains(keys_key_) ||
       !input.contains(values_key_)) {
+    if (input.is_object()) {
+      ctx.inc(&ExtractionMetrics::dict_key_misses);
+    }
     return input;
   }
   const auto &keys = input[keys_key_];
@@ -356,6 +360,7 @@ void RestoreValuesStep::apply(Node, std::vector<std::string> &values,
   if (it != ctx.slots.end()) {
     values = it->second;
   } else {
+    ctx.inc(&ExtractionMetrics::dict_key_misses);
     values.clear();
   }
 }
@@ -381,7 +386,8 @@ const jsoncons::json *resolve_dot_path(const jsoncons::json &root,
 } // namespace
 
 jsoncons::json
-CoalesceKeysStep::transform(const jsoncons::json &input) const {
+CoalesceKeysStep::transform(const jsoncons::json &input,
+                            ExecutionContext &ctx) const {
   if (!input.is_object()) {
     return input;
   }
@@ -403,6 +409,8 @@ CoalesceKeysStep::transform(const jsoncons::json &input) const {
     if (chosen) {
       insert_into_json(out, target, jsoncons::json(*chosen),
                        InsertOptions{InsertMode::Overwrite, false, true});
+    } else {
+      ctx.inc(&ExtractionMetrics::dict_key_misses);
     }
     if (drop_sources_) {
       for (const auto &src : sources) {

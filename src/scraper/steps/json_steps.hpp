@@ -39,6 +39,9 @@ public:
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
 
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict, ExecutionContext &ctx) override;
+
 private:
   bool pretty_;
   int indent_;
@@ -74,6 +77,9 @@ public:
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict, ExecutionContext &ctx) override;
 
 private:
   xsel::query::CsvOptions opts_;
