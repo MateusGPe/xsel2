@@ -3118,3 +3118,114 @@ TEST_CASE("Untested steps & modes: ParseStep, JsonQueryStep, CsvDumpStep, BlockP
     CHECK(dest["out"].as<std::string>() == "recovered");
   }
 }
+
+TEST_CASE("Slice 4 TDD: TableStep, UrlPartStep, RegexFindAllStep, RdfaStep scoping, MicroformatsStep rels, ParseSrcsetStep, ParseRscStep",
+          "[steps][slice4][tdd]") {
+  // 1. TableStep with colspan + key="" (values output)
+  {
+    Document doc;
+    doc.parseMemory("<table><tr><th>First Name</th><th>Role</th></tr>"
+                    "<tr><td colspan='2'>Admin</td></tr></table>");
+    auto root = *doc.Find("table")[0];
+    std::vector<std::string> vals;
+    jsoncons::json dict = jsoncons::json::object();
+    scraper::TableStep("", true, true).apply(root, vals, dict);
+    REQUIRE(vals.size() == 1);
+    const auto parsed = jsoncons::json::parse(vals[0]);
+    CHECK(parsed[0]["first_name"].as<std::string>() == "Admin");
+    CHECK(parsed[0]["role"].as<std::string>().empty());
+  }
+
+  // 2. UrlPartStep case-insensitive + invalid part
+  {
+    jsoncons::json d = jsoncons::json::object();
+    std::vector<std::string> v = {"https://example.com/a/b?x=1#top"};
+    scraper::UrlPartStep("HOST").apply(dummy_node(), v, d);
+    CHECK(v == std::vector<std::string>{"example.com"});
+    CHECK_THROWS_AS(scraper::UrlPartStep("bogus"), std::runtime_error);
+  }
+
+  // 3. QueryParamsStep percent decoding with + and %20
+  {
+    jsoncons::json d = jsoncons::json::object();
+    std::vector<std::string> v = {"https://ex.com/?q=hello+world%21"};
+    scraper::QueryParamsStep({{"q", "query"}}).apply(dummy_node(), v, d);
+    CHECK(d["query"].as<std::string>() == "hello world!");
+  }
+
+  // 4. RegexFindAllStep group_index 0, -1, 1
+  {
+    jsoncons::json d = jsoncons::json::object();
+    std::vector<std::string> v0 = {"a1 b2"};
+    scraper::RegexFindAllStep(R"(([a-z])(\d))", 0).apply(dummy_node(), v0, d);
+    CHECK(v0 == std::vector<std::string>{"a1", "a", "1", "b2", "b", "2"});
+
+    std::vector<std::string> vneg = {"a1 b2"};
+    scraper::RegexFindAllStep(R"(([a-z])(\d))", -1).apply(dummy_node(), vneg, d);
+    CHECK(vneg == std::vector<std::string>{"a", "1", "b", "2"});
+
+    std::vector<std::string> v1 = {"a1 b2"};
+    scraper::RegexFindAllStep(R"(([a-z])(\d))", 1).apply(dummy_node(), v1, d);
+    CHECK(v1 == std::vector<std::string>{"a", "b"});
+  }
+
+  // 5. RdfaStep nested vocab/prefix scoping restores parent scope on siblings
+  {
+    Document doc;
+    doc.parseMemory(R"(
+      <div vocab="http://schema.org/" typeof="Person">
+        <div vocab="http://xmlns.com/foaf/0.1/" typeof="Agent">
+          <span property="nick">ada</span>
+        </div>
+        <span property="name">Ada</span>
+      </div>
+    )");
+    auto root = *doc.Find("div")[0];
+    std::vector<std::string> v;
+    jsoncons::json d = jsoncons::json::object();
+    scraper::RdfaStep("rdfa", false, "", {}, "spec").apply(root, v, d);
+    REQUIRE(d["rdfa"].is_array());
+    REQUIRE(d["rdfa"].size() == 2);
+    CHECK(d["rdfa"][0]["http://xmlns.com/foaf/0.1/nick"].as<std::string>() ==
+          "ada");
+    CHECK(d["rdfa"][1]["http://schema.org/name"].as<std::string>() == "Ada");
+  }
+
+  // 6. MicroformatsStep rels deduplication
+  {
+    Document doc;
+    doc.parseMemory(R"(
+      <div>
+        <a rel="me noopener me" href="https://ex.com/a">A</a>
+        <a rel="me" href="https://ex.com/a">A2</a>
+      </div>
+    )");
+    auto root = *doc.Find("div")[0];
+    std::vector<std::string> v;
+    jsoncons::json d = jsoncons::json::object();
+    scraper::MicroformatsStep("mf", "https://ex.com/", {}, "spec")
+        .apply(root, v, d);
+    REQUIRE(d["mf"]["rels"]["me"].size() == 1);
+    CHECK(d["mf"]["rels"]["me"][0].as<std::string>() == "https://ex.com/a");
+  }
+
+  // 7. ParseSrcsetStep descriptors
+  {
+    jsoncons::json d = jsoncons::json::object();
+    std::vector<std::string> v_all = {"a.jpg 1x, b.jpg 2.5x"};
+    scraper::ParseSrcsetStep("all").apply(dummy_node(), v_all, d);
+    CHECK(v_all == std::vector<std::string>{"a.jpg", "b.jpg"});
+
+    std::vector<std::string> v_best = {"a.jpg 1x, b.jpg 2.5x"};
+    scraper::ParseSrcsetStep("largest").apply(dummy_node(), v_best, d);
+    CHECK(v_best == std::vector<std::string>{"b.jpg"});
+  }
+
+  // 8. ParseRscStep $ref resolution
+  {
+    jsoncons::json d = jsoncons::json::object();
+    std::vector<std::string> v = {"1:{\"name\":\"Alice\"}\n0:{\"user\":\"$1\"}\n"};
+    scraper::ParseRscStep("rsc").apply(dummy_node(), v, d);
+    CHECK(d["rsc"]["0"]["user"]["name"].as<std::string>() == "Alice");
+  }
+}

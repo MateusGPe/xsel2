@@ -54,20 +54,24 @@ void canonical_json_key_into(const jsoncons::json &val, int depth,
                              std::string &out) {
   check_json_depth(depth, "canonical_json_key");
   if (val.is_object()) {
-    std::vector<std::string_view> keys;
-    keys.reserve(val.size());
+    using Entry = std::pair<std::string_view, const jsoncons::json *>;
+    std::vector<Entry> entries;
+    entries.reserve(val.size());
     for (const auto &kv : val.object_range()) {
-      keys.push_back(kv.key());
+      entries.emplace_back(kv.key(), &kv.value());
     }
-    std::sort(keys.begin(), keys.end());
+    std::sort(entries.begin(), entries.end(),
+              [](const Entry &lhs, const Entry &rhs) {
+                return lhs.first < rhs.first;
+              });
     out.push_back('{');
-    for (size_t i = 0; i < keys.size(); ++i) {
+    for (size_t i = 0; i < entries.size(); ++i) {
       if (i > 0) {
         out.push_back(',');
       }
-      append_json_escaped_string(out, keys[i]);
+      append_json_escaped_string(out, entries[i].first);
       out.push_back(':');
-      canonical_json_key_into(val.at(keys[i]), depth + 1, out);
+      canonical_json_key_into(*entries[i].second, depth + 1, out);
     }
     out.push_back('}');
     return;
@@ -269,36 +273,39 @@ int compare_json(const jsoncons::json &a, const jsoncons::json &b, int depth) {
     return (a.size() < b.size()) ? -1 : (a.size() > b.size() ? 1 : 0);
   }
   case 5: {
-    std::vector<std::string_view> keys_a;
-    keys_a.reserve(a.size());
-    for (const auto &kv : a.object_range()) {
-      keys_a.push_back(kv.key());
-    }
-    std::vector<std::string_view> keys_b;
-    keys_b.reserve(b.size());
-    for (const auto &kv : b.object_range()) {
-      keys_b.push_back(kv.key());
-    }
-    std::sort(keys_a.begin(), keys_a.end());
-    std::sort(keys_b.begin(), keys_b.end());
+    using Entry = std::pair<std::string_view, const jsoncons::json *>;
+    auto collect_sorted = [](const jsoncons::json &obj) {
+      std::vector<Entry> entries;
+      entries.reserve(obj.size());
+      for (const auto &kv : obj.object_range()) {
+        entries.emplace_back(kv.key(), &kv.value());
+      }
+      std::sort(entries.begin(), entries.end(),
+                [](const Entry &lhs, const Entry &rhs) {
+                  return lhs.first < rhs.first;
+                });
+      return entries;
+    };
+    const auto entries_a = collect_sorted(a);
+    const auto entries_b = collect_sorted(b);
 
-    const size_t min_keys = std::min(keys_a.size(), keys_b.size());
+    const size_t min_keys = std::min(entries_a.size(), entries_b.size());
     for (size_t i = 0; i < min_keys; ++i) {
-      if (keys_a[i] < keys_b[i]) {
+      if (entries_a[i].first < entries_b[i].first) {
         return -1;
       }
-      if (keys_a[i] > keys_b[i]) {
+      if (entries_a[i].first > entries_b[i].first) {
         return 1;
       }
       const int val_cmp =
-          compare_json(a.at(keys_a[i]), b.at(keys_b[i]), depth + 1);
+          compare_json(*entries_a[i].second, *entries_b[i].second, depth + 1);
       if (val_cmp != 0) {
         return val_cmp;
       }
     }
-    return (keys_a.size() < keys_b.size())
+    return (entries_a.size() < entries_b.size())
                ? -1
-               : (keys_a.size() > keys_b.size() ? 1 : 0);
+               : (entries_a.size() > entries_b.size() ? 1 : 0);
   }
   default: {
     const std::string sa = json_to_string(a);

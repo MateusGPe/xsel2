@@ -55,8 +55,9 @@ void validate_schema_keywords(const jsoncons::json &schema) {
   if (!schema.is_object()) {
     return;
   }
-  if (schema.contains("type")) {
-    const auto &t = schema["type"];
+  const auto end_it = schema.object_range().end();
+  if (auto it = schema.find("type"); it != end_it) {
+    const auto &t = it->value();
     if (t.is_string()) {
       if (!is_valid_json_schema_type_name(t.as_string_view())) {
         throw std::runtime_error("JSON Schema error: invalid 'type' value");
@@ -73,20 +74,22 @@ void validate_schema_keywords(const jsoncons::json &schema) {
     }
   }
   for (const char *map_kw : {"properties", "$defs", "definitions"}) {
-    if (schema.contains(map_kw) && schema[map_kw].is_object()) {
-      for (const auto &kv : schema[map_kw].object_range()) {
+    if (auto it = schema.find(map_kw);
+        it != end_it && it->value().is_object()) {
+      for (const auto &kv : it->value().object_range()) {
         validate_schema_keywords(kv.value());
       }
     }
   }
   for (const char *sub_kw : {"items", "additionalProperties", "not"}) {
-    if (schema.contains(sub_kw)) {
-      validate_schema_keywords(schema[sub_kw]);
+    if (auto it = schema.find(sub_kw); it != end_it) {
+      validate_schema_keywords(it->value());
     }
   }
   for (const char *arr_kw : {"allOf", "anyOf", "oneOf"}) {
-    if (schema.contains(arr_kw) && schema[arr_kw].is_array()) {
-      for (const auto &elem : schema[arr_kw].array_range()) {
+    if (auto it = schema.find(arr_kw);
+        it != end_it && it->value().is_array()) {
+      for (const auto &elem : it->value().array_range()) {
         validate_schema_keywords(elem);
       }
     }

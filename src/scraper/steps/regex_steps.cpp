@@ -106,37 +106,50 @@ RegexExtractStep::RegexExtractStep(std::string_view pattern, int group_index,
   validate_regex(regex_, "regex_extract", pattern_str_);
 }
 
+namespace {
+
+void append_regex_groups(const re2::StringPiece *groups, size_t nsubmatch,
+                         int group_index, bool skip_empty_in_multi,
+                         std::vector<std::string> &out) {
+  if (group_index <= 0) {
+    size_t start_group = 0;
+    if (group_index < 0) {
+      start_group = static_cast<size_t>(-static_cast<int64_t>(group_index));
+      if (start_group == 0) {
+        start_group = 1;
+      }
+    }
+    for (size_t i = start_group; i < nsubmatch; ++i) {
+      if (groups[i].data() != nullptr &&
+          (!skip_empty_in_multi || !groups[i].empty())) {
+        out.emplace_back(groups[i].data(), groups[i].size());
+      }
+    }
+  } else {
+    const size_t idx = static_cast<size_t>(group_index);
+    if (idx < nsubmatch && groups[idx].data() != nullptr) {
+      out.emplace_back(groups[idx].data(), groups[idx].size());
+    } else if (!skip_empty_in_multi || idx < nsubmatch) {
+      out.emplace_back();
+    }
+  }
+}
+
+} // namespace
+
 void RegexExtractStep::apply(Node, std::vector<std::string> &values,
                              jsoncons::json &) {
   const int num_groups = regex_.NumberOfCapturingGroups();
   const int nsubmatch = num_groups + 1;
   std::vector<re2::StringPiece> match(static_cast<size_t>(nsubmatch));
   std::vector<std::string> new_values;
+  new_values.reserve(values.size());
 
   for (const auto &value : values) {
     if (regex_.Match(value, 0, value.size(), re2::RE2::UNANCHORED, match.data(),
                      nsubmatch)) {
-      if (group_index_ <= 0) {
-        size_t start_group = 0;
-        if (group_index_ < 0) {
-          start_group = static_cast<size_t>(-static_cast<int64_t>(group_index_));
-          if (start_group == 0)
-            start_group = 1;
-        }
-        for (size_t i = start_group; i < static_cast<size_t>(nsubmatch); ++i) {
-          if (match[i].data() != nullptr) {
-            new_values.emplace_back(match[i]);
-          }
-        }
-      } else {
-        const size_t idx = static_cast<size_t>(group_index_);
-        if (idx < static_cast<size_t>(nsubmatch) &&
-            match[idx].data() != nullptr) {
-          new_values.emplace_back(match[idx]);
-        } else {
-          new_values.emplace_back("");
-        }
-      }
+      append_regex_groups(match.data(), static_cast<size_t>(nsubmatch),
+                          group_index_, false, new_values);
     } else if (group_index_ >= 0) {
       new_values.emplace_back("");
     }
@@ -305,28 +318,8 @@ void RegexFindAllStep::apply(Node, std::vector<std::string> &values,
                         groups.data(), num_groups + 1)) {
         break;
       }
-      if (group_index_ == 0) {
-        for (int i = 0; i <= num_groups; ++i) {
-          if (groups[i].data() != nullptr && !groups[i].empty()) {
-            new_values.emplace_back(groups[i].data(), groups[i].size());
-          }
-        }
-      } else if (group_index_ < 0) {
-        const size_t start =
-            static_cast<size_t>(-static_cast<int64_t>(group_index_));
-        for (size_t i = start; i <= static_cast<size_t>(num_groups); ++i) {
-          if (groups[i].data() != nullptr && !groups[i].empty()) {
-            new_values.emplace_back(groups[i].data(), groups[i].size());
-          }
-        }
-      } else if (group_index_ <= num_groups) {
-        const auto &g = groups[static_cast<size_t>(group_index_)];
-        if (g.data() != nullptr) {
-          new_values.emplace_back(g.data(), g.size());
-        } else {
-          new_values.emplace_back();
-        }
-      }
+      append_regex_groups(groups.data(), static_cast<size_t>(num_groups) + 1,
+                          group_index_, true, new_values);
 
       const size_t match_start =
           static_cast<size_t>(groups[0].data() - input.data());

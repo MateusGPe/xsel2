@@ -293,10 +293,7 @@ ScraperTemplate build_template(const CliOptions &opts) {
   tpl.scraper_name = opts.scraper_name;
   if (!opts.selector.empty()) {
     tpl.use_selector = true;
-    tpl.selector_builder.Select(opts.selector, "matches")
-        .Text()
-        .Squish()
-        .Set("text");
+    tpl.selector_builder = xsel::cli::make_quick_selector_builder(opts.selector);
     configure_builder(tpl.selector_builder, opts);
     return tpl;
   }
@@ -328,8 +325,19 @@ size_t resolve_worker_count(int threads_arg, size_t num_files) {
   return std::min(requested, num_files);
 }
 
+jsoncons::json make_batch_row(BatchResult &r) {
+  jsoncons::json row = jsoncons::json::object();
+  row.insert_or_assign("file", std::move(r.file));
+  if (!r.error.empty()) {
+    row.insert_or_assign("error", std::move(r.error));
+  } else {
+    row.insert_or_assign("result", std::move(r.data));
+  }
+  return row;
+}
+
 int write_batch_results(const CliOptions &opts,
-                        const std::vector<BatchResult> &results) {
+                        std::vector<BatchResult> &results) {
   bool any_error = false;
   for (const auto &r : results) {
     if (!r.error.empty()) {
@@ -340,42 +348,33 @@ int write_batch_results(const CliOptions &opts,
 
   switch (opts.batch_format) {
   case BatchFormat::Ndjson: {
-    for (const auto &r : results) {
-      jsoncons::json row = jsoncons::json::object();
-      row.insert_or_assign("file", r.file);
-      if (!r.error.empty()) {
-        row.insert_or_assign("error", r.error);
-      } else {
-        row.insert_or_assign("result", r.data);
-      }
-      xsel::cli::print_json(row, true);
+    std::string out;
+    for (auto &r : results) {
+      jsoncons::json row = make_batch_row(r);
+      out.clear();
+      row.dump(out);
+      std::cout << out << '\n';
     }
     break;
   }
   case BatchFormat::JsonArray: {
     jsoncons::json arr = jsoncons::json::array();
-    for (const auto &r : results) {
-      jsoncons::json row = jsoncons::json::object();
-      row.insert_or_assign("file", r.file);
-      if (!r.error.empty()) {
-        row.insert_or_assign("error", r.error);
-      } else {
-        row.insert_or_assign("result", r.data);
-      }
-      arr.push_back(std::move(row));
+    arr.reserve(results.size());
+    for (auto &r : results) {
+      arr.push_back(make_batch_row(r));
     }
     xsel::cli::print_json(arr, opts.compact);
     break;
   }
   case BatchFormat::JsonObject: {
     jsoncons::json obj = jsoncons::json::object();
-    for (const auto &r : results) {
+    for (auto &r : results) {
       if (!r.error.empty()) {
         jsoncons::json err_obj = jsoncons::json::object();
-        err_obj.insert_or_assign("error", r.error);
-        obj.insert_or_assign(r.file, std::move(err_obj));
+        err_obj.insert_or_assign("error", std::move(r.error));
+        obj.insert_or_assign(std::move(r.file), std::move(err_obj));
       } else {
-        obj.insert_or_assign(r.file, r.data);
+        obj.insert_or_assign(std::move(r.file), std::move(r.data));
       }
     }
     xsel::cli::print_json(obj, opts.compact);
@@ -397,13 +396,7 @@ int write_batch_results(const CliOptions &opts,
         any_error = true;
         continue;
       }
-      if (opts.compact) {
-        std::string out;
-        r.data.dump(out);
-        ofs << out << '\n';
-      } else {
-        ofs << jsoncons::pretty_print(r.data) << '\n';
-      }
+      xsel::cli::write_json(ofs, r.data, opts.compact);
     }
     break;
   }
@@ -466,45 +459,47 @@ int run_batch(const CliOptions &opts, const ScraperTemplate &tpl) {
   return rc;
 }
 
-} // namespace
-
-int main(int argc, char *argv[]) {
+std::vector<std::string_view> collect_args(int argc, char *argv[],
+                                           std::vector<std::string> &storage) {
+  std::vector<std::string_view> args;
 #ifdef _WIN32
   SetConsoleOutputCP(CP_UTF8);
-  // On Windows, command line arguments in argv are encoded in ANSI / current ACP.
-  // Convert Unicode arguments from GetCommandLineW to UTF-8 std::string.
   int win_argc = 0;
   LPWSTR *win_argv = CommandLineToArgvW(GetCommandLineW(), &win_argc);
-  std::vector<std::string> utf8_args_storage;
-  std::vector<std::string_view> args;
   if (win_argv) {
-    utf8_args_storage.reserve(static_cast<size_t>(win_argc));
+    storage.reserve(static_cast<size_t>(win_argc));
     args.reserve(static_cast<size_t>(win_argc));
     for (int i = 0; i < win_argc; ++i) {
-      int len = WideCharToMultiByte(CP_UTF8, 0, win_argv[i], -1, nullptr, 0, nullptr, nullptr);
+      int len = WideCharToMultiByte(CP_UTF8, 0, win_argv[i], -1, nullptr, 0,
+                                    nullptr, nullptr);
       if (len > 1) {
         std::string s(static_cast<size_t>(len - 1), '\0');
-        WideCharToMultiByte(CP_UTF8, 0, win_argv[i], -1, s.data(), len, nullptr, nullptr);
-        utf8_args_storage.push_back(std::move(s));
+        WideCharToMultiByte(CP_UTF8, 0, win_argv[i], -1, s.data(), len, nullptr,
+                            nullptr);
+        storage.push_back(std::move(s));
       } else {
-        utf8_args_storage.emplace_back();
+        storage.emplace_back();
       }
-      args.emplace_back(utf8_args_storage.back());
+      args.emplace_back(storage.back());
     }
     LocalFree(win_argv);
-  } else {
-    args.reserve(static_cast<size_t>(argc));
-    for (int i = 0; i < argc; ++i) {
-      args.emplace_back(argv[i]);
-    }
+    return args;
   }
-#else
-  std::vector<std::string_view> args;
+#endif
+  (void)storage;
   args.reserve(static_cast<size_t>(argc));
   for (int i = 0; i < argc; ++i) {
     args.emplace_back(argv[i]);
   }
-#endif
+  return args;
+}
+
+} // namespace
+
+int main(int argc, char *argv[]) {
+  std::vector<std::string> utf8_args_storage;
+  const std::vector<std::string_view> args =
+      collect_args(argc, argv, utf8_args_storage);
 
   if (args.size() < 2) {
     print_usage();

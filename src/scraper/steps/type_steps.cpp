@@ -3,6 +3,7 @@
 #include "common/number_parse.hpp"
 #include "digger/scalar_parser.hpp"
 #include <absl/strings/ascii.h>
+#include <absl/strings/match.h>
 #include <absl/time/clock.h>
 #include <absl/time/time.h>
 #include <array>
@@ -78,23 +79,25 @@ void write_typed_values_to_dict(jsoncons::json &dict, std::string_view key,
 } // namespace
 
 ValueType parse_value_type_name(std::string_view type_name) {
-  const std::string lower = absl::AsciiStrToLower(type_name);
-  if (lower == "string" || lower == "str") {
-    return ValueType::String;
+  static constexpr std::array<std::pair<std::string_view, ValueType>, 10>
+      kTypes = {{
+          {"string", ValueType::String},
+          {"str", ValueType::String},
+          {"int", ValueType::Int},
+          {"integer", ValueType::Int},
+          {"float", ValueType::Float},
+          {"double", ValueType::Float},
+          {"number", ValueType::Number},
+          {"num", ValueType::Number},
+          {"bool", ValueType::Bool},
+          {"boolean", ValueType::Bool},
+      }};
+  for (const auto &[name, val] : kTypes) {
+    if (absl::EqualsIgnoreCase(type_name, name)) {
+      return val;
+    }
   }
-  if (lower == "int" || lower == "integer") {
-    return ValueType::Int;
-  }
-  if (lower == "float" || lower == "double") {
-    return ValueType::Float;
-  }
-  if (lower == "number" || lower == "num") {
-    return ValueType::Number;
-  }
-  if (lower == "bool" || lower == "boolean") {
-    return ValueType::Bool;
-  }
-  if (lower == "auto") {
+  if (absl::EqualsIgnoreCase(type_name, "auto")) {
     return ValueType::Auto;
   }
   throw std::runtime_error("Unknown ValueType: " + std::string(type_name));
@@ -694,19 +697,26 @@ std::optional<double> parse_duration_seconds(std::string_view raw) {
 ParseDurationStep::ParseDurationStep(std::string_view key,
                                      std::string_view unit, InsertOptions opts)
     : key_(key), opts_(opts) {
-  const std::string lower = absl::AsciiStrToLower(unit);
-  if (lower == "seconds" || lower == "sec" || lower == "s") {
-    unit_ = Unit::Seconds;
-  } else if (lower == "ms" || lower == "millisecond" ||
-             lower == "milliseconds") {
-    unit_ = Unit::Milliseconds;
-  } else if (lower == "minutes" || lower == "min" || lower == "m") {
-    unit_ = Unit::Minutes;
-  } else {
-    throw std::invalid_argument(
-        "parse_duration: unknown unit '" + std::string(unit) +
-        "' (expected 'seconds', 'ms', or 'minutes')");
+  static constexpr std::array<std::pair<std::string_view, Unit>, 9> kUnits = {{
+      {"seconds", Unit::Seconds},
+      {"sec", Unit::Seconds},
+      {"s", Unit::Seconds},
+      {"ms", Unit::Milliseconds},
+      {"millisecond", Unit::Milliseconds},
+      {"milliseconds", Unit::Milliseconds},
+      {"minutes", Unit::Minutes},
+      {"min", Unit::Minutes},
+      {"m", Unit::Minutes},
+  }};
+  for (const auto &[name, val] : kUnits) {
+    if (absl::EqualsIgnoreCase(unit, name)) {
+      unit_ = val;
+      return;
+    }
   }
+  throw std::invalid_argument(
+      "parse_duration: unknown unit '" + std::string(unit) +
+      "' (expected 'seconds', 'ms', or 'minutes')");
 }
 
 void ParseDurationStep::apply(Node, std::vector<std::string> &values,

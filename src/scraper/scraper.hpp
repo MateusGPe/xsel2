@@ -123,17 +123,9 @@ protected:
 template <typename Derived> class ScraperBuilderBase : public Scraper {
 public:
   Derived &Select(std::string_view selector, std::string_view key = "") {
-    if (selector.empty()) {
-      extractors_.push_back(std::make_shared<Extractor>(nullptr, key));
-    } else {
-      SelectorPtr sel_ptr = SelectorParser::Create(std::string(selector));
-      if (!sel_ptr) {
-        throw std::runtime_error("Failed to parse CSS selector: " +
-                                 std::string(selector));
-      }
-      extractors_.push_back(
-          std::make_shared<Extractor>(std::move(sel_ptr), key));
-    }
+    SelectorPtr sel_ptr =
+        parse_selector_or_throw(selector, "Failed to parse CSS selector: ");
+    extractors_.push_back(std::make_shared<Extractor>(std::move(sel_ptr), key));
     return self();
   }
 
@@ -866,14 +858,8 @@ public:
 
   Derived &Each(std::string_view selector, std::string_view key,
                 std::vector<std::shared_ptr<Step>> steps) {
-    SelectorPtr sel_ptr;
-    if (!selector.empty()) {
-      sel_ptr = SelectorParser::Create(std::string(selector));
-      if (!sel_ptr) {
-        throw std::runtime_error("each: failed to parse CSS selector: " +
-                                 std::string(selector));
-      }
-    }
+    SelectorPtr sel_ptr =
+        parse_selector_or_throw(selector, "each: failed to parse CSS selector: ");
     auto ext = std::make_shared<Extractor>(std::move(sel_ptr), key);
     for (auto &step : steps) {
       ext->append_step(std::move(step));
@@ -949,6 +935,22 @@ public:
   }
 
 private:
+  static SelectorPtr parse_selector_or_throw(std::string_view selector,
+                                             std::string_view err_prefix) {
+    if (selector.empty()) {
+      return nullptr;
+    }
+    SelectorPtr sel_ptr = SelectorParser::Create(std::string(selector));
+    if (!sel_ptr) {
+      std::string msg;
+      msg.reserve(err_prefix.size() + selector.size());
+      msg.append(err_prefix);
+      msg.append(selector);
+      throw std::runtime_error(std::move(msg));
+    }
+    return sel_ptr;
+  }
+
   Derived &self() { return static_cast<Derived &>(*this); }
 };
 

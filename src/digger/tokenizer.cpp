@@ -63,32 +63,41 @@ TokenParser::token_vector TokenParser::parse(std::string_view source,
   return tokens;
 }
 
-void TokenParser::skip_whitespace_and_comments() noexcept {
-  while (pos_ < source_.size()) {
-    if (detail::is_space_char(source_[pos_])) {
-      ++pos_;
+namespace {
+
+size_t skip_ws_and_comments_from(std::string_view src, size_t pos) noexcept {
+  while (pos < src.size()) {
+    if (detail::is_space_char(src[pos])) {
+      ++pos;
       continue;
     }
-    if (pos_ + 1 < source_.size() && source_[pos_] == '/') {
-      if (source_[pos_ + 1] == '/') {
-        pos_ += 2;
-        while (pos_ < source_.size() && source_[pos_] != '\n') {
-          ++pos_;
+    if (pos + 1 < src.size() && src[pos] == '/') {
+      if (src[pos + 1] == '/') {
+        pos += 2;
+        while (pos < src.size() && src[pos] != '\n') {
+          ++pos;
         }
         continue;
       }
-      if (source_[pos_ + 1] == '*') {
-        pos_ += 2;
-        while (pos_ + 1 < source_.size() &&
-               !(source_[pos_] == '*' && source_[pos_ + 1] == '/')) {
-          ++pos_;
+      if (src[pos + 1] == '*') {
+        pos += 2;
+        while (pos + 1 < src.size() &&
+               !(src[pos] == '*' && src[pos + 1] == '/')) {
+          ++pos;
         }
-        pos_ = (pos_ + 1 < source_.size()) ? pos_ + 2 : source_.size();
+        pos = (pos + 1 < src.size()) ? pos + 2 : src.size();
         continue;
       }
     }
     break;
   }
+  return pos;
+}
+
+} // namespace
+
+void TokenParser::skip_whitespace_and_comments() noexcept {
+  pos_ = skip_ws_and_comments_from(source_, pos_);
 }
 
 void TokenParser::emit_single_char(char c, TokenType type, Token &out_token) {
@@ -307,38 +316,8 @@ bool TokenParser::handle_identifier_or_keyword(Token &out_token) {
   }
 
   // Preserve JS keywords used as unquoted object keys (e.g. `{ async: true }`).
-  auto next_non_ws_is_colon = [&]() -> bool {
-    size_t p = pos_;
-    while (p < source_.size()) {
-      const char ch = source_[p];
-      if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
-        ++p;
-        continue;
-      }
-      if (ch == '/' && p + 1 < source_.size()) {
-        if (source_[p + 1] == '/') {
-          p += 2;
-          while (p < source_.size() && source_[p] != '\n') {
-            ++p;
-          }
-          continue;
-        }
-        if (source_[p + 1] == '*') {
-          p += 2;
-          while (p + 1 < source_.size() &&
-                 !(source_[p] == '*' && source_[p + 1] == '/')) {
-            ++p;
-          }
-          p = (p + 1 < source_.size()) ? p + 2 : source_.size();
-          continue;
-        }
-      }
-      return ch == ':';
-    }
-    return false;
-  };
-
-  if (!next_non_ws_is_colon()) {
+  const size_t next_pos = skip_ws_and_comments_from(source_, pos_);
+  if (next_pos >= source_.size() || source_[next_pos] != ':') {
     static_assert(std::is_sorted(kKeywordActionMap.begin(),
                                  kKeywordActionMap.end(),
                                  [](const auto &a, const auto &b) {

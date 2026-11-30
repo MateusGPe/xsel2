@@ -35,11 +35,12 @@ std::string DslParser::interpolate_string(const std::string &raw) const {
       if (close == std::string::npos) {
         throw std::runtime_error("Unterminated '${...}' interpolation in DSL");
       }
-      const std::string var_name = raw.substr(i + 2, close - (i + 2));
+      const std::string_view var_name =
+          std::string_view(raw).substr(i + 2, close - (i + 2));
       const auto it = variables_.find(var_name);
       if (it == variables_.end()) {
         throw std::runtime_error("Undefined variable in string interpolation: " +
-                                 var_name);
+                                 std::string(var_name));
       }
       out += it->second.to_string();
       i = close;
@@ -254,6 +255,18 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       expect(Token::Type::RPAREN, "Expected ')' after group");
       continue;
     }
+    auto parse_brace_steps = [&](int sub_depth, std::string_view label) {
+      expect(Token::Type::LBRACE,
+             "Expected '{' after " + std::string(label));
+      ScraperBuilder sub;
+      sub.Select("");
+      sub.set_in_block(true);
+      parse_chain(sub, sub_depth, true, true);
+      expect(Token::Type::RBRACE,
+             "Expected '}' after " + std::string(label) + " block");
+      return sub.get_extractors().front()->steps();
+    };
+
     if (current_.type == Token::Type::DOLLAR) {
       advance_token();
       if (in_brace_block) {
@@ -267,13 +280,8 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
         } else {
           sel = as_str(parse_arg(depth + 1));
         }
-        expect(Token::Type::LBRACE, "Expected '{' after nested select");
-        ScraperBuilder sub;
-        sub.Select("");
-        sub.set_in_block(true);
-        parse_chain(sub, depth + 1, true, true);
-        expect(Token::Type::RBRACE, "Expected '}' after nested select block");
-        builder.Each(sel, key, sub.get_extractors().front()->steps());
+        auto steps = parse_brace_steps(depth + 1, "nested select");
+        builder.Each(sel, key, std::move(steps));
         continue;
       }
       if (current_.type == Token::Type::LPAREN) {
@@ -335,13 +343,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
 
     if (method == "tee" || method == "branch") {
       validate_args_consumed(args, method);
-      expect(Token::Type::LBRACE, "Expected '{' after tee/branch");
-      ScraperBuilder sub;
-      sub.Select("");
-      sub.set_in_block(true);
-      parse_chain(sub, depth + 1, true, true);
-      expect(Token::Type::RBRACE, "Expected '}' after tee/branch block");
-      builder.Tee(sub.get_extractors().front()->steps());
+      builder.Tee(parse_brace_steps(depth + 1, "tee/branch"));
       continue;
     }
 
@@ -350,13 +352,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
           as_str(require_arg(args, 0, "selector", method));
       const std::string key = opt_str(args, 1, "key", "");
       validate_args_consumed(args, method);
-      expect(Token::Type::LBRACE, "Expected '{' after each(...)");
-      ScraperBuilder sub;
-      sub.Select("");
-      sub.set_in_block(true);
-      parse_chain(sub, depth + 1, true, true);
-      expect(Token::Type::RBRACE, "Expected '}' after each block");
-      builder.Each(sel, key, sub.get_extractors().front()->steps());
+      builder.Each(sel, key, parse_brace_steps(depth + 1, "each"));
       continue;
     }
 
@@ -364,13 +360,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       const std::string sel =
           as_str(require_arg(args, 0, "selector", method));
       validate_args_consumed(args, method);
-      expect(Token::Type::LBRACE, "Expected '{' after " + method);
-      ScraperBuilder sub;
-      sub.Select("");
-      sub.set_in_block(true);
-      parse_chain(sub, depth + 1, true, true);
-      expect(Token::Type::RBRACE, "Expected '}' after " + method + " block");
-      builder.WhenExists(sel, sub.get_extractors().front()->steps(),
+      builder.WhenExists(sel, parse_brace_steps(depth + 1, method),
                          method == "unless_exists");
       continue;
     }
@@ -385,26 +375,14 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
         flags = as_str(*fv);
       }
       validate_args_consumed(args, method);
-      expect(Token::Type::LBRACE, "Expected '{' after when_match");
-      ScraperBuilder sub;
-      sub.Select("");
-      sub.set_in_block(true);
-      parse_chain(sub, depth + 1, true, true);
-      expect(Token::Type::RBRACE, "Expected '}' after when_match block");
-      builder.WhenMatch(pat, sub.get_extractors().front()->steps(), negate,
-                        flags);
+      builder.WhenMatch(pat, parse_brace_steps(depth + 1, "when_match"),
+                        negate, flags);
       continue;
     }
 
     if (method == "finalize") {
       validate_args_consumed(args, method);
-      expect(Token::Type::LBRACE, "Expected '{' after finalize");
-      ScraperBuilder sub;
-      sub.Select("");
-      sub.set_in_block(true);
-      parse_chain(sub, depth + 1, true, true);
-      expect(Token::Type::RBRACE, "Expected '}' after finalize block");
-      builder.Finalize(sub.get_extractors().front()->steps());
+      builder.Finalize(parse_brace_steps(depth + 1, "finalize"));
       continue;
     }
 
@@ -413,13 +391,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
           as_str(require_arg(args, 0, "selector", method));
       const std::string key = opt_str(args, 1, "key", "");
       validate_args_consumed(args, method);
-      expect(Token::Type::LBRACE, "Expected '{' after nested select");
-      ScraperBuilder sub;
-      sub.Select("");
-      sub.set_in_block(true);
-      parse_chain(sub, depth + 1, true, true);
-      expect(Token::Type::RBRACE, "Expected '}' after nested select block");
-      builder.Each(sel, key, sub.get_extractors().front()->steps());
+      builder.Each(sel, key, parse_brace_steps(depth + 1, "nested select"));
       continue;
     }
 
@@ -575,13 +547,19 @@ DslParser::parse_file(const std::string &filepath) {
     throw std::runtime_error("Failed to open DSL file (path is a directory): " +
                              filepath);
   }
-  std::ifstream file(filepath);
+  std::ifstream file(filepath, std::ios::binary | std::ios::ate);
   if (!file.is_open()) {
     throw std::runtime_error("Failed to open DSL file: " + filepath);
   }
-  std::ostringstream ss;
-  ss << file.rdbuf();
-  return parse(ss.str());
+  const auto sz = file.tellg();
+  std::string content;
+  if (sz > 0) {
+    content.resize(static_cast<size_t>(sz));
+    file.seekg(0, std::ios::beg);
+    file.read(content.data(), sz);
+    content.resize(static_cast<size_t>(file.gcount()));
+  }
+  return parse(content);
 }
 
 } // namespace scraper::dsl

@@ -1,10 +1,12 @@
 #pragma once
 
 #include "common/number_parse.hpp"
+#include "common/string_utils.hpp"
 #include "digger/token.hpp"
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <jsoncons/json.hpp>
 #include <string>
 #include <string_view>
@@ -14,8 +16,7 @@ namespace digger {
 namespace detail {
 
 [[nodiscard]] inline constexpr bool is_space_char(char c) noexcept {
-  const auto uc = static_cast<unsigned char>(c);
-  return uc == ' ' || (uc >= '\t' && uc <= '\r');
+  return xsel::common::is_ascii_ws(c);
 }
 
 [[nodiscard]] inline std::string normalize_whitespace(std::string_view input) {
@@ -78,16 +79,32 @@ namespace detail {
   }
 
   // Normalize leading-dot floats like ".5" or "-.5" for std::from_chars.
-  std::string normalized;
+  char stack_buf[64];
+  std::string heap_buf;
   std::string_view float_sv = text;
   if (text.front() == '.') {
-    normalized = "0";
-    normalized.append(text);
-    float_sv = normalized;
+    if (text.size() + 1 <= sizeof(stack_buf)) {
+      stack_buf[0] = '0';
+      std::memcpy(stack_buf + 1, text.data(), text.size());
+      float_sv = std::string_view(stack_buf, text.size() + 1);
+    } else {
+      heap_buf.reserve(text.size() + 1);
+      heap_buf.push_back('0');
+      heap_buf.append(text);
+      float_sv = heap_buf;
+    }
   } else if (text.size() >= 2 && text[0] == '-' && text[1] == '.') {
-    normalized = "-0";
-    normalized.append(text.substr(1));
-    float_sv = normalized;
+    if (text.size() + 1 <= sizeof(stack_buf)) {
+      stack_buf[0] = '-';
+      stack_buf[1] = '0';
+      std::memcpy(stack_buf + 2, text.data() + 1, text.size() - 1);
+      float_sv = std::string_view(stack_buf, text.size() + 1);
+    } else {
+      heap_buf.reserve(text.size() + 1);
+      heap_buf.append("-0");
+      heap_buf.append(text.substr(1));
+      float_sv = heap_buf;
+    }
   }
 
   double dval = 0.0;

@@ -422,3 +422,16 @@ TEST_CASE("digger ParseDiagnostics and token cap") {
     CHECK(out.is_null());
   }
 }
+
+TEST_CASE("Slice 2 TDD: keyword-as-key comment/ws lookahead and leading-dot floats",
+          "[digger][slice2][tdd]") {
+  jsoncons::json out = jsoncons::json::null();
+  digger::parse_object_into(
+      "{ async /* c */ \v : true, a: .5, b: -.25, c: .125 }", out,
+      digger::ParseOptions{false, 0}, nullptr);
+  REQUIRE(out.is_object());
+  CHECK(out["async"].as<bool>() == true);
+  CHECK(out["a"].as<double>() == Catch::Approx(0.5));
+  CHECK(out["b"].as<double>() == Catch::Approx(-0.25));
+  CHECK(out["c"].as<double>() == Catch::Approx(0.125));
+}

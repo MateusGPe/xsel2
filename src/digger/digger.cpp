@@ -102,7 +102,7 @@ void handle_start(const Token &token, std::vector<BuildFrame> &frames,
   bump_overflow(overflow_depth, virtual_depth, diag);
 }
 
-void handle_scalar(const Token &token, BuildFrame &top) {
+void handle_scalar(Token &token, BuildFrame &top) {
   if (top.node.is_null()) {
     top.node = jsoncons::json::object();
     top.is_map = true;
@@ -111,7 +111,7 @@ void handle_scalar(const Token &token, BuildFrame &top) {
 
   if (top.is_map && top.node.is_object()) {
     if (top.expecting_key) {
-      top.pending_key = token.text;
+      top.pending_key = std::move(token.text);
       top.expecting_key = false;
     } else if (top.pending_key.has_value()) {
       std::string key =
@@ -146,7 +146,7 @@ void handle_operator(const Token &token, BuildFrame &top) {
   }
 }
 
-void build_json_from_tokens(const TokenParser::token_vector &tokens,
+void build_json_from_tokens(TokenParser::token_vector &tokens,
                             jsoncons::json &out, ParseDiagnostics *diag) {
   std::vector<BuildFrame> frames;
   frames.reserve(16);
@@ -156,7 +156,7 @@ void build_json_from_tokens(const TokenParser::token_vector &tokens,
   size_t virtual_depth = 1;
   size_t overflow_depth = 0;
 
-  for (const Token &token : tokens) {
+  for (Token &token : tokens) {
     if (frames.empty()) {
       break;
     }

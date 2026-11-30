@@ -782,3 +782,54 @@ TEST_CASE("Expanded telemetry: context propagation, selectors, xpath, dict misse
     CHECK(j["step_errors"].as<size_t>() == 2);
   }
 }
+
+TEST_CASE("Slice 3 TDD: Scraper copy semantics, finalize ErrorPolicy, and Each selector validation",
+          "[scraper][slice3][tdd]") {
+  // Copy constructor and copy assignment preserve extractors and config independently
+  scraper::ScraperBuilder orig;
+  orig.Select("h1").Text().Set("title");
+  orig.set_error_policy(scraper::ErrorPolicy::CollectErrors);
+  orig.set_strict_js(true);
+  orig.set_max_scan_bytes(4096);
+  orig.set_max_digger_tokens(512);
+
+  scraper::ScraperBuilder copy_ctor(orig);
+  copy_ctor.Select("p").Text().Set("body");
+  scraper::ScraperBuilder copy_assign;
+  copy_assign = orig;
+
+  const auto r_orig = orig.scrape_from_string("<h1>Hi</h1><p>Body</p>");
+  const auto r_ctor = copy_ctor.scrape_from_string("<h1>Hi</h1><p>Body</p>");
+  const auto r_assign = copy_assign.scrape_from_string("<h1>Hi</h1><p>Body</p>");
+  CHECK(r_orig.contains("title"));
+  CHECK_FALSE(r_orig.contains("body"));
+  CHECK(r_ctor.contains("title"));
+  CHECK(r_ctor.contains("body"));
+  CHECK(r_assign.contains("title"));
+  CHECK_FALSE(r_assign.contains("body"));
+  CHECK(copy_assign.strict_js());
+  CHECK(copy_assign.max_scan_bytes() == 4096);
+  CHECK(copy_assign.max_digger_tokens() == 512);
+
+  // Finalize step ErrorPolicy::CollectErrors and ThrowOnError
+  scraper::ScraperBuilder fin_collect;
+  fin_collect.Select("h1").Text().Set("title");
+  fin_collect.JmesPath("a."); // invalid expression in finalize
+  fin_collect.set_error_policy(scraper::ErrorPolicy::CollectErrors);
+  (void)fin_collect.scrape_from_string("<h1>Hi</h1>");
+  CHECK(fin_collect.metrics().step_errors == 1);
+  REQUIRE(fin_collect.errors().size() == 1);
+  CHECK(fin_collect.errors()[0].find("Extractor error (finalize):") !=
+        std::string::npos);
+
+  scraper::ScraperBuilder fin_throw;
+  fin_throw.Select("h1").Text().Set("title");
+  fin_throw.JmesPath("a.");
+  fin_throw.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+  CHECK_THROWS_AS(fin_throw.scrape_from_string("<h1>Hi</h1>"), std::exception);
+  CHECK(fin_throw.metrics().step_errors == 1);
+
+  // Each validates CSS selector
+  scraper::ScraperBuilder bad_each;
+  CHECK_THROWS_AS(bad_each.Each("div[invalid", "x", {}), std::runtime_error);
+}

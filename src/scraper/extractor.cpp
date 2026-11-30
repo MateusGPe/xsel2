@@ -1,7 +1,6 @@
 #include "scraper/extractor.hpp"
 #include "scraper/merge.hpp"
 #include <exception>
-#include <sstream>
 #include <utility>
 
 namespace scraper {
@@ -11,17 +10,26 @@ namespace {
 std::string format_extractor_error(std::string_view err_prefix,
                                    std::string_view name,
                                    const std::exception &e) {
-  std::ostringstream oss;
+  const std::string_view what = e.what();
+  std::string out;
+  out.reserve(err_prefix.size() + name.size() + what.size() + 24);
   if (!err_prefix.empty()) {
-    oss << '[' << err_prefix << "] ";
+    out.push_back('[');
+    out.append(err_prefix);
+    out.append("] ");
   }
-  oss << "Extractor error";
+  out.append("Extractor error");
   if (!name.empty()) {
-    oss << " (" << name << ')';
+    out.append(" (");
+    out.append(name);
+    out.push_back(')');
   }
-  oss << ": " << e.what();
-  return oss.str();
+  out.append(": ");
+  out.append(what);
+  return out;
 }
+
+} // namespace
 
 void handle_step_error(const std::exception &e, std::string_view err_prefix,
                        std::string_view name, std::ostream &stream,
@@ -42,8 +50,6 @@ void handle_step_error(const std::exception &e, std::string_view err_prefix,
     break;
   }
 }
-
-} // namespace
 
 void Extractor::append_step(std::shared_ptr<Step> step) {
   if (!step) {

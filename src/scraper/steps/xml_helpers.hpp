@@ -8,6 +8,7 @@
 #include <jsoncons/json.hpp>
 #include <libxml/tree.h>
 #include <libxml/uri.h>
+#include <lxml2-query.h>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -112,6 +113,88 @@ inline void store_step_json(std::string_view key, jsoncons::json &&result,
   } else {
     values.push_back(result.to_string());
   }
+}
+
+inline void push_element_children_reverse(xmlNodePtr cur,
+                                          std::vector<xmlNodePtr> &stack) {
+  if (!cur) {
+    return;
+  }
+  for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
+    if (c->type == XML_ELEMENT_NODE) {
+      stack.push_back(c);
+    }
+  }
+}
+
+inline QueryResult select_css(Node node, const char *css) {
+  auto sel = SelectorParser::Create(css);
+  if (!sel) {
+    return {};
+  }
+  return sel->MatchAll(node);
+}
+
+inline void add_or_append_json(jsoncons::json &obj, std::string_view key,
+                               jsoncons::json val,
+                               bool wrap_single_as_array = false) {
+  auto it = obj.find(key);
+  if (it == obj.object_range().end()) {
+    if (wrap_single_as_array) {
+      jsoncons::json arr = jsoncons::json::array();
+      arr.push_back(std::move(val));
+      obj.insert_or_assign(key, std::move(arr));
+    } else {
+      obj.insert_or_assign(key, std::move(val));
+    }
+  } else if (it->value().is_array()) {
+    it->value().push_back(std::move(val));
+  } else {
+    jsoncons::json arr = jsoncons::json::array();
+    arr.reserve(2);
+    arr.push_back(std::move(it->value()));
+    arr.push_back(std::move(val));
+    it->value() = std::move(arr);
+  }
+}
+
+inline std::vector<std::string_view> split_ws_tokens(std::string_view sv) {
+  std::vector<std::string_view> tokens;
+  size_t i = 0;
+  while (i < sv.size()) {
+    while (i < sv.size() && xsel::common::is_ascii_ws(sv[i])) {
+      ++i;
+    }
+    const size_t start = i;
+    while (i < sv.size() && !xsel::common::is_ascii_ws(sv[i])) {
+      ++i;
+    }
+    if (i > start) {
+      tokens.push_back(sv.substr(start, i - start));
+    }
+  }
+  return tokens;
+}
+
+template <typename ConvertFn>
+inline void write_values_to_dict(std::string_view key,
+                                 const InsertOptions &opts,
+                                 std::vector<std::string> &values,
+                                 jsoncons::json &dict, ConvertFn &&convert) {
+  if (key.empty() || values.empty()) {
+    return;
+  }
+  if (values.size() == 1) {
+    insert_into_json(dict, key, convert(values[0]), opts);
+  } else {
+    jsoncons::json arr = jsoncons::json::array();
+    arr.reserve(values.size());
+    for (const auto &v : values) {
+      arr.push_back(convert(v));
+    }
+    insert_into_json(dict, key, std::move(arr), opts);
+  }
+  values.clear();
 }
 
 } // namespace scraper::xml_helpers
