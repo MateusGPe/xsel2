@@ -126,8 +126,16 @@ QueryResult QueryAllStep::select_nodes(Node node) const {
 }
 
 void QueryAllStep::apply(Node node, std::vector<std::string> &values,
-                         jsoncons::json &) {
+                         jsoncons::json &dict) {
+  ExecutionContext empty_ctx;
+  apply(node, values, dict, empty_ctx);
+}
+
+void QueryAllStep::apply(Node node, std::vector<std::string> &values,
+                         jsoncons::json &, ExecutionContext &ctx) {
+  ctx.inc(&ExtractionMetrics::selector_attempts);
   if (!node.valid()) {
+    ctx.inc(&ExtractionMetrics::selector_misses);
     if (query_type_ == Type::ElementExists ||
         query_type_ == Type::AttributeExists) {
       values.emplace_back("false");
@@ -141,12 +149,16 @@ void QueryAllStep::apply(Node node, std::vector<std::string> &values,
   if (query_type_ == Type::ElementExists) {
     const bool found =
         detail::find_first_match(node.getRaw(), *selector_) != nullptr;
+    if (!found) {
+      ctx.inc(&ExtractionMetrics::selector_misses);
+    }
     values.emplace_back(found ? "true" : "false");
     return;
   }
 
   QueryResult selected = select_nodes(node);
   if (selected.size() == 0) {
+    ctx.inc(&ExtractionMetrics::selector_misses);
     if (query_type_ == Type::AttributeExists) {
       values.emplace_back("false");
       return;
@@ -179,9 +191,12 @@ void QueryAllStep::apply(Node node, std::vector<std::string> &values,
     }
   }
 
-  if (required_ && !extracted_any && query_type_ != Type::AttributeExists) {
-    throw std::runtime_error("find_all(" + selector_->toString() +
-                             "): no match.");
+  if (!extracted_any) {
+    ctx.inc(&ExtractionMetrics::selector_misses);
+    if (required_ && query_type_ != Type::AttributeExists) {
+      throw std::runtime_error("find_all(" + selector_->toString() +
+                               "): no match.");
+    }
   }
 }
 
@@ -200,8 +215,16 @@ FindFirstStep::FindFirstStep(std::string_view sel, QueryAllStep::Type type,
 }
 
 void FindFirstStep::apply(Node node, std::vector<std::string> &values,
-                          jsoncons::json &) {
+                          jsoncons::json &dict) {
+  ExecutionContext empty_ctx;
+  apply(node, values, dict, empty_ctx);
+}
+
+void FindFirstStep::apply(Node node, std::vector<std::string> &values,
+                          jsoncons::json &, ExecutionContext &ctx) {
+  ctx.inc(&ExtractionMetrics::selector_attempts);
   if (!node.valid()) {
+    ctx.inc(&ExtractionMetrics::selector_misses);
     if (query_type_ == QueryAllStep::Type::ElementExists ||
         query_type_ == QueryAllStep::Type::AttributeExists) {
       values.emplace_back("false");
@@ -215,6 +238,9 @@ void FindFirstStep::apply(Node node, std::vector<std::string> &values,
   if (query_type_ == QueryAllStep::Type::ElementExists) {
     const bool found =
         detail::find_first_match(node.getRaw(), *selector_) != nullptr;
+    if (!found) {
+      ctx.inc(&ExtractionMetrics::selector_misses);
+    }
     values.emplace_back(found ? "true" : "false");
     return;
   }
@@ -275,6 +301,7 @@ void FindFirstStep::apply(Node node, std::vector<std::string> &values,
     }
   }
 
+  ctx.inc(&ExtractionMetrics::selector_misses);
   if (query_type_ == QueryAllStep::Type::AttributeExists) {
     values.emplace_back("false");
   } else if (required_) {
@@ -296,13 +323,23 @@ ExtractFieldsStep::ExtractFieldsStep(std::vector<FieldSpec> specs,
   }
 }
 
-void ExtractFieldsStep::apply(Node node, std::vector<std::string> &,
+void ExtractFieldsStep::apply(Node node, std::vector<std::string> &values,
                               jsoncons::json &dict) {
-  if (!node.valid() || specs_.empty()) {
+  ExecutionContext empty_ctx;
+  apply(node, values, dict, empty_ctx);
+}
+
+void ExtractFieldsStep::apply(Node node, std::vector<std::string> &,
+                              jsoncons::json &dict, ExecutionContext &ctx) {
+  if (specs_.empty()) {
     return;
   }
-
   const size_t n_fields = specs_.size();
+  ctx.inc(&ExtractionMetrics::selector_attempts, n_fields);
+  if (!node.valid()) {
+    ctx.inc(&ExtractionMetrics::selector_misses, n_fields);
+    return;
+  }
   std::vector<std::vector<std::string>> collected(n_fields);
   std::vector<bool> exists_matched(n_fields, false);
   std::vector<size_t> active_tree_fields;
@@ -398,6 +435,9 @@ void ExtractFieldsStep::apply(Node node, std::vector<std::string> &,
     const FieldSpec &spec = specs_[i];
     if (spec.type == QueryAllStep::Type::ElementExists ||
         spec.type == QueryAllStep::Type::AttributeExists) {
+      if (!exists_matched[i]) {
+        ctx.inc(&ExtractionMetrics::selector_misses);
+      }
       jsoncons::json jval =
           spec.cast_explicit
               ? coerce_string_to_json(exists_matched[i] ? "true" : "false",
@@ -409,6 +449,7 @@ void ExtractFieldsStep::apply(Node node, std::vector<std::string> &,
 
     auto &vals = collected[i];
     if (vals.empty()) {
+      ctx.inc(&ExtractionMetrics::selector_misses);
       if (spec.default_val.has_value()) {
         insert_into_json(dict, spec.key, jsoncons::json(*spec.default_val),
                          opts_);
@@ -852,31 +893,46 @@ void append_xdm_item(const lxml2::xpath::XdmItem &item,
 } // namespace
 
 void XPathStep::apply(Node node, std::vector<std::string> &values,
-                      jsoncons::json &) {
-  if (!node.valid() || expr_.empty()) {
+                      jsoncons::json &dict) {
+  ExecutionContext empty_ctx;
+  apply(node, values, dict, empty_ctx);
+}
+
+void XPathStep::apply(Node node, std::vector<std::string> &values,
+                      jsoncons::json &, ExecutionContext &ctx) {
+  if (expr_.empty()) {
+    return;
+  }
+  ctx.inc(&ExtractionMetrics::xpath_attempts);
+  if (!node.valid()) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
     return;
   }
   xmlNodePtr raw = node.getRaw();
   if (!raw || !raw->doc) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
     return;
   }
 
-  std::unique_ptr<xmlXPathContext, decltype(&xmlXPathFreeContext)> ctx(
+  std::unique_ptr<xmlXPathContext, decltype(&xmlXPathFreeContext)> xpath_ctx(
       xmlXPathNewContext(raw->doc), &xmlXPathFreeContext);
-  if (!ctx) {
+  if (!xpath_ctx) {
+    ctx.inc(&ExtractionMetrics::xpath_errors);
     throw std::runtime_error("xpath: failed to create XPath context");
   }
-  ctx->node = raw;
-  ctx->error = &silent_xpath_error;
+  xpath_ctx->node = raw;
+  xpath_ctx->error = &silent_xpath_error;
 
   std::unique_ptr<xmlXPathObject, decltype(&xmlXPathFreeObject)> obj(
       xmlXPathEvalExpression(reinterpret_cast<const xmlChar *>(expr_.c_str()),
-                             ctx.get()),
+                             xpath_ctx.get()),
       &xmlXPathFreeObject);
   if (!obj) {
+    ctx.inc(&ExtractionMetrics::xpath_errors);
     throw std::runtime_error("xpath: invalid expression '" + expr_ + "'");
   }
 
+  const size_t before_size = values.size();
   switch (obj->type) {
   case XPATH_NODESET:
     if (obj->nodesetval) {
@@ -924,6 +980,9 @@ void XPathStep::apply(Node node, std::vector<std::string> &values,
   default:
     break;
   }
+  if (values.size() == before_size) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
+  }
 }
 
 #ifdef XSEL_USE_XPATH3
@@ -935,13 +994,33 @@ XPath3Step::XPath3Step(std::string_view expr, std::string_view attr)
 }
 
 void XPath3Step::apply(Node node, std::vector<std::string> &values,
-                       jsoncons::json &) {
-  if (!node.valid() || expr_.empty() || !compiled_expr_) {
+                       jsoncons::json &dict) {
+  ExecutionContext empty_ctx;
+  apply(node, values, dict, empty_ctx);
+}
+
+void XPath3Step::apply(Node node, std::vector<std::string> &values,
+                       jsoncons::json &, ExecutionContext &ctx) {
+  if (expr_.empty() || !compiled_expr_) {
     return;
   }
-  const lxml2::xpath::XdmValue result = node.EvaluateXPath(compiled_expr_);
-  for (const auto &item : result.items()) {
-    append_xdm_item(item, attr_name_, values);
+  ctx.inc(&ExtractionMetrics::xpath_attempts);
+  if (!node.valid()) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
+    return;
+  }
+  const size_t before_size = values.size();
+  try {
+    const lxml2::xpath::XdmValue result = node.EvaluateXPath(compiled_expr_);
+    for (const auto &item : result.items()) {
+      append_xdm_item(item, attr_name_, values);
+    }
+  } catch (...) {
+    ctx.inc(&ExtractionMetrics::xpath_errors);
+    throw;
+  }
+  if (values.size() == before_size) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
   }
 }
 #endif
@@ -1246,6 +1325,7 @@ void SubExtractStep::apply(Node node, std::vector<std::string> &,
   }
   QueryResult sub_sel(node);
   ExtractionOptions opts;
+  opts.inherit_from(ctx);
   opts.aborted = &ctx.abort_scraper;
   sub_extractor_->extract(sub_sel, dict, "each", std::cerr, opts);
 }
@@ -1289,9 +1369,13 @@ void ConditionalStep::apply(Node node, std::vector<std::string> &values,
                             jsoncons::json &dict, ExecutionContext &ctx) {
   bool ok = false;
   if (kind_ == Kind::Exists) {
+    ctx.inc(&ExtractionMetrics::selector_attempts);
     const bool found =
         node.valid() &&
         detail::find_first_match(node.getRaw(), *selector_) != nullptr;
+    if (!found) {
+      ctx.inc(&ExtractionMetrics::selector_misses);
+    }
     ok = negate_ ? !found : found;
   } else {
     bool matched = false;
@@ -1356,20 +1440,31 @@ void GuardStep::apply(Node node, std::vector<std::string> &values,
 void GuardStep::apply(Node node, std::vector<std::string> &values,
                       jsoncons::json &dict, ExecutionContext &ctx) {
   switch (mode_) {
-  case Mode::SkipIfExists:
-    if (node.valid() &&
-        detail::find_first_match(node.getRaw(), *selector_) != nullptr) {
+  case Mode::SkipIfExists: {
+    ctx.inc(&ExtractionMetrics::selector_attempts);
+    const bool found =
+        node.valid() &&
+        detail::find_first_match(node.getRaw(), *selector_) != nullptr;
+    if (!found) {
+      ctx.inc(&ExtractionMetrics::selector_misses);
+    } else {
       ctx.skip_item = true;
     }
     break;
+  }
   case Mode::SkipIfEmpty:
     if (std::none_of(values.begin(), values.end(), has_non_whitespace)) {
       ctx.skip_item = true;
     }
     break;
-  case Mode::AbortIfExists:
-    if (node.valid() &&
-        detail::find_first_match(node.getRaw(), *selector_) != nullptr) {
+  case Mode::AbortIfExists: {
+    ctx.inc(&ExtractionMetrics::selector_attempts);
+    const bool found =
+        node.valid() &&
+        detail::find_first_match(node.getRaw(), *selector_) != nullptr;
+    if (!found) {
+      ctx.inc(&ExtractionMetrics::selector_misses);
+    } else {
       if (!key_.empty()) {
         jsoncons::json val = reason_.empty() ? jsoncons::json(true)
                                              : jsoncons::json(reason_);
@@ -1379,6 +1474,7 @@ void GuardStep::apply(Node node, std::vector<std::string> &values,
       ctx.abort_scraper = true;
     }
     break;
+  }
   }
 }
 

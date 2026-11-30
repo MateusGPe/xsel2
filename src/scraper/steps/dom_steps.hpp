@@ -46,6 +46,8 @@ public:
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict, ExecutionContext &ctx) override;
 
 private:
   static std::vector<std::string> make_attr_vec(std::string_view attr) {
@@ -81,6 +83,8 @@ public:
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict, ExecutionContext &ctx) override;
 
 private:
   static std::vector<std::string> make_attr_vec(std::string_view attr) {
@@ -119,6 +123,8 @@ public:
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict, ExecutionContext &ctx) override;
 
 private:
   std::vector<FieldSpec> specs_;
@@ -310,6 +316,8 @@ public:
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict, ExecutionContext &ctx) override;
 
 private:
   std::string expr_;
@@ -325,6 +333,8 @@ public:
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict, ExecutionContext &ctx) override;
 
 private:
   std::string expr_;

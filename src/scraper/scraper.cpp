@@ -114,11 +114,7 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
 
   if (!finalize_steps_.empty()) {
     Node root_node = selection.front().value_or(Node(nullptr));
-    ExecutionContext ctx;
-    ctx.metrics = local_opts.metrics;
-    ctx.strict_js = local_opts.strict_js;
-    ctx.max_scan_bytes = local_opts.max_scan_bytes;
-    ctx.max_digger_tokens = local_opts.max_digger_tokens;
+    ExecutionContext ctx = local_opts.make_context();
     std::vector<std::string> empty_vals;
     for (const auto &step : finalize_steps_) {
       if (!step) {
@@ -127,6 +123,9 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
       try {
         step->apply(root_node, empty_vals, data, ctx);
       } catch (const std::exception &e) {
+        if (local_opts.metrics != nullptr) {
+          ++local_opts.metrics->step_errors;
+        }
         if (local_opts.error_policy == ErrorPolicy::ThrowOnError) {
           throw;
         }

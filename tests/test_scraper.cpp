@@ -653,3 +653,132 @@ TEST_CASE("Scraper ExtractionMetrics, strict_js, and structured parser telemetry
   CHECK_FALSE(cap_res.contains("state"));
   CHECK(cap_sb.metrics().parse_js_limit_exceeded == 1);
 }
+
+TEST_CASE("Expanded telemetry: context propagation, selectors, xpath, dict misses, step errors",
+          "[scraper][metrics]") {
+  // 1. SubExtractStep (each) propagates metrics, strict_js, and token limits
+  {
+    scraper::ScraperBuilder sb;
+    sb.Select("div.card")
+        .Each("script", "data",
+              {
+                  std::make_shared<scraper::TextStep>(),
+                  std::make_shared<scraper::BlockSeekerStep>("window.D=", false),
+                  std::make_shared<scraper::ParseStep>("", false),
+              });
+    const auto res = sb.scrape_from_string(
+        "<div class='card'><script>window.D={x:1};</script></div>"
+        "<div class='card'><script>var nope=1;</script></div>");
+    CHECK(res["data"]["x"].as<int64_t>() == 1);
+    CHECK(sb.metrics().js_block_attempts == 2);
+    CHECK(sb.metrics().js_block_hits == 1);
+    CHECK(sb.metrics().js_block_prefix_misses == 1);
+    CHECK(sb.metrics().parse_js_attempts == 1);
+    // Extractor("div.card") hit (1) + sub Extractor("script") x2 hits (2) = 3
+    CHECK(sb.metrics().selector_attempts == 3);
+    CHECK(sb.metrics().selector_misses == 0);
+  }
+
+  // 2. JsonTransformStep receives ExecutionContext in Extractor and finalize
+  {
+    struct CtxProbeTransform final : public scraper::JsonTransformStep {
+      jsoncons::json transform(const jsoncons::json &input,
+                               scraper::ExecutionContext &ctx) const override {
+        ctx.inc(&scraper::ExtractionMetrics::dict_key_misses, 2);
+        return input;
+      }
+    };
+    scraper::ScraperBuilder sb;
+    sb.Select("h1").Text().Set("title");
+    sb.set_finalize_steps({std::make_shared<CtxProbeTransform>()});
+    (void)sb.scrape_from_string("<h1>Hello</h1>");
+    CHECK(sb.metrics().dict_key_misses == 2);
+  }
+
+  // 3. Selector telemetry: Extractor, Find, FindAll, ExtractFields, WhenExists, SkipIfExists
+  //    and internal select_css probes (ExtractMetaStep) must NOT pollute selector counters.
+  {
+    scraper::FieldSpec f1;
+    f1.key = "a";
+    f1.selector_str = "p.present";
+    scraper::FieldSpec f2;
+    f2.key = "b";
+    f2.selector_str = "p.absent";
+
+    scraper::ScraperBuilder sb;
+    sb.Select("div.missing").Text().Set("nope"); // Extractor miss
+    sb.Select("div.root")
+        .Find("span.hit")
+        .Find("span.miss")
+        .FindAll("li.none")
+        .ExtractFields({f1, f2})
+        .WhenExists("em.nope", {})
+        .SkipIfExists("strong.nope")
+        .ExtractMeta("meta");
+    (void)sb.scrape_from_string(
+        "<div class='root'><span class='hit'>ok</span><p class='present'>v</p></div>");
+    // Expected selector attempts:
+    // - Extractor("div.missing"): 1 attempt, 1 miss
+    // - Extractor("div.root"): 1 attempt, 0 miss
+    // - Find("span.hit"): 1 attempt, 0 miss
+    // - Find("span.miss"): 1 attempt, 1 miss
+    // - FindAll("li.none"): 1 attempt, 1 miss
+    // - ExtractFields (2 specs): 2 attempts, 1 miss (p.absent)
+    // - WhenExists("em.nope"): 1 attempt, 1 miss
+    // - SkipIfExists("strong.nope"): 1 attempt, 1 miss
+    // - ExtractMeta internal select_css probes: 0
+    CHECK(sb.metrics().selector_attempts == 9);
+    CHECK(sb.metrics().selector_misses == 6);
+  }
+
+  // 4. XPath telemetry: attempts, misses, and errors
+  {
+    scraper::ScraperBuilder sb;
+    sb.set_error_policy(scraper::ErrorPolicy::CollectErrors);
+    sb.Select("div")
+        .XPath(".//p")       // hit
+        .XPath(".//missing") // miss
+        .XPath("///bad[");   // error
+    (void)sb.scrape_from_string("<div><p>hi</p></div>");
+    CHECK(sb.metrics().xpath_attempts == 3);
+    CHECK(sb.metrics().xpath_misses == 1);
+    CHECK(sb.metrics().xpath_errors == 1);
+    CHECK(sb.metrics().step_errors == 1);
+  }
+
+  // 5. Dict key misses: explicit lookups vs CoalesceKeysStep fallback probes
+  {
+    scraper::ScraperBuilder sb;
+    sb.Select("h1").Text().Set("title");
+    sb.Restore("missing_slot");                  // +1 dict_key_misses
+    sb.JsonDump(false, 2, "missing_src");        // +1 dict_key_misses
+    sb.ZipKeys("missing_k", "missing_v", "zip"); // +1 dict_key_misses
+    // First rule hits on fallback "title" -> 0 misses; second rule misses all -> +1 miss
+    sb.CoalesceKeys({{"out_ok", {"a", "b", "title"}}, {"out_miss", {"x", "y"}}});
+    (void)sb.scrape_from_string("<h1>Hello</h1>");
+    CHECK(sb.metrics().dict_key_misses == 4);
+  }
+
+  // 6. to_json() and add() cover all new counters
+  {
+    scraper::ExtractionMetrics m;
+    m.selector_attempts = 3;
+    m.selector_misses = 1;
+    m.xpath_attempts = 2;
+    m.xpath_misses = 1;
+    m.xpath_errors = 1;
+    m.dict_key_misses = 4;
+    m.step_errors = 2;
+
+    scraper::ExtractionMetrics agg;
+    agg.add(m);
+    const auto j = agg.to_json();
+    CHECK(j["selector_attempts"].as<size_t>() == 3);
+    CHECK(j["selector_misses"].as<size_t>() == 1);
+    CHECK(j["xpath_attempts"].as<size_t>() == 2);
+    CHECK(j["xpath_misses"].as<size_t>() == 1);
+    CHECK(j["xpath_errors"].as<size_t>() == 1);
+    CHECK(j["dict_key_misses"].as<size_t>() == 4);
+    CHECK(j["step_errors"].as<size_t>() == 2);
+  }
+}
