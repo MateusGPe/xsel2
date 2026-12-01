@@ -41,6 +41,7 @@ export default defineConfig({
           label: 'Getting Started',
           items: [
             { label: 'Quickstart', slug: 'quickstart' },
+            { label: 'Features', slug: 'features' },
           ],
         },
         {

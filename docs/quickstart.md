@@ -17,6 +17,7 @@ Get `xsel2` built, tested, and running in a few minutes.
 - **libxml2 development headers (optional)**: e.g. `libxml2-dev` (Debian/Ubuntu) or `libxml2-devel` (Fedora/RHEL). If not installed on the system, CMake automatically falls back to fetching and building `GNOME/libxml2` via CPM (controlled by `-DXSEL_FETCH_LIBXML2=AUTO|ON|OFF`, default `AUTO`).
 - **XPath 3.1 support (optional)**: Enabled by default (`-DXSEL_USE_XPATH3=ON|OFF`, default `ON`) for `xpath3` / `XPath3` via `lxml2-query`.
 - **AES-128-CBC decryption (optional)**: Enabled by default (`-DXSEL_USE_AES=ON|OFF`, default `ON`) for `decrypt_aes128` / `DecryptAes128`.
+- **Phone extraction & formatting (optional)**: Enabled by default (`-DXSEL_USE_PHONE=ON|OFF`, default `ON`) for `format_phone` and `extract_phones` using the built-in RE2 engine, or Google `libphonenumber` when `-DXSEL_USE_LIBPHONENUMBER=ON` (default `OFF`).
 - **Python 3 development headers**: e.g. `python3-dev` (Debian/Ubuntu) or `python3-devel` (Fedora/RHEL), for `_scraperpy` / `scraperpy`
 - **Internet access on first configure**: `cmake/CPM.cmake` automatically fetches `jsoncons`, `pybind11`, `lxml2-query`, `abseil-cpp`, `re2`, `utf8proc`, `Catch2`, and `libxml2` (when not found on the system).
 
@@ -109,6 +110,22 @@ PYTHONPATH=build:. python3 examples/deobfuscation_and_hydration.py
 PYTHONPATH=build:. python3 examples/open_metadata_standards.py
 PYTHONPATH=build:. python3 examples/all_steps_showcase.py
 ```
+
+## Limitations
+
+- **Static input only**: `xsel2` does not fetch URLs or execute client-side JavaScript. For SPAs or authenticated pages, fetch/render the HTML first (e.g., via `curl`, `httpx`, or Playwright) and pass the HTML to `xsel2`.
+- **Heuristic JS parsing**: `js_block` and `parse_js` extract JS/JSON-like literals without a JS runtime (`MAX_PARSE_DEPTH = 512`). Dynamically computed expressions or non-literal JS constructs are not evaluated.
+- **Lenient defaults**: By default, `ErrorPolicy::LogAndContinue` logs step errors and continues, and missing CSS/XPath selectors produce empty values rather than aborting.
+
+See [Features Catalog](features.md#limitations) for the full engine-by-engine matrix.
+
+## Degradation Detection
+
+Catch upstream HTML/JS layout changes early during your first runs:
+
+- **CLI**: Add `--strict-js` to fail on `js_block`/`parse_js` degradation and `--metrics` (or `--metrics-file metrics.json`) to inspect `selector_misses`, `js_block_prefix_misses`, `parse_js_partial`, and `step_errors`.
+- **Python**: Enable `s.set_strict_js(True)` and `s.set_error_policy(scraperpy.ErrorPolicy.CollectErrors)` (or `ThrowOnError`), then inspect `s.errors()` and `s.metrics()`.
+- **DSL guards**: Use `abort_if_exists(".captcha")`, `skip_if_exists(".deleted")`, and `skip_if_empty()` to reject broken or placeholder pages.
 
 ## Next Steps
 

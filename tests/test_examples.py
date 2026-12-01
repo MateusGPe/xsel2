@@ -38,6 +38,7 @@ SPLIT_DSL_FILES = [
     "text_normalization_and_unicode.dsl",
     "text_escaping_and_cleaning.dsl",
     "text_lists_base64_and_mapping.dsl",
+    "phone_extraction.dsl",
     "urls_and_query_params.dsl",
     "srcset_and_css_urls.dsl",
     "regex_extraction_and_filtering.dsl",

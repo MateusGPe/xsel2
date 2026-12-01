@@ -614,6 +614,8 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 | `strip_accents` | `()` | `values` | Strips combining marks (`Mn`) |
 | `fuzzy_filter` | `(query, threshold=0.8, algo="jaro_winkler", case_sensitive=false, sort_by_score=false)` | Filters `values` | `jaro_winkler` (`jw`), `levenshtein` (`lev`, `edit`) |
 | `similarity` | `(query, algo="jaro_winkler", case_sensitive=false, key="")` | `values` (or `dict[key]` + clears `values`) | Scores in `[0.0, 1.0]` |
+| `format_phone` | `(default_country="US", style="e164", drop_invalid=true)` | `values` | Normalizes phone numbers (`XSEL_USE_PHONE`) |
+| `extract_phones` | `(default_country="US", style="e164", deduplicate=true)` | `values` | Extracts & formats all phones from text (`XSEL_USE_PHONE`) |
 
 ### `xpath(expr, attr="")`
 - **Behavior**: Evaluates XPath 1.0 `expr` with `ctx->node` set to the current `Node`.
@@ -738,6 +740,14 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 - **Caveat**: `case_sensitive=false` performs ASCII `A-Z` folding only.
 - **Example**: `$("body") { find_all("li", Text) | fuzzy_filter("Mechanical Keyboard", threshold=0.75, sort_by_score=true) -> "matches" }`
 
+### `format_phone(default_country="US", style="e164", drop_invalid=true)` & `extract_phones(default_country="US", style="e164", deduplicate=true)`
+- **Behavior**: Available when built with `-DXSEL_USE_PHONE=ON` (default; uses built-in light RE2 engine or Google `libphonenumber` when `-DXSEL_USE_LIBPHONENUMBER=ON`).
+  - `default_country`: ISO 3166-1 alpha-2 region code (e.g. `"US"`, `"BR"`, `"GB"`) used for numbers without an international `+` prefix.
+  - `style`: `"e164"` (default), `"international"`, `"national"`, or `"digits"`.
+  - `format_phone`: Formats each string in `values`. Invalid numbers are dropped when `drop_invalid=true`, or kept verbatim when `drop_invalid=false`.
+  - `extract_phones`: Scans each string in `values` for phone numbers, formats every match, and replaces `values` with the extracted list (deduplicated preserving order when `deduplicate=true`).
+- **Example**: `$(".contact") { text | extract_phones(default_country="US", style="e164") -> "phones" }`
+
 ---
 
 ## Debugging
@@ -835,3 +845,27 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
   base = Scraper().select("head") { extract_meta("meta") };
   full = Scraper().include(base).select(".social a", "social") { use(link_kv) };
   ```
+
+---
+
+## Limitations
+
+- **Regex (`regex_*`, `when_match`)**: Powered by `re2`—linear-time, but no lookahead, lookbehind, or backreferences. Default is case-sensitive unless `flags="icase"` / `"i"` is passed.
+- **JS Digger (`js_block`, `js_blocks`, `parse_js`)**: Heuristic literal extraction without a JS runtime (`MAX_PARSE_DEPTH = 512`). Dynamic expressions or non-literal JS constructs cannot be evaluated.
+- **XPath (`xpath`, `xpath3`)**: `xpath3` requires `-DXSEL_USE_XPATH3=ON` (default).
+- **Fuzzy (`fuzzy_filter`, `similarity`)**: `case_sensitive=false` folds ASCII `A-Z` only (not full Unicode case folding).
+- **Save/Restore (`save`, `restore`)**: Calling `SaveValuesStep` in C++ without an `ExecutionContext` throws `std::runtime_error`; slots do not cross node or `each(...)` boundaries.
+
+---
+
+## Degradation Detection
+
+Each step family updates corresponding `ExtractionMetrics` counters so you can pinpoint where a pipeline degraded:
+
+| Step Family | Counters / Signals |
+| --- | --- |
+| **CSS (`select`, `find`, `find_all`)** | `selector_attempts`, `selector_misses` |
+| **XPath (`xpath`, `xpath3`)** | `xpath_attempts`, `xpath_misses`, `xpath_errors` |
+| **JS Digger (`js_block`, `js_blocks`, `parse_js`)** | `bytes_scanned`, `js_block_prefix_misses`, `js_block_unbalanced`, `js_block_limit_exceeded`, `parse_js_empty`, `parse_js_partial`, `parse_js_depth_overflows`, `parse_js_limit_exceeded` (plus `--strict-js` / `strict=true`) |
+| **JSON / CSV / Structured** | `json_parse_failures`, `csv_parse_failures`, `structured_parse_failures` |
+| **Dict & Pipeline** | `dict_key_misses`, `step_errors`, plus `debug(label)` and `abort_if_exists` / `skip_if_empty` |

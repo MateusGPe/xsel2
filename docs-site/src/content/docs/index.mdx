@@ -148,6 +148,16 @@ int main() {
   </Card>
 </CardGrid>
 
+## Limitations
+
+- **No browser or JS runtime**: `xsel2` parses static HTML/XML (`libxml2`, or `lexbor` HTML5 parsing into a `libxml2` DOM tree when built with `-DLXML2_QUERY_HTML5=ON`) and extracts `<script>` objects heuristically (`digger`). It does not execute client-side JavaScript or perform HTTP requests—pair it with `curl`, `httpx`, or a browser when dynamic rendering is required. (Optional `QuickJS` execution and a full `lexbor` replacement of the `libxml2` tree are possibilities under consideration down the line.)
+- **Engine constraints**: Regex steps use `re2` (no lookaround or backreferences), JS/JSON nesting is capped (`MAX_PARSE_DEPTH = 512`), and fuzzy `case_sensitive=false` folds ASCII `A-Z` only. See [Features](/xsel2/features/#limitations) for the full matrix.
+
+## Degradation Detection
+
+- **Extraction telemetry**: Every run populates 21 `ExtractionMetrics` counters (`selector_misses`, `js_block_prefix_misses`, `parse_js_partial`, `step_errors`, etc.) via `--metrics` / `--metrics-file` in the CLI, `s.metrics()` in Python, or `last_metrics()` in C++.
+- **Fail-fast & guards**: Enable `--strict-js` / `set_strict_js(true)` to turn silent JS digger degradation into explicit errors, switch `ErrorPolicy` to `ThrowOnError` or `CollectErrors`, and guard pipelines with `abort_if_exists` and `skip_if_empty`.
+
 ## Explore the Docs
 
 <CardGrid>
