@@ -499,3 +499,31 @@ def test_cli_metrics_and_strict_js(tmp_path):
     ])
     assert fail_res.returncode != 0
     assert "prefix not found" in fail_res.stderr
+
+
+
+def test_cli_tdd_edge_cases(tmp_path):
+    # 1. --metrics JSON output includes expected keys on empty stdin
+    res = run_cli(["-s", "h1", "--metrics"], stdin_text="")
+    assert res.returncode == 0
+    assert res.stdout.strip() == "{}"
+    metrics = json.loads(res.stderr.strip().splitlines()[-1])
+    assert "bytes_scanned" in metrics
+    assert "step_errors" in metrics
+
+    # 2. Stdin with UTF-8 BOM parses cleanly
+    bom_html = "\ufeff<html><body><h1>BOM Title</h1></body></html>"
+    res_bom = run_cli(["-s", "h1"], stdin_text=bom_html)
+    assert res_bom.returncode == 0
+    assert json.loads(res_bom.stdout)["matches"]["text"] == "BOM Title"
+
+    # 3. --batch with --out-dir creates formatted JSON files
+    in_file = tmp_path / "sample.html"
+    in_file.write_text("<h1>Hello</h1>", encoding="utf-8")
+    out_dir = tmp_path / "out"
+    res_batch = run_cli(["-s", "h1", "--batch", str(in_file), "--out-dir", str(out_dir)])
+    assert res_batch.returncode == 0
+    out_json = out_dir / "sample.html.json"
+    assert out_json.exists()
+    assert "\n" in out_json.read_text(encoding="utf-8")
+    assert json.loads(out_json.read_text(encoding="utf-8"))["matches"]["text"] == "Hello"

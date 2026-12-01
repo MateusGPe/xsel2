@@ -389,9 +389,15 @@ def test_xpath3_python(capfd):
     with pytest.raises(Exception):
         sp.ScraperPy().select("ul").xpath3("///invalid[[[")
 
-    bad_out = sp.ScraperPy().select("ul").xpath3("map { 'k': 'v' }").set("m").from_string(html)
+    bad_s = sp.ScraperPy()
+    if sys.platform == "win32":
+        bad_s.set_error_policy(sp.ErrorPolicy.CollectErrors)
+    bad_out = bad_s.select("ul").xpath3("map { 'k': 'v' }").set("m").from_string(html)
     assert bad_out == {}
-    assert "FOTY0014" in capfd.readouterr().err
+    if sys.platform != "win32":
+        assert "FOTY0014" in capfd.readouterr().err
+    else:
+        assert any("FOTY0014" in err for err in bad_s.errors())
 
 
 def test_decode_cf_email_python():
@@ -995,3 +1001,42 @@ def test_phone_steps():
     )
     assert out["phones"] == ["+14155552671", "+5511987654321"]
     assert out["primary"] == "(415) 555-0199"
+
+
+
+def test_python_tdd_edge_cases(tmp_path):
+    # 1. Document reuse across multiple independent scrapers
+    doc = sp.Document.from_string("<div><h1>Title</h1><p class='price'>$19.99</p></div>")
+    s1 = sp.ScraperPy().select("h1").text().set("title")
+    s2 = sp.ScraperPy().select("p.price").text().parse_number(compact=False).set("price", type="float")
+    assert s1.from_document(doc) == {"title": "Title"}
+    assert s2.from_document(doc) == {"price": pytest.approx(19.99)}
+
+    # 2. Document.from_file missing file raises RuntimeError
+    with pytest.raises(RuntimeError):
+        sp.Document.from_file(str(tmp_path / "does_not_exist.html"))
+
+    # 3. ErrorPolicy.ThrowOnError raises on invalid JMESPath/JSONPath
+    s_throw = sp.ScraperPy()
+    s_throw.set_error_policy(sp.ErrorPolicy.ThrowOnError)
+    s_throw.select("h1").jmespath("bad.")
+    with pytest.raises(Exception):
+        s_throw.from_string("<h1>x</h1>")
+
+    # 4. json_query / jmespath_eval / jsonpath_query with unicode and large ints
+    data = {"café": "espresso", "big": 9007199254740993, "items": [{"n": 1}, {"n": 2}]}
+    assert sp.jmespath_eval(data, '"café"') == "espresso"
+    assert sp.jmespath_eval(data, "big") == 9007199254740993
+    assert sp.jsonpath_query(data, "$.items[?(@.n >= 2)].n") == [2]
+
+    # 5. AhoCorasick empty input & clear/re-build reuse
+    ac = sp.AhoCorasick()
+    ac.add_pattern("foo")
+    ac.build()
+    assert ac.search("") == []
+    assert not ac.contains_any("")
+    ac.clear()
+    ac.add_pattern("bar")
+    ac.build()
+    assert ac.has_all("barista")
+    assert not ac.contains_any("foo")

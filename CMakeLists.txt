@@ -396,7 +396,7 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
       endif()
       add_test(
         NAME python_pytest
-        COMMAND ${UV_EXECUTABLE} run --with pytest --python ${Python_EXECUTABLE}
+        COMMAND ${UV_EXECUTABLE} run --no-project --with pytest --python ${Python_EXECUTABLE}
                 pytest ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python.py -v)
       set(_xsel_py_env "PYTHONPATH=${_xsel_py_path}")
       if(NOT WIN32 AND (CMAKE_CXX_FLAGS MATCHES "-fsanitize=address" OR CMAKE_C_FLAGS MATCHES "-fsanitize=address"))
@@ -422,7 +422,7 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
 
       add_test(
         NAME cli_pytest
-        COMMAND ${UV_EXECUTABLE} run --with pytest --python ${Python_EXECUTABLE}
+        COMMAND ${UV_EXECUTABLE} run --no-project --with pytest --python ${Python_EXECUTABLE}
                 pytest ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.py -v)
       set_tests_properties(cli_pytest PROPERTIES
         ENVIRONMENT "XSEL_BIN=$<TARGET_FILE:xsel2>;XSEL_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}")

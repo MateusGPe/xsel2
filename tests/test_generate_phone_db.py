@@ -94,3 +94,10 @@ def test_render_header_contains_constexpr_tables():
     idx_1 = header.index("{1, ")
     idx_55 = header.index("{55, ")
     assert idx_1 < idx_55
+
+
+
+def test_parse_metadata_xml_empty_and_missing_region_filter():
+    empty_xml = "<phoneNumberMetadata><territories></territories></phoneNumberMetadata>"
+    assert parse_metadata_xml(empty_xml) == []
+    assert parse_metadata_xml(FIXTURE_XML, regions={"ZZ"}) == []

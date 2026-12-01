@@ -649,3 +649,62 @@ TEST_CASE("Slice 1 TDD: is_ascii_ws, percent_decode, reverse_utf8, and json obje
   const jsoncons::json j3 = jsoncons::json::parse(R"({"a":[3,4],"b":{"x":1,"y":3}})");
   CHECK(compare_json(j1, j3) < 0);
 }
+
+
+TEST_CASE("Expanded TDD: common utf8, hex, percent, aes128, and compare_json edge cases",
+          "[common][tdd][edge]") {
+  using namespace xsel::common;
+
+  // parse_double boundaries
+  double d = 0.0;
+  CHECK(parse_double("-12.5", d));
+  CHECK(d == -12.5);
+  CHECK(parse_double("1e-308", d));
+  CHECK(d > 0.0);
+  CHECK_FALSE(parse_double("+12.5", d)); // leading '+' rejected
+  CHECK_FALSE(parse_double("1e400", d)); // overflow to inf rejected
+  CHECK_FALSE(parse_double("  12.5", d));
+  CHECK_FALSE(parse_double("12.5 ", d));
+  CHECK_FALSE(parse_double("", d));
+
+  // hex_decode / hex_encode with mixed case and embedded NULs
+  std::string decoded;
+  CHECK(hex_decode("00ffA5", decoded));
+  CHECK(decoded == std::string("\x00\xFF\xA5", 3));
+  CHECK(hex_decode("0x00FFa5", decoded, true));
+  CHECK(decoded == std::string("\x00\xFF\xA5", 3));
+  CHECK_FALSE(hex_decode("0x", decoded));
+  CHECK_FALSE(hex_decode("abc", decoded)); // odd length
+
+  // reverse_utf8 with combining marks and 4-byte emoji
+  CHECK(reverse_utf8("e\xCC\x81") == "\xCC\x81" "e"); // codepoint reversal
+  CHECK(reverse_utf8("\xF0\x9F\x9A\x80\xF0\x9F\x8C\x9F") ==
+        "\xF0\x9F\x8C\x9F\xF0\x9F\x9A\x80");
+
+  // percent_decode edge cases
+  CHECK(percent_decode("%", false) == "%");
+  CHECK(percent_decode("%2", false) == "%2");
+  CHECK(percent_decode("%00a", false) == std::string("\x00" "a", 2));
+  CHECK(percent_decode("a+b%2Bb", false) == "a+b+b");
+  CHECK(percent_decode("a+b%2Bb", true) == "a b+b");
+
+  // aes128_cbc_decrypt invalid ciphertext length and empty ciphertext
+  std::array<uint8_t, 16> key16{};
+  std::array<uint8_t, 16> iv16{};
+  key16.fill(0x01);
+  CHECK_THROWS_AS(aes128_cbc_decrypt("not16bytes", key16, iv16, false),
+                  std::runtime_error);
+  CHECK_THROWS_AS(aes128_cbc_decrypt(std::string(16, '\x00'), key16, iv16, true),
+                  std::runtime_error); // invalid PKCS#7 padding
+  CHECK(aes128_cbc_decrypt("", key16, iv16, true).empty());
+  CHECK_THROWS_AS(parse_hex_16("short", "key"), std::invalid_argument);
+
+  // compare_json int64 min/max & nested structures
+  const jsoncons::json jmin(std::numeric_limits<int64_t>::min());
+  const jsoncons::json jmax(std::numeric_limits<int64_t>::max());
+  const jsoncons::json umax(std::numeric_limits<uint64_t>::max());
+  CHECK(compare_json(jmin, jmax) < 0);
+  CHECK(compare_json(jmax, umax) < 0);
+  CHECK(compare_json(jsoncons::json::array({1, 2}),
+                     jsoncons::json::array({1, 2, 0})) < 0);
+}

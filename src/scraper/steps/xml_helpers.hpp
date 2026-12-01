@@ -132,7 +132,7 @@ inline QueryResult select_css(Node node, const char *css) {
   if (!sel) {
     return {};
   }
-  return sel->MatchAll(node);
+  return sel->MatchAllOrdered(node);
 }
 
 inline void add_or_append_json(jsoncons::json &obj, std::string_view key,

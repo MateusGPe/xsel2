@@ -348,3 +348,46 @@ TEST_CASE("json_query allow_inf_and_nan, validate_schema_keywords, CSV options, 
       xsel::query::evaluate(xsel::query::QueryDialect::JmesPath, d, "a."),
       std::runtime_error);
 }
+
+
+TEST_CASE("Expanded TDD: json_query special keys, CSV CRLF/quotes, and schema combinators",
+          "[query][tdd][edge]") {
+  // Special characters and unicode keys in JMESPath / JSONPath
+  const auto doc = jsoncons::json::parse(
+      R"({"café": {"price-usd": 19.5}, "items": [{"id": 1}, {"id": 2}]})");
+  const auto jp = xsel::query::evaluate_jmespath(doc, R"("café"."price-usd")");
+  CHECK(jp.as<double>() == 19.5);
+
+  const auto jpath = xsel::query::evaluate_jsonpath(doc, "$.items[?(@.id > 1)].id");
+  REQUIRE(jpath.is_array());
+  REQUIRE(jpath.size() == 1);
+  CHECK(jpath[0].as<int>() == 2);
+
+  // Empty array JMESPath/JSONPath
+  const auto empty_arr = jsoncons::json::array();
+  CHECK(xsel::query::evaluate_jmespath(empty_arr, "[0]").is_null());
+  CHECK(xsel::query::evaluate_jsonpath(empty_arr, "$[*]").empty());
+
+  // CSV with CRLF, embedded quotes, and single-column rows
+  xsel::query::CsvOptions opts;
+  const auto csv_rows = xsel::query::decode_csv("col\r\n\"a\"\"b\"\r\n\"c,d\"\r\n", opts);
+  REQUIRE(csv_rows.is_array());
+  REQUIRE(csv_rows.size() == 2);
+  CHECK(csv_rows[0]["col"].as<std::string>() == "a\"b");
+  CHECK(csv_rows[1]["col"].as<std::string>() == "c,d");
+
+  // Schema combinators: oneOf / anyOf / allOf
+  const auto schema = jsoncons::json::parse(R"({
+    "type": "object",
+    "required": ["val"],
+    "properties": {
+      "val": {
+        "oneOf": [{"type": "integer", "minimum": 10}, {"type": "string", "minLength": 3}]
+      }
+    }
+  })");
+  CHECK(xsel::query::validate_json_schema(jsoncons::json::parse(R"({"val": 12})"), schema));
+  CHECK(xsel::query::validate_json_schema(jsoncons::json::parse(R"({"val": "abc"})"), schema));
+  CHECK_FALSE(xsel::query::validate_json_schema(jsoncons::json::parse(R"({"val": 5})"), schema));
+  CHECK_FALSE(xsel::query::validate_json_schema(jsoncons::json::parse(R"({"val": "a"})"), schema));
+}

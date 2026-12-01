@@ -435,3 +435,41 @@ TEST_CASE("Slice 2 TDD: keyword-as-key comment/ws lookahead and leading-dot floa
   CHECK(out["b"].as<double>() == Catch::Approx(-0.25));
   CHECK(out["c"].as<double>() == Catch::Approx(0.125));
 }
+
+
+TEST_CASE("Expanded TDD: digger regex decoys, nested template literals, surrogates, and token cap",
+          "[digger][tdd][edge]") {
+  // Regex literal containing braces and // should not break object parsing
+  {
+    jsoncons::json out = jsoncons::json::null();
+    digger::parse_object_into(
+        R"({ re: /https?:\/\/[a-z]{2,5}/gi, ok: true })", out,
+        digger::ParseOptions{false, 0}, nullptr);
+    REQUIRE(out.is_object());
+    CHECK(out["ok"].as<bool>() == true);
+  }
+
+  // Template literal with ${...} and unicode escapes including U+10FFFF
+  {
+    jsoncons::json out = jsoncons::json::null();
+    digger::parse_object_into(
+        R"({ msg: `hello ${name}`, hi: "\u{10FFFF}", pair: "\uD83D\uDE00" })",
+        out, digger::ParseOptions{false, 0}, nullptr);
+    REQUIRE(out.is_object());
+    CHECK(out["msg"].is_string());
+    CHECK(out["hi"].as<std::string>() == "\xF4\x8F\xBF\xBF");
+    CHECK(out["pair"].as<std::string>() == "\xF0\x9F\x98\x80");
+  }
+
+  // Exact token cap boundary
+  {
+    digger::ParseDiagnostics diag;
+    jsoncons::json out = jsoncons::json::null();
+    digger::parse_object_into("{ a: 1, b: 2 }", out,
+                              digger::ParseOptions{false, 100}, &diag);
+    CHECK_FALSE(diag.token_limit_exceeded);
+    REQUIRE(out.is_object());
+    CHECK(out["a"].as<int>() == 1);
+    CHECK(out["b"].as<int>() == 2);
+  }
+}

@@ -1374,3 +1374,37 @@ TEST_CASE("Slice 5 TDD: DslValue formatting, Lexer slicing, brace subchains, and
   CHECK(out["title"].as<std::string>() == "hello  world");
   CHECK(out["sub"].as<std::string>() == "world");
 }
+
+
+TEST_CASE("Expanded TDD: DslParser nested conditionals, variable shadowing, and syntax errors",
+          "[dsl][tdd][edge]") {
+  scraper::dsl::DslParser parser;
+
+  // Nested when_exists / unless_exists / when_match and variable redeclaration
+  auto scrapers = parser.parse(R"(
+    let target = ".first";
+    let target = ".second";
+    s = Scraper()
+      | $("div.card") {
+          when_exists(target) {
+            find(target) | tee { -> "val" }
+            | when_match("ok") { upper() -> "upper_val" }
+          }
+          | unless_exists(".missing") {
+              text() | squish() -> "fallback"
+            }
+        };
+  )");
+  const auto out = scrapers.at("s").scrape_from_string(
+      "<div class='card'><span class='first'>no</span><span class='second'>ok</span></div>");
+  CHECK(out["val"].as<std::string>() == "ok");
+  CHECK(out["upper_val"].as<std::string>() == "OK");
+  CHECK(out["fallback"].as<std::string>() == "nook");
+
+  // Unterminated string literal and missing include file throw runtime_error
+  CHECK_THROWS_AS(parser.parse("s = Scraper() | $(\"unterminated)"), std::runtime_error);
+  CHECK_THROWS_AS(parser.parse("s = Scraper() | include(\"nonexistent_include_12345.dsl\");"),
+                  std::runtime_error);
+  // Unterminated block comment is treated as comment to EOF
+  CHECK_NOTHROW(parser.parse("/* unterminated comment\ns = Scraper();"));
+}

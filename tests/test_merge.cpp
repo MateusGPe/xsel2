@@ -352,3 +352,43 @@ TEST_CASE("Slice 2 TDD: merge_into empty other, nested merge_item_at_path, and @
   CHECK_FALSE(kv_obj.contains("@key"));
   CHECK_FALSE(kv_obj.contains("@value"));
 }
+
+
+TEST_CASE("Expanded TDD: merge escaped paths, UniqueSuffix chains, and nested conflicts",
+          "[merge][tdd][edge]") {
+  // Consecutive escaped dots and trailing backslash
+  CHECK(scraper::split_dict_path(R"(a\.\.b.c)") ==
+        std::vector<std::string>{"a..b", "c"});
+  CHECK(scraper::split_dict_path(R"(a.b\)") ==
+        std::vector<std::string>{"a", "b\\"});
+
+  // UniqueSuffix collision chain: k -> k_0 -> k_1
+  jsoncons::json obj = jsoncons::json::object();
+  scraper::InsertOptions uniq_opts;
+  uniq_opts.mode = scraper::InsertMode::UniqueSuffix;
+  scraper::insert_into_json(obj, "k", jsoncons::json(1), uniq_opts);
+  scraper::insert_into_json(obj, "k", jsoncons::json(2), uniq_opts);
+  scraper::insert_into_json(obj, "k", jsoncons::json(3), uniq_opts);
+  CHECK(obj["k"].as<int>() == 1);
+  CHECK(obj["k_0"].as<int>() == 2);
+  CHECK(obj["k_1"].as<int>() == 3);
+
+  // Overwrite with allow_empty = true vs false
+  scraper::InsertOptions empty_opts;
+  empty_opts.mode = scraper::InsertMode::Overwrite;
+  empty_opts.allow_empty = true;
+  jsoncons::json kf = jsoncons::json::object();
+  scraper::insert_into_json(kf, "x", jsoncons::json(""), empty_opts);
+  REQUIRE(kf.contains("x"));
+  CHECK(kf["x"].as<std::string>().empty());
+  empty_opts.allow_empty = false;
+  scraper::insert_into_json(kf, "y", jsoncons::json(""), empty_opts);
+  CHECK_FALSE(kf.contains("y"));
+
+  // Nested @key/@value inside arrays
+  jsoncons::json nested = jsoncons::json::parse(
+      R"({"items": [{"@key": "a", "@value": 1}, {"@key": "b", "@value": 2}]})");
+  scraper::preprocess_key_value(nested);
+  CHECK(nested["items"][0]["a"].as<int>() == 1);
+  CHECK(nested["items"][1]["b"].as<int>() == 2);
+}
