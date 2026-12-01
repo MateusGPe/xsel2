@@ -362,16 +362,9 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
   target_link_libraries(xsel2 PRIVATE scraper Threads::Threads)
 
   if(BUILD_TESTING)
-    add_executable(xsel_tests
-      tests/test_ahocorasick.cpp
-      tests/test_common.cpp
-      tests/test_digger.cpp
-      tests/test_dsl.cpp
-      tests/test_merge.cpp
-      tests/test_phone_steps.cpp
-      tests/test_query.cpp
-      tests/test_scraper.cpp
-      tests/test_steps.cpp)
+    file(GLOB_RECURSE XSEL_CPP_TEST_SOURCES CONFIGURE_DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
+    add_executable(xsel_tests ${XSEL_CPP_TEST_SOURCES})
     target_compile_features(xsel_tests PRIVATE cxx_std_20)
     target_compile_options(xsel_tests PRIVATE ${XSEL_WARN_FLAGS})
     target_link_libraries(xsel_tests PRIVATE scraper Catch2::Catch2WithMain)
@@ -397,7 +390,7 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
       add_test(
         NAME python_pytest
         COMMAND ${UV_EXECUTABLE} run --no-project --with pytest --python ${Python_EXECUTABLE}
-                pytest ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python.py -v)
+                pytest ${CMAKE_CURRENT_SOURCE_DIR}/tests/python -v)
       set(_xsel_py_env "PYTHONPATH=${_xsel_py_path}")
       if(NOT WIN32 AND (CMAKE_CXX_FLAGS MATCHES "-fsanitize=address" OR CMAKE_C_FLAGS MATCHES "-fsanitize=address"))
         set(_asan_rt_name "libasan.so")

@@ -1,0 +1,429 @@
+#include "scraper/dsl_parser.hpp"
+#include "cli/cli_common.hpp"
+#include <catch2/matchers/catch_matchers_all.hpp>
+#include "scraper/scraper.hpp"
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+TEST_CASE("Scraper extracts typed JSON, counts, and JMESPath transforms",
+          "[scraper]") {
+  const std::string html = R"(
+    <html>
+      <body>
+        <h1>  Catalog  </h1>
+        <div class="item">
+          <span class="name">Lamp</span>
+          <span class="tag">home</span>
+          <span class="tag">sale</span>
+        </div>
+        <div class="item">
+          <span class="name">Chair</span>
+          <span class="tag">office</span>
+        </div>
+        <script type="application/json">
+          {
+            active: true,
+            discount: 0.15,
+            limit: 100
+          }
+        </script>
+      </body>
+    </html>
+  )";
+
+  scraper::ScraperBuilder builder;
+  builder.Select("h1", "")
+      .Text()
+      .Squish()
+      .Set("title")
+      .Select("div.item", "items")
+      .Find(".name", scraper::QueryAllStep::Type::Text)
+      .Set("name")
+      .FindAll(".tag", scraper::QueryAllStep::Type::Text)
+      .Tee({std::make_shared<scraper::CountValuesStep>("tag_count")})
+      .Set("tags")
+      .Select("script[type='application/json']", "config")
+      .Text()
+      .ParseJs("", true);
+
+  const auto res = builder.scrape_from_string(html);
+  REQUIRE(res.is_object());
+  CHECK(res["title"].as<std::string>() == "Catalog");
+
+  REQUIRE(res["items"].is_array());
+  REQUIRE(res["items"].size() == 2);
+  CHECK(res["items"][0]["name"].as<std::string>() == "Lamp");
+  CHECK(res["items"][0]["tag_count"].is_int64());
+  CHECK(res["items"][0]["tag_count"].as<int64_t>() == 2);
+  CHECK(res["items"][1]["tag_count"].as<int64_t>() == 1);
+
+  REQUIRE(res["config"].is_object());
+  CHECK(res["config"]["active"].as<bool>() == true);
+  CHECK(res["config"]["discount"].as<double>() == Catch::Approx(0.15));
+  CHECK(res["config"]["limit"].as<int64_t>() == 100);
+}
+
+TEST_CASE("DslParser supports jmespath and jsonpath pipelines", "[scraper][dsl]") {
+  const std::string dsl = R"(
+    catalog = Scraper()
+      .select("div.item", "items")
+      .find(".name", Value.Text).set("name")
+      .find(".price", Value.Text).set("price")
+      .jmespath("items[].name");
+  )";
+
+  scraper::dsl::DslParser parser;
+  auto scrapers = parser.parse(dsl);
+  REQUIRE(scrapers.contains("catalog"));
+
+  const std::string html = R"(
+    <div class="item"><span class="name">Pen</span><span class="price">2</span></div>
+    <div class="item"><span class="name">Book</span><span class="price">12</span></div>
+  )";
+
+  const auto res = scrapers["catalog"].scrape_from_string(html);
+  REQUIRE(res.is_array());
+  REQUIRE(res.size() == 2);
+  CHECK(res[0].as<std::string>() == "Pen");
+  CHECK(res[1].as<std::string>() == "Book");
+
+  auto jp_scrapers = parser.parse(R"(
+    jp = Scraper()
+      .select("div.item", "items")
+      .find(".name", Value.Text).set("name")
+      .jsonpath("$.items[*].name");
+  )");
+  const auto jp_res = jp_scrapers.at("jp").scrape_from_string(html);
+  REQUIRE(jp_res.is_array());
+  REQUIRE(jp_res.size() == 2);
+  CHECK(jp_res[0].as<std::string>() == "Pen");
+  CHECK(jp_res[1].as<std::string>() == "Book");
+  CHECK(res[1].as<std::string>() == "Book");
+}
+
+TEST_CASE("Scraper supports ErrorPolicy modes and multiple postponed steps",
+          "[scraper][error_policy]") {
+  const std::string html = R"(<div><span class="x">hello</span></div>)";
+
+  // 1. CollectErrors captures step errors without throwing or writing to cerr
+  scraper::ScraperBuilder collect_sb;
+  collect_sb.set_error_policy(scraper::ErrorPolicy::CollectErrors);
+  collect_sb.Select("div")
+      .Find(".missing", scraper::QueryAllStep::Type::Text, {}, true, true)
+      .Set("val");
+  const auto collected_out = collect_sb.scrape_from_string(html);
+  CHECK(collected_out.empty());
+  CHECK(collect_sb.errors().size() == 1);
+
+  // 2. ThrowOnError propagates step exceptions
+  scraper::ScraperBuilder throw_sb;
+  throw_sb.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+  throw_sb.Select("div")
+      .Find(".missing", scraper::QueryAllStep::Type::Text, {}, true, true)
+      .Set("val");
+  CHECK_THROWS_AS((void)throw_sb.scrape_from_string(html), std::runtime_error);
+
+  // 3. Top-level dict steps run in order at the end
+  scraper::ScraperBuilder multi_post;
+  multi_post.Select("div")
+      .Find(".x", scraper::QueryAllStep::Type::Text)
+      .Set("val")
+      .OmitKeys({"other"})
+      .RenameKeys({{"val", "renamed"}});
+  const auto post_out = multi_post.scrape_from_string(html);
+  REQUIRE(post_out.contains("renamed"));
+  CHECK(post_out["renamed"].as<std::string>() == "hello");
+}
+
+TEST_CASE("Scraper handles LogAndContinue, top-level step errors, empty and malformed HTML",
+          "[scraper][edge]") {
+  const std::string html = R"(<div><span class="x">hello</span></div>)";
+
+  // LogAndContinue writes formatted error to custom stream
+  scraper::ScraperBuilder log_sb;
+  log_sb.set_error_policy(scraper::ErrorPolicy::LogAndContinue);
+  log_sb.Select("div")
+      .Find(".missing", scraper::QueryAllStep::Type::Text, {}, true, true)
+      .Set("val");
+  Document doc;
+  doc.parseMemory(html);
+  jsoncons::json out = jsoncons::json::object();
+  std::ostringstream err_stream;
+  log_sb.scrape_document(doc, out, "test_ctx", err_stream);
+  CHECK(err_stream.str().find("[test_ctx]") != std::string::npos);
+  CHECK(err_stream.str().find("Extractor error") != std::string::npos);
+
+  // Postponed step failure under CollectErrors vs ThrowOnError
+  scraper::ScraperBuilder post_err;
+  post_err.set_error_policy(scraper::ErrorPolicy::CollectErrors);
+  post_err.Select("div")
+      .Find(".x", scraper::QueryAllStep::Type::Text)
+      .Set("val")
+      .JmesPath("invalid[[[");
+  (void)post_err.scrape_from_string(html);
+  CHECK(post_err.errors().size() == 1);
+
+  post_err.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+  CHECK_THROWS_AS((void)post_err.scrape_from_string(html), std::runtime_error);
+
+  // Empty HTML and malformed unclosed tags
+  scraper::ScraperBuilder basic;
+  basic.Select("p").Text().Squish().Set("p");
+  CHECK(basic.scrape_from_string("").empty());
+  const auto malformed = basic.scrape_from_string("<div><p>unclosed <b>bold");
+  REQUIRE(malformed.contains("p"));
+  CHECK(malformed["p"].as<std::string>() == "unclosed bold");
+}
+
+TEST_CASE("ScraperBuilder fluent API, Document reuse, scrape_from_file, and ErrorPolicy",
+          "[scraper][builder]") {
+  SECTION("Document reuse across multiple ScraperBuilders") {
+    Document doc;
+    doc.parseMemory("<h1>Shared</h1>");
+
+    scraper::ScraperBuilder a;
+    a.Select("h1").Text().Set("a");
+
+    scraper::ScraperBuilder b;
+    b.Select("h1").Text().Upper().Set("b");
+
+    jsoncons::json out_a = jsoncons::json::object();
+    jsoncons::json out_b = jsoncons::json::object();
+    a.scrape_document(doc, out_a, "page");
+    b.scrape_document(doc, out_b, "page");
+
+    CHECK(out_a["a"].as<std::string>() == "Shared");
+    CHECK(out_b["b"].as<std::string>() == "SHARED");
+  }
+
+  SECTION("scrape_from_file reads HTML from disk") {
+    const auto path =
+        std::filesystem::temp_directory_path() / "xsel_test_scraper_from_file.html";
+    {
+      std::ofstream f(path);
+      f << "<h1>FromFile</h1>";
+    }
+    scraper::ScraperBuilder b;
+    b.Select("h1").Text().Set("t");
+    const auto r = b.scrape_from_file(path.string());
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    REQUIRE(r.contains("t"));
+    CHECK(r["t"].as<std::string>() == "FromFile");
+  }
+
+  SECTION("ErrorPolicy ThrowOnError and CollectErrors on required Find") {
+    scraper::ScraperBuilder throw_sb;
+    throw_sb.Select("body").Find(".absent", scraper::QueryAllStep::Type::Text, "",
+                                 true, /*required=*/true);
+    throw_sb.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+    CHECK_THROWS_AS(throw_sb.scrape_from_string("<body></body>"), std::exception);
+
+    scraper::ScraperBuilder collect_sb;
+    collect_sb.Select("body").Find(".absent", scraper::QueryAllStep::Type::Text, "",
+                                   true, /*required=*/true);
+    collect_sb.set_error_policy(scraper::ErrorPolicy::CollectErrors);
+    const auto r = collect_sb.scrape_from_string("<body></body>");
+    CHECK_FALSE(collect_sb.errors().empty());
+    CHECK(r.is_object());
+  }
+}
+
+TEST_CASE("Scraper control flow: tee, abort_if_exists + finalize, skip_if_empty, save/restore",
+          "[scraper][control_flow]") {
+  scraper::dsl::DslParser parser;
+
+  SECTION("tee shares dict but does not mutate outer values") {
+    auto s = parser.parse(R"(
+      s = Scraper().select('ul').find_all('li')
+        .tee { count('n') | lower() }
+        .set('items')
+    )");
+    const auto res = s.at("s").scrape_from_string("<ul><li>A</li><li>B</li></ul>");
+    CHECK(res["n"].as<int64_t>() == 2);
+    REQUIRE(res["items"].is_array());
+    CHECK(res["items"][0].as<std::string>() == "A");
+    CHECK(res["items"][1].as<std::string>() == "B");
+  }
+
+  SECTION("abort_if_exists stops remaining extractors but finalize still runs") {
+    auto s = parser.parse(R"(
+      s = Scraper()
+        | $('body') { abort_if_exists('.geo', key='reason', reason='blocked') }
+        | $('h1') { text -> 't' }
+        | finalize { extract_meta('meta') }
+    )");
+    const auto res = s.at("s").scrape_from_string(
+        "<html><head><title>T</title></head><body><div class='geo'></div><h1>x</h1></body></html>");
+    CHECK(res["reason"].as<std::string>() == "blocked");
+    CHECK_FALSE(res.contains("t"));
+    REQUIRE(res.contains("meta"));
+    CHECK(res["meta"]["title"].as<std::string>() == "T");
+  }
+
+  SECTION("skip_if_empty skips when values is empty and restore unsaved clears") {
+    auto s1 = parser.parse("s = Scraper().select('h1').skip_if_empty().text().set('t')");
+    CHECK_FALSE(s1.at("s").scrape_from_string("<h1>x</h1>").contains("t"));
+
+    auto s2 = parser.parse("s = Scraper().select('h1').text().restore('never').set('t')");
+    CHECK_FALSE(s2.at("s").scrape_from_string("<h1>x</h1>").contains("t"));
+  }
+
+  SECTION("unknown pipe or include throws") {
+    CHECK_THROWS_AS(
+        parser.parse("s = Scraper().select('h1') { use(nonexistent) -> 't' }"),
+        std::runtime_error);
+    CHECK_THROWS_AS(parser.parse("s = Scraper().include(nonexistent)"),
+                    std::runtime_error);
+  }
+}
+
+TEST_CASE("Cross-verification: DSL and ScraperBuilder fluent API produce identical JSON",
+          "[scraper][dsl][cross]") {
+  scraper::dsl::DslParser parser;
+
+  auto verify = [&](const std::string &dsl_body,
+                    scraper::ScraperBuilder &fluent,
+                    const std::string &html) {
+    INFO("dsl_body: " << dsl_body);
+    auto scrapers = parser.parse("s = Scraper()." + dsl_body);
+    const auto dsl_res = scrapers.at("s").scrape_from_string(html);
+    const auto fluent_res = fluent.scrape_from_string(html);
+    CHECK(dsl_res == fluent_res);
+  };
+
+  {
+    scraper::ScraperBuilder f;
+    f.Select("h1").Text().Squish().Set("t");
+    verify("select('h1').text().squish().set('t')", f, "<h1>  Hello  </h1>");
+  }
+  {
+    scraper::ScraperBuilder f;
+    f.Select("ul").FindAll("li").Set("t");
+    verify("select('ul').find_all('li').set('t')", f, "<ul><li>a</li><li>b</li></ul>");
+  }
+  {
+    scraper::ScraperBuilder f;
+    f.Select("h1").Text().RegexExtract("([0-9]+)", 1).Set("n");
+    verify("select('h1').text().regex_extract('([0-9]+)', 1).set('n')", f, "<h1>abc123</h1>");
+  }
+  {
+    scraper::ScraperBuilder f;
+    f.Select("h1").Text().Set("n", {}, scraper::ValueType::Int);
+    verify("select('h1').text().set('n', 'int')", f, "<h1>42</h1>");
+  }
+  {
+    scraper::ScraperBuilder f;
+    f.Select("h1").Text().Split(",").Set("t");
+    verify("select('h1').text().split(',').set('t')", f, "<h1>a,b,c</h1>");
+  }
+}
+
+TEST_CASE("Scraper core methods, copy/self-Include, finalize_steps_, and Extractor edge cases",
+          "[scraper][core][edge]") {
+  // perform_extraction on QueryResult, empty selection, scrape_from_file failure, copy/self-assign
+  Document doc;
+  doc.parseMemory("<h1>One</h1><p class='a'>x</p><p class='a'>y</p>");
+
+  scraper::ScraperBuilder b;
+  b.Select("h1").Text().Set("h");
+  b.Select("p.missing").Text().Set("m");
+  b.Finalize({std::make_shared<scraper::SetStep>("fin")});
+
+  scraper::Scraper s1 = b;
+  s1 = s1; // self-assignment
+  scraper::Scraper s2;
+  s2 = s1; // copy assignment
+  CHECK(s2.error_policy() == scraper::ErrorPolicy::LogAndContinue);
+  s2.clear_errors();
+
+  // Include(self) duplicates extractors safely without UB
+  scraper::ScraperBuilder self_inc;
+  self_inc.Select("h1").Text().Set("t");
+  self_inc.Include(self_inc);
+  const auto inc_res = self_inc.scrape_from_string("<h1>Hi</h1>");
+  REQUIRE(inc_res.is_array());
+  REQUIRE(inc_res.size() == 2);
+  CHECK(inc_res[0]["t"].as<std::string>() == "Hi");
+  CHECK(inc_res[1]["t"].as<std::string>() == "Hi");
+
+  // scrape_from_file failure returns empty object
+  CHECK(s2.scrape_from_file("/nonexistent/path/to/file.html") ==
+        jsoncons::json::object());
+
+  // perform_extraction with QueryResult & 5-arg scrape_document with ExtractionOptions
+  auto qr = doc.Find("p.a");
+  jsoncons::json dest = jsoncons::json::object();
+  std::vector<std::string> errs;
+  bool aborted = false;
+  scraper::ExtractionOptions opts{scraper::ErrorPolicy::LogAndContinue, &errs, &aborted};
+  s2.perform_extraction(qr, dest, "", std::cerr, opts);
+  CHECK_FALSE(aborted);
+
+  // Direct ScraperBuilderBase calls
+  scraper::ScraperBuilder direct;
+  std::ostringstream dbg_os;
+  direct.Select("div")
+      .Debug("DBG:", false, false, dbg_os)
+      .Find("span", scraper::QueryAllStep::Type::Text, {}, true, false)
+      .Unique()
+      .Slice(0, 1)
+      .Last(1)
+      .Nth(0)
+      .Default("fallback")
+      .Set("v");
+  direct.Select("div").WhenExists("span", {
+      std::make_shared<scraper::TextStep>(),
+      std::make_shared<scraper::SetStep>("has_span")});
+  direct.Select("div").UnlessExists("em", {
+      std::make_shared<scraper::DefaultIfEmptyStep>("no_em"),
+      std::make_shared<scraper::SetStep>("no_em")});
+  direct.Select("div").WhenMatch("A", {
+      std::make_shared<scraper::SetStep>("matched")});
+  const auto dres = direct.scrape_from_string("<div><span>A</span></div>");
+  CHECK(dres["has_span"].as<std::string>() == "A");
+  CHECK(dres["no_em"].as<std::string>() == "no_em");
+  CHECK(dbg_os.str().find("DBG:") != std::string::npos);
+
+  // ZipKeys, CoalesceKeys, QueryParams, Save/Restore, SkipIfExists/Empty, AbortIfExists
+  scraper::ScraperBuilder cf;
+  cf.Select("a")
+      .Save("orig")
+      .Restore("orig")
+      .Attr("href")
+      .QueryParams({{"k", "qp"}});
+  cf.Select("p.skip").SkipIfExists("b").Text().Set("skipped");
+  cf.Select("p.abort").AbortIfExists("i", "aborted_key", "stop").Text().Set("never");
+  const auto cf_res = cf.scrape_from_string(
+      "<a href='https://x.test/?k=1'>L</a><p class='skip'><b>x</b></p><p class='abort'><i>y</i></p>");
+  CHECK(cf_res["qp"].as<std::string>() == "1");
+  CHECK(cf_res["aborted_key"].as<std::string>() == "stop");
+  CHECK_FALSE(cf_res.contains("skipped"));
+  CHECK_FALSE(cf_res.contains("never"));
+
+  // Error recovery after LogAndContinue clears values -> Default("N/A")
+  scraper::ScraperBuilder rec;
+  rec.set_error_policy(scraper::ErrorPolicy::LogAndContinue);
+  rec.Select("div").Find("missing", scraper::QueryAllStep::Type::Text, {}, true, true).Default("N/A").Set("out");
+  const auto rec_res = rec.scrape_from_string("<div>ok</div>");
+  CHECK(rec_res["out"].as<std::string>() == "N/A");
+
+  // Intra-extractor abort_scraper across 2+ nodes: node 0 merges, node 1 does not run
+  scraper::ScraperBuilder ab;
+  ab.Select("div").Find("span").Set("val").AbortIfExists("em", "stopped", "yes");
+  const auto ab_res = ab.scrape_from_string(
+      "<div><span>first</span><em>!</em></div><div><span>second</span></div>");
+  CHECK(ab_res["val"].as<std::string>() == "first");
+  CHECK(ab_res["stopped"].as<std::string>() == "yes");
+
+  // Extractor default ctor, append_step(nullptr), set_extractors, set_finalize_steps
+  scraper::Extractor ext;
+  ext.append_step(nullptr);
+  scraper::Scraper custom;
+  custom.set_extractors({});
+  custom.set_finalize_steps({nullptr});
+  CHECK(custom.scrape_from_string("<h1>x</h1>") == jsoncons::json::object());
+}
