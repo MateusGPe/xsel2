@@ -975,3 +975,23 @@ def test_metrics_strict_js_and_resource_caps():
     strict_step.select("script").text().js_block("missing =", strict=True)
     with pytest.raises(RuntimeError):
         strict_step.from_string("<script>var x = 1;</script>")
+
+
+def test_phone_steps():
+    if not hasattr(sp.ScraperPy, "format_phone"):
+        pytest.skip("Built with XSEL_USE_PHONE=OFF")
+    html = """
+    <div>
+      <p class="txt">Call (415) 555-2671 or +55 11 98765-4321; dup 415-555-2671</p>
+      <a class="tel" href="tel:+1-415-555-0199">Call</a>
+    </div>
+    """
+    out = (
+        sp.ScraperPy()
+        .select("div")
+        .find("p.txt").extract_phones(default_country="US", style="e164", deduplicate=True).set("phones")
+        .find("a.tel", sp.Value.Attribute, "href").format_phone(default_country="US", style="national").set("primary")
+        .from_string(html)
+    )
+    assert out["phones"] == ["+14155552671", "+5511987654321"]
+    assert out["primary"] == "(415) 555-0199"

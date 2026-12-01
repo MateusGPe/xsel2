@@ -1,4 +1,8 @@
 #include "scraper/steps/type_steps.hpp"
+#ifdef XSEL_USE_PHONE
+#include "absl/container/flat_hash_set.h"
+#include "scraper/steps/phone_backend.hpp"
+#endif
 #include "common/json_utils.hpp"
 #include "common/number_parse.hpp"
 #include "digger/scalar_parser.hpp"
@@ -835,5 +839,39 @@ void ParseDateStep::apply(Node, std::vector<std::string> &values,
     values = std::move(out_values);
   }
 }
+
+#ifdef XSEL_USE_PHONE
+void FormatPhoneStep::apply(Node, std::vector<std::string> &values,
+                            jsoncons::json &) {
+  const auto parsed_style = xsel::phone::parse_style(style_);
+  std::vector<std::string> out;
+  out.reserve(values.size());
+  for (auto &val : values) {
+    if (auto formatted =
+            xsel::phone::format_phone(val, default_country_, parsed_style)) {
+      out.push_back(std::move(*formatted));
+    } else if (!drop_invalid_) {
+      out.push_back(std::move(val));
+    }
+  }
+  values = std::move(out);
+}
+
+void ExtractPhonesStep::apply(Node, std::vector<std::string> &values,
+                              jsoncons::json &) {
+  const auto parsed_style = xsel::phone::parse_style(style_);
+  std::vector<std::string> out;
+  absl::flat_hash_set<std::string> seen;
+  for (const auto &val : values) {
+    for (auto &phone : xsel::phone::extract_phones(val, default_country_,
+                                                   parsed_style, deduplicate_)) {
+      if (!deduplicate_ || seen.insert(phone).second) {
+        out.push_back(std::move(phone));
+      }
+    }
+  }
+  values = std::move(out);
+}
+#endif // XSEL_USE_PHONE
 
 } // namespace scraper

@@ -821,6 +821,24 @@ public:
   }
 #endif
 
+#ifdef XSEL_USE_PHONE
+  Derived &FormatPhone(std::string_view default_country = "US",
+                       std::string_view style = "e164",
+                       bool drop_invalid = true) {
+    add_step(std::make_shared<FormatPhoneStep>(default_country, style,
+                                               drop_invalid));
+    return self();
+  }
+
+  Derived &ExtractPhones(std::string_view default_country = "US",
+                         std::string_view style = "e164",
+                         bool deduplicate = true) {
+    add_step(std::make_shared<ExtractPhonesStep>(default_country, style,
+                                                 deduplicate));
+    return self();
+  }
+#endif
+
   Derived &Tee(std::vector<std::shared_ptr<Step>> steps) {
     add_step(std::make_shared<TeeStep>(std::move(steps)));
     return self();
