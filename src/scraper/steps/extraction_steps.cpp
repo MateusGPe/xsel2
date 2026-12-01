@@ -297,7 +297,8 @@ jsoncons::json extract_microdata_item(xmlNodePtr item_node, xmlNodePtr doc_root,
   }
   active.insert(item_node);
 
-  auto types = split_ws_tokens(get_attr_str(item_node, "itemtype"));
+  const std::string itemtype_attr = get_attr_str(item_node, "itemtype");
+  auto types = split_ws_tokens(itemtype_attr);
   if (types.size() == 1) {
     item.insert_or_assign("@type", types.front());
   } else if (types.size() > 1) {
@@ -362,7 +363,8 @@ jsoncons::json extract_microdata_item(xmlNodePtr item_node, xmlNodePtr doc_root,
       xmlNodePtr cur = stack.back();
       stack.pop_back();
       if (has_attr(cur, "itemprop")) {
-        auto props = split_ws_tokens(get_attr_str(cur, "itemprop"));
+        const std::string itemprop_attr = get_attr_str(cur, "itemprop");
+        auto props = split_ws_tokens(itemprop_attr);
         jsoncons::json val = extract_prop_value(cur);
         for (const auto &p : props) {
           add_microdata_prop(item, p, val);
@@ -380,8 +382,8 @@ jsoncons::json extract_microdata_item(xmlNodePtr item_node, xmlNodePtr doc_root,
 
   walk_subtree(item_node, false);
 
-  for (const auto &ref_id :
-       split_ws_tokens(get_attr_str(item_node, "itemref"))) {
+  const std::string itemref_attr = get_attr_str(item_node, "itemref");
+  for (const auto &ref_id : split_ws_tokens(itemref_attr)) {
     if (xmlNodePtr ref_el = find_element_by_id(doc_root, ref_id)) {
       walk_subtree(ref_el, true);
     }

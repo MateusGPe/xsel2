@@ -3,10 +3,12 @@
 #include "common/hex_utils.hpp"
 #include "common/utf.hpp"
 #include <cctype>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace xsel::common {
 
@@ -28,6 +30,12 @@ trim_ws_sv(std::string_view sv) noexcept {
   }
   return sv;
 }
+
+// Reject rvalue std::string temporaries so the returned view cannot dangle.
+template <typename T>
+  requires std::same_as<std::remove_cvref_t<T>, std::string> &&
+           (!std::is_lvalue_reference_v<T>)
+constexpr std::string_view trim_ws_sv(T &&) noexcept = delete;
 
 /// Trims leading and trailing ASCII whitespace, returning a std::string.
 [[nodiscard]] inline std::string trim_ws(std::string_view sv) {
