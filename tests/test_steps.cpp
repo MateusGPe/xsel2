@@ -3352,3 +3352,51 @@ TEST_CASE("Expanded TDD: steps edge cases for meta, table, dates, numbers, visib
   }
 #endif
 }
+
+TEST_CASE("MicrodataStep handles multi-token non-SSO itemtype, itemprop, and itemref",
+          "[steps][microdata][tdd]") {
+  // All attribute values exceed 15 bytes (SSO threshold) to guarantee heap
+  // allocation and catch any dangling string_view into temporary std::string.
+  const std::string html = R"(
+    <html>
+      <body>
+        <div itemscope
+             itemtype="https://schema.org/Product https://schema.org/IndividualProduct"
+             itemref="external_manufacturer_ref external_description_ref">
+          <span itemprop="product_full_name alternative_product_title">Widget Pro</span>
+        </div>
+        <div id="external_manufacturer_ref">
+          <span itemprop="manufacturer_organization_name">Acme Corp</span>
+        </div>
+        <div id="external_description_ref">
+          <span itemprop="detailed_product_description">High quality widget</span>
+        </div>
+      </body>
+    </html>
+  )";
+
+  Document doc;
+  doc.parseMemory(html);
+  auto body = *doc.Find("body")[0];
+
+  std::vector<std::string> vals;
+  jsoncons::json dict = jsoncons::json::object();
+  scraper::MicrodataStep("md", false, "", {}, "").apply(body, vals, dict);
+
+  REQUIRE(dict["md"].is_array());
+  REQUIRE(dict["md"].size() == 1);
+  const auto &item = dict["md"][0];
+
+  REQUIRE(item["@type"].is_array());
+  REQUIRE(item["@type"].size() == 2);
+  CHECK(item["@type"][0].as<std::string>() == "https://schema.org/Product");
+  CHECK(item["@type"][1].as<std::string>() ==
+        "https://schema.org/IndividualProduct");
+
+  CHECK(item["product_full_name"].as<std::string>() == "Widget Pro");
+  CHECK(item["alternative_product_title"].as<std::string>() == "Widget Pro");
+  CHECK(item["manufacturer_organization_name"].as<std::string>() ==
+        "Acme Corp");
+  CHECK(item["detailed_product_description"].as<std::string>() ==
+        "High quality widget");
+}

@@ -5,6 +5,7 @@
 #include <absl/strings/match.h>
 #include <algorithm>
 #include <cctype>
+#include <concepts>
 #include <jsoncons/json.hpp>
 #include <libxml/tree.h>
 #include <libxml/uri.h>
@@ -12,6 +13,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace scraper::xml_helpers {
@@ -175,6 +177,12 @@ inline std::vector<std::string_view> split_ws_tokens(std::string_view sv) {
   }
   return tokens;
 }
+
+// Reject rvalue std::string temporaries so returned views cannot dangle.
+template <typename T>
+  requires std::same_as<std::remove_cvref_t<T>, std::string> &&
+           (!std::is_lvalue_reference_v<T>)
+inline std::vector<std::string_view> split_ws_tokens(T &&) = delete;
 
 template <typename ConvertFn>
 inline void write_values_to_dict(std::string_view key,
