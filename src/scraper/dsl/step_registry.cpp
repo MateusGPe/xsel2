@@ -938,6 +938,20 @@ get_method_registry() {
                          opt_bool(args, 3, "unpad", true));
        }},
 #endif
+#ifdef XSEL_USE_PHONE
+      {"format_phone",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.FormatPhone(opt_str(args, 0, "default_country", "US"),
+                       opt_str(args, 1, "style", "e164"),
+                       opt_bool(args, 2, "drop_invalid", true));
+       }},
+      {"extract_phones",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.ExtractPhones(opt_str(args, 0, "default_country", "US"),
+                         opt_str(args, 1, "style", "e164"),
+                         opt_bool(args, 2, "deduplicate", true));
+       }},
+#endif
   };
   return registry;
 }

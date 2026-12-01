@@ -116,4 +116,40 @@ private:
   std::string now_;
 };
 
+#ifdef XSEL_USE_PHONE
+class FormatPhoneStep final : public Step {
+public:
+  explicit FormatPhoneStep(std::string_view default_country = "US",
+                           std::string_view style = "e164",
+                           bool drop_invalid = true)
+      : default_country_(default_country), style_(style),
+        drop_invalid_(drop_invalid) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  std::string default_country_;
+  std::string style_;
+  bool drop_invalid_;
+};
+
+class ExtractPhonesStep final : public Step {
+public:
+  explicit ExtractPhonesStep(std::string_view default_country = "US",
+                             std::string_view style = "e164",
+                             bool deduplicate = true)
+      : default_country_(default_country), style_(style),
+        deduplicate_(deduplicate) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  std::string default_country_;
+  std::string style_;
+  bool deduplicate_;
+};
+#endif // XSEL_USE_PHONE
+
 } // namespace scraper

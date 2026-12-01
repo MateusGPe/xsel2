@@ -28,6 +28,11 @@ endif()
 option(XSEL_BUILD_WASM "Build xsel2 WebAssembly module" OFF)
 option(XSEL_USE_XPATH3 "Enable XPath3Step using lxml2-query XPath 3.1 engine" ON)
 option(XSEL_USE_AES "Enable decrypt_aes128 step using header-only AES-128-CBC" ON)
+option(XSEL_USE_PHONE "Enable format_phone and extract_phones steps" ON)
+option(XSEL_USE_LIBPHONENUMBER "Use Google libphonenumber instead of built-in light phone engine" OFF)
+set(XSEL_FETCH_LIBPHONENUMBER "AUTO" CACHE STRING
+  "Whether to fetch libphonenumber from source: AUTO (fallback if not found), ON (always fetch), OFF (require system)")
+set_property(CACHE XSEL_FETCH_LIBPHONENUMBER PROPERTY STRINGS AUTO ON OFF)
 
 # Silence CMake < 3.10 deprecation warnings in third-party dependencies (e.g. jsoncons) on CMake 4+
 if(CMAKE_VERSION VERSION_GREATER_EQUAL "4.0" AND NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
@@ -225,6 +230,68 @@ add_library(scraper STATIC
   src/scraper/steps/type_steps.cpp
   src/scraper/steps/url_steps.cpp)
 
+if(XSEL_USE_PHONE)
+  target_sources(scraper PRIVATE src/scraper/steps/phone_backend.cpp)
+  target_compile_definitions(scraper PUBLIC XSEL_USE_PHONE)
+
+  if(XSEL_USE_LIBPHONENUMBER)
+    if(EMSCRIPTEN)
+      message(FATAL_ERROR "XSEL_USE_LIBPHONENUMBER is not supported on Emscripten/WASM; use the default light phone engine (XSEL_USE_LIBPHONENUMBER=OFF).")
+    endif()
+
+    set(_XSEL_LIBPHONE_FOUND FALSE)
+    if(NOT XSEL_FETCH_LIBPHONENUMBER STREQUAL "ON")
+      find_package(libphonenumber CONFIG QUIET)
+      if(TARGET libphonenumber::phonenumber OR TARGET phonenumber)
+        set(_XSEL_LIBPHONE_FOUND TRUE)
+      else()
+        find_path(_XSEL_LIBPHONE_INC phonenumbers/phonenumberutil.h)
+        find_library(_XSEL_LIBPHONE_LIB NAMES phonenumber)
+        if(_XSEL_LIBPHONE_INC AND _XSEL_LIBPHONE_LIB)
+          add_library(xsel_system_libphonenumber UNKNOWN IMPORTED)
+          set_target_properties(xsel_system_libphonenumber PROPERTIES
+            IMPORTED_LOCATION "${_XSEL_LIBPHONE_LIB}"
+            INTERFACE_INCLUDE_DIRECTORIES "${_XSEL_LIBPHONE_INC}")
+          set(_XSEL_LIBPHONE_FOUND TRUE)
+        endif()
+      endif()
+    endif()
+
+    if(NOT _XSEL_LIBPHONE_FOUND)
+      if(XSEL_FETCH_LIBPHONENUMBER STREQUAL "OFF")
+        message(FATAL_ERROR
+          "XSEL_USE_LIBPHONENUMBER=ON and XSEL_FETCH_LIBPHONENUMBER=OFF, but system libphonenumber was not found. "
+          "Install libphonenumber (e.g. 'vcpkg install libphonenumber', 'apt install libphonenumber-dev', or 'brew install libphonenumber'), "
+          "or set XSEL_FETCH_LIBPHONENUMBER=AUTO.")
+      endif()
+      find_package(ICU REQUIRED COMPONENTS uc i18n)
+      find_package(Protobuf REQUIRED)
+      CPMAddPackage(
+        NAME libphonenumber
+        GITHUB_REPOSITORY google/libphonenumber
+        GIT_TAG v8.13.52
+        GIT_SHALLOW TRUE
+        SYSTEM ON
+        SOURCE_SUBDIR cpp
+        OPTIONS
+          "BUILD_TESTING OFF"
+          "BUILD_GEOCODER OFF"
+          "BUILD_SHARED_LIB OFF")
+    endif()
+
+    target_compile_definitions(scraper PUBLIC XSEL_USE_LIBPHONENUMBER)
+    if(TARGET libphonenumber::phonenumber)
+      target_link_libraries(scraper PUBLIC libphonenumber::phonenumber)
+    elseif(TARGET phonenumber)
+      target_link_libraries(scraper PUBLIC phonenumber)
+    elseif(TARGET phonenumber-static)
+      target_link_libraries(scraper PUBLIC phonenumber-static)
+    elseif(TARGET xsel_system_libphonenumber)
+      target_link_libraries(scraper PUBLIC xsel_system_libphonenumber)
+    endif()
+  endif()
+endif()
+
 target_include_directories(scraper PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(scraper PUBLIC cxx_std_20)
 target_compile_options(scraper PRIVATE ${XSEL_WARN_FLAGS})
@@ -301,6 +368,7 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
       tests/test_digger.cpp
       tests/test_dsl.cpp
       tests/test_merge.cpp
+      tests/test_phone_steps.cpp
       tests/test_query.cpp
       tests/test_scraper.cpp
       tests/test_steps.cpp)

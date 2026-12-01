@@ -920,6 +920,26 @@ PYBIND11_MODULE(_scraperpy, m) {
           py::arg("key"), py::arg("iv") = "", py::arg("encoding") = "raw",
           py::arg("unpad") = true, py::return_value_policy::reference_internal)
 #endif
+#ifdef XSEL_USE_PHONE
+      .def(
+          "format_phone",
+          [](ScraperPy &self, const std::string &default_country,
+             const std::string &style, bool drop_invalid) -> ScraperPy & {
+            return self.FormatPhone(default_country, style, drop_invalid);
+          },
+          py::arg("default_country") = "US", py::arg("style") = "e164",
+          py::arg("drop_invalid") = true,
+          py::return_value_policy::reference_internal)
+      .def(
+          "extract_phones",
+          [](ScraperPy &self, const std::string &default_country,
+             const std::string &style, bool deduplicate) -> ScraperPy & {
+            return self.ExtractPhones(default_country, style, deduplicate);
+          },
+          py::arg("default_country") = "US", py::arg("style") = "e164",
+          py::arg("deduplicate") = true,
+          py::return_value_policy::reference_internal)
+#endif
       ;
 
   m.def(
