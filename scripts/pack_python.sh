@@ -120,12 +120,12 @@ if [[ "$VERIFY" -eq 1 ]]; then
         UV_PY_ARGS=(--python "3.${BASH_REMATCH[1]}")
       fi
       (cd /tmp && uv run --isolated --no-project "${UV_PY_ARGS[@]}" --with "$WHEEL_PATH" --with pytest \
-        pytest "$ROOT_DIR/tests/test_python.py" -v)
+        pytest "$ROOT_DIR/tests/python" -v)
     else
       TMP_VENV="$(mktemp -d)"
       python3 -m venv "$TMP_VENV"
       "$TMP_VENV/bin/pip" install --quiet "$WHEEL_PATH" pytest
-      (cd /tmp && "$TMP_VENV/bin/pytest" "$ROOT_DIR/tests/test_python.py" -v)
+      (cd /tmp && "$TMP_VENV/bin/pytest" "$ROOT_DIR/tests/python" -v)
       rm -rf "$TMP_VENV"
     fi
   done
