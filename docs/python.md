@@ -55,6 +55,7 @@ See `./scripts/pack_python.sh --help` for options (`--wheel-only`, `--sdist-only
 | `Value` | Enum | Extraction target for `find` / `find_all` (`Text`, `OwnText`, `Attribute`, `ElementExists`, `AttributeExists`, `Adjacent`) |
 | `InsertMode` | Enum | Collision handling when writing keys (`Default`, `Overwrite`, `AppendToList`, `UniqueSuffix`, `Merge`) |
 | `InsertOptions` | Class | Controls `mode`, `allow_empty`, and `nested_path` on `set`, `count`, `parse_js`, and structured extraction steps |
+| `ErrorPolicy` | Enum | Step error handling (`LogAndContinue`, `ThrowOnError`, `CollectErrors`) |
 | `AhoCorasick` | Class | Fast multi-pattern literal substring matcher |
 | `jmespath_eval(data, expr)` | Function | Evaluates a JMESPath expression against Python dicts/lists |
 | `jsonpath_query(data, expr)` | Function | Evaluates a JSONPath query against Python dicts/lists |
@@ -87,7 +88,7 @@ data = s.from_file("examples/sample.html")
 
 For the full list of pipeline steps and their parameters, see the [DSL & Pipeline Steps Reference](dsl-and-steps.md). Keep these Python-specific notes in mind:
 
-- **Full step coverage**: All registered pipeline steps (including `outer_html`, `rename_keys`, `merge_keys`, `find`, `find_all`, `extract_fields`, `dl`, `forms`, `microdata`, `extract_links`, `extract_media`, `readability`, `rdfa`, `microformats`, `coins`, `format_metadata`, `decode_cf_email`, `rot13`, `reverse_text`, `visible_text`, `parse_devalue`, `parse_rsc`, `parse_m3u8`, `decrypt_aes128`, etc.) plus `include(other_scraper)` and the Python aliases `normalize_whitespace`, `extract_js_block`, `extract_js_blocks`, and `fields` are exposed as methods on `ScraperPy`.
+- **Full step coverage**: All registered pipeline steps (including `outer_html`, `rename_keys`, `merge_keys`, `find`, `find_all`, `extract_fields`, `dl`, `forms`, `microdata`, `extract_links`, `extract_media`, `readability`, `rdfa`, `microformats`, `coins`, `format_metadata`, `decode_cf_email`, `rot13`, `reverse_text`, `visible_text`, `parse_devalue`, `parse_rsc`, `parse_m3u8`, `decrypt_aes128`, `format_phone`, `extract_phones`, etc.) plus `include(other_scraper)` and the Python aliases `normalize_whitespace`, `extract_js_block`, `extract_js_blocks`, and `fields` are exposed as methods on `ScraperPy`.
 - **DSL-only syntax & block constructs**: Top-level `let` / `pipe` + `use(...)`, shorthand operators (`$`, `@`, `??`, `[i]`, `->`, `>>`, `as`), block-scoped control flow (`tee { ... }` / `branch { ... }`, `each(...) { ... }`, `when_exists(...) { ... }`, `unless_exists(...) { ... }`, `when_match(...) { ... }`, `finalize { ... }`), and short DSL aliases (`strip`, `clean`, `sub`, `grep`, `extract`, `limit`, `dedup`, `json`, `to_number`, `url_join`, `inner_html`) are `.dsl` parser features. Use `parse_dsl_string` / `load_scrapers` to run block-scoped DSL constructs from Python, or call canonical method names directly on `ScraperPy`.
 - **`InsertOptions` parameter order**: On `ScraperPy`, `set`, `count`, `parse_js`, `regex_groups`, `parse_number`, `parse_duration`, `attrs`, `table`, `dl`, `forms`, `microdata`, `extract_links`, `extract_media`, `readability`, `extract_meta`, `rdfa`, `microformats`, `coins`, and `parse_date` accept an `opts: InsertOptions` parameter. Note that `ScraperPy.set(name, opts=..., type="string")` puts `opts` second, so pass `type` as a keyword argument in Python (e.g., `s.set("qty", type="int")`).
 
@@ -114,6 +115,44 @@ s.select("h1").text().trim().set("meta.title", opts)
 | `AppendToList` | Combines existing and new values into a list |
 | `UniqueSuffix` | Generates `key_0`, `key_1`, ... on collision |
 | `Merge` | Recursively merges dicts by key; combines non-dicts |
+
+---
+
+## Error Policies, Telemetry & JS Limits
+
+`ScraperPy` exposes error-handling policies, extraction counters (`ExtractionMetrics`), and JS digger safety limits:
+
+```python
+import scraperpy
+
+s = scraperpy.ScraperPy()
+s.set_error_policy(scraperpy.ErrorPolicy.CollectErrors)
+s.set_strict_js(True)
+s.set_max_scan_bytes(65536)
+s.set_max_digger_tokens(4096)
+
+s.select("script").text().js_block("window.__STATE__ =").parse_js("state")
+data = s.from_string("<script>window.__STATE__ = {ok: true};</script>")
+
+print("policy:", s.error_policy())
+print("errors:", s.errors())
+print("metrics:", s.metrics())  # dict of 21 counters (bytes_scanned, js_block_hits, ...)
+
+s.clear_errors()
+s.reset_metrics()
+```
+
+| Method | Signature | Purpose |
+| --- | --- | --- |
+| `set_error_policy` | `(policy: ErrorPolicy) -> ScraperPy` | Set `LogAndContinue` (default), `ThrowOnError`, or `CollectErrors` |
+| `error_policy` | `() -> ErrorPolicy` | Return the active error policy |
+| `errors` | `() -> list[str]` | Return collected error messages (when using `CollectErrors`) |
+| `clear_errors` | `() -> None` | Clear collected error messages |
+| `metrics` | `() -> dict[str, int]` | Return `ExtractionMetrics` counters from the last run |
+| `reset_metrics` | `() -> None` | Reset all `ExtractionMetrics` counters to `0` |
+| `set_strict_js` | `(strict: bool) -> ScraperPy` | Fail visibly on `js_block` / `parse_js` degradation |
+| `set_max_scan_bytes` | `(max_bytes: int) -> ScraperPy` | Cap bytes scanned by `js_block` (`0` = unlimited) |
+| `set_max_digger_tokens` | `(max_tokens: int) -> ScraperPy` | Cap tokens parsed by `parse_js` (`0` = unlimited) |
 
 ---
 
@@ -207,3 +246,41 @@ raw = scraperpy.parse_js("{s: 'a' + 'b'}", simplify=False)  # {"s": "a"}
 > **Note:** When `lenient=True` on the module-level `scraperpy.json_parse(..., lenient=True, simplify=True)` (or `ScraperPy.json_parse(..., lenient=True)`), `jsoncons` options (`allow_comments`, `allow_trailing_comma`, `allow_inf_and_nan`, `lossless_number`, `max_nesting_depth`) are ignored, and empty or unparseable input returns `None` (or skips setting on `ScraperPy` when `strict=False`). Note that `simplify` is exposed on `scraperpy.json_parse` / `scraperpy.parse_js` (not on `ScraperPy.json_parse`).
 
 For a full runnable demonstration of all `ScraperPy` steps, `InsertMode`s, `AhoCorasick`, and JSON utilities, see [`examples/all_steps_showcase.py`](../examples/all_steps_showcase.py).
+
+---
+
+## Limitations
+
+- **No JS execution or HTTP client**: `scraperpy` parses static HTML/XML strings or local files and heuristically parses JS object literals (`parse_js`) without running a JS engine. Fetch or render dynamic pages in Python first (e.g., `httpx`, `requests`, or Playwright) before passing HTML to `ScraperPy` or `Document`.
+- **Fluent API vs. `.dsl` block constructs**: Block-scoped DSL constructs (`tee`, `each`, `when_exists`, `unless_exists`, `when_match`, `finalize`, `let`, `pipe`/`use`) are `.dsl` parser features—load `.dsl` files via `load_scrapers()` / `parse_dsl_string()` when you need them.
+- **Parser & regex bounds**: `parse_js` and `json_parse` enforce nesting limits (`MAX_PARSE_DEPTH = 512`; `json_parse` defaults `max_nesting_depth = 1024`), `regex_*` steps use `re2` (no lookahead/lookbehind/backreferences), and `fuzzy_filter` / `similarity` `case_sensitive=False` folds ASCII `A-Z` only.
+- **Single-parse reuse**: Calling `s.from_string(html)` repeatedly on the same HTML re-parses the DOM each time; use `Document.from_string(html)` + `s.from_document(doc)` or `scrape_many(scrapers, html)` when running multiple scrapers.
+
+---
+
+## Degradation Detection
+
+Combine `ErrorPolicy`, `set_strict_js`, and `s.metrics()` to detect silent selector or JS-digger drift in Python pipelines:
+
+```python
+import scraperpy
+
+s = scraperpy.ScraperPy()
+s.set_error_policy(scraperpy.ErrorPolicy.CollectErrors)
+s.set_strict_js(True)
+s.set_max_scan_bytes(65536)
+s.set_max_digger_tokens(4096)
+
+s.select("h1.product-title").text().squish().set("title")
+s.select("script").text().js_block("window.__STATE__ =").parse_js("state")
+
+data = s.from_string(html)
+m = s.metrics()
+
+if s.errors() or m["step_errors"] > 0:
+    raise RuntimeError(f"Extraction errors: {s.errors()}")
+if m["selector_misses"] > 0 or m["js_block_prefix_misses"] > 0 or m["parse_js_partial"] > 0:
+    print("Warning: potential layout or JS state drift detected:", m)
+```
+
+Key `s.metrics()` counters to monitor: `selector_misses` / `selector_attempts`, `xpath_misses` / `xpath_errors`, `js_block_prefix_misses`, `js_block_unbalanced`, `js_block_limit_exceeded`, `parse_js_partial`, `parse_js_depth_overflows`, `parse_js_limit_exceeded`, `json_parse_failures`, and `step_errors`.

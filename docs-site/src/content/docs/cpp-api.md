@@ -48,7 +48,14 @@ Use `builder.scrape_from_file("page.html")` to parse directly from disk.
 - `ErrorPolicy::ThrowOnError`: rethrows the first step exception immediately.
 - `ErrorPolicy::CollectErrors`: appends formatted errors to `scraper.errors()` without printing.
 
-`InsertOptions` (`mode`: `Default`, `Overwrite`, `AppendToList`, `UniqueSuffix`, `Merge`; `allow_empty`; `nested_path`) is accepted by `Set`, `Count`, `ParseJs`, `ExtractFields`, `RegexGroups`, `JsonParse`, `CsvParse`, `ParseNumber`, `ParseDuration`, `ToInt`, `ToFloat`, `ToBool`, `Attrs`, `Table`, `Dl`, `Forms`, `Microdata`, `ExtractLinks`, `ExtractMedia`, `Readability`, `ExtractMeta`, `Rdfa`, `Microformats`, `Coins`, `ParseDate`, and `QueryParams`. `DecryptAes128` is available when built with `-DXSEL_USE_AES=ON` (default).
+`InsertOptions` (`mode`: `Default`, `Overwrite`, `AppendToList`, `UniqueSuffix`, `Merge`; `allow_empty`; `nested_path`) is accepted by `Set`, `Count`, `ParseJs`, `ExtractFields`, `RegexGroups`, `JsonParse`, `CsvParse`, `ParseNumber`, `ParseDuration`, `ToInt`, `ToFloat`, `ToBool`, `Attrs`, `Table`, `Dl`, `Forms`, `Microdata`, `ExtractLinks`, `ExtractMedia`, `Readability`, `ExtractMeta`, `Rdfa`, `Microformats`, `Coins`, `ParseDate`, and `QueryParams`. `DecryptAes128` is available when built with `-DXSEL_USE_AES=ON` (default), and `FormatPhone` / `ExtractPhones` (`xsel::phone` in `scraper/steps/phone_backend.hpp`) are available when built with `-DXSEL_USE_PHONE=ON` (default; uses built-in RE2 engine or Google `libphonenumber` when `-DXSEL_USE_LIBPHONENUMBER=ON`).
+
+### Telemetry (`ExtractionMetrics`) & JS Safety Limits
+
+`Scraper` records operational counters in `scraper::ExtractionMetrics` (`scraper/metrics.hpp`), accessible via `scraper.metrics()` (returns `const ExtractionMetrics&`, with `.to_json()` and `.add(other)`) and `scraper.reset_metrics()`. You can also configure JS digger strictness and resource bounds:
+- `set_strict_js(bool)` — fail visibly on `js_block` / `parse_js` degradation.
+- `set_max_scan_bytes(size_t)` — cap bytes scanned by `js_block` (`0` = unlimited).
+- `set_max_digger_tokens(size_t)` — cap tokens parsed by `parse_js` (`0` = unlimited).
 
 ### Single-Parse `Document` Reuse, Single-Pass Extraction & Composition
 
@@ -183,3 +190,40 @@ int main() {
   std::cout << "jw=" << jw << " lev=" << lev << '\n';
 }
 ```
+
+---
+
+## Limitations
+
+- **No JS runtime or network I/O**: `scraper`, `digger`, and `xsel_query` operate strictly on in-memory HTML/XML/JS/JSON strings and `libxml2` `Document` trees (compiling with `-DLXML2_QUERY_HTML5=ON` uses `lexbor` for HTML5 parsing while still producing a `libxml2` tree). (Optional `QuickJS` execution and a full `lexbor` replacement of the `libxml2` tree are possibilities under consideration down the line.)
+- **Thread safety & lifetimes**: `Document` wraps a parsed `libxml2` tree—do not mutate a `Document` concurrently across threads; parse once and run read-only `scrape_document` calls, or give each worker thread its own `Scraper` / `Document`.
+- **Parser & build bounds**: `digger` and `xsel::common` enforce `MAX_PARSE_DEPTH = 512` and `MAX_JSON_DEPTH = 512` (`json_parse` defaults `max_nesting_depth = 1024`). `XPath3` requires `-DXSEL_USE_XPATH3=ON` (default), and `re2` disallows lookaround/backreferences.
+
+---
+
+## Degradation Detection
+
+Configure `ErrorPolicy`, `set_strict_js`, safety caps, and aggregate `ExtractionMetrics` across batches in C++:
+
+```cpp
+scraper::ScraperBuilder b;
+b.set_error_policy(scraper::ErrorPolicy::CollectErrors);
+b.set_strict_js(true);
+b.set_max_scan_bytes(65536);
+b.set_max_digger_tokens(4096);
+
+b.Select("script").Text().JsBlock("window.__STATE__ =").ParseJs("state");
+
+scraper::ExtractionMetrics total;
+for (const auto &html : pages) {
+  jsoncons::json out = jsoncons::json::object();
+  b.scrape(html, out);
+  total.add(b.last_metrics());
+}
+
+if (total.step_errors > 0 || total.js_block_prefix_misses > 0 || total.parse_js_partial > 0) {
+  std::cerr << "Degradation detected: " << total.to_json() << '\n';
+}
+```
+
+Inspect `b.errors()` (when using `CollectErrors`) and `total.to_json()` for all 21 `ExtractionMetrics` counters (`selector_misses`, `xpath_errors`, `parse_js_depth_overflows`, `json_parse_failures`, etc.).

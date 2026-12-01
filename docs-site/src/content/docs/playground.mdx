@@ -15,3 +15,14 @@ Run the real C++20 `xsel2` engine (`libxml2`, `lxml2-query`, `RE2`, `utf8proc`, 
 - **CLI Flags**: Edit the `$ xsel2 ...` bar and press **Enter** to test `-d <file>`, `-n <scraper>`, `-s <css>`, `-c` / `--compact`, or `-h` / `--help`.
 - **Virtual Buffers**: Any filename passed to `-d` or `--html` automatically maps to the **`xsel2` DSL** and **HTML Input** panes below.
 - **Native-Only Flags**: Multi-threaded `--batch` / `-j` flags are disabled in the browser WASM sandbox; use the native `xsel2` binary for parallel batch scraping.
+
+## Limitations
+
+- **Browser WASM sandbox**: Runs single-threaded and in-memory only—there is no local filesystem access, no network/HTTP fetching, and no `--batch` / `-j` parallelism.
+- **Memory & parser bounds**: Large HTML/JS payloads are constrained by browser WASM linear memory in addition to `MAX_PARSE_DEPTH = 512` and `MAX_JSON_DEPTH = 512`.
+- **Static input**: Like native `xsel2`, the Playground does not execute JavaScript inside the **HTML Input** buffer; `js_block` and `parse_js` parse `<script>` literals heuristically.
+
+## Degradation Detection
+
+- **Test strictness & telemetry interactively**: Pass `--strict-js` and `--metrics` in the `$ xsel2 ...` command bar to inspect `ExtractionMetrics` JSON counters (`selector_misses`, `js_block_prefix_misses`, `parse_js_partial`, `step_errors`) on sample HTML before deploying.
+- **Prototype guards**: Add `debug("step")`, `abort_if_exists(...)`, `skip_if_empty()`, and `?? "fallback"` in the **`xsel2` DSL** pane to verify how your pipeline handles missing selectors or broken markup.

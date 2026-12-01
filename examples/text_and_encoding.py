@@ -9,6 +9,7 @@ html, scrapers = load_topic(
         "text_normalization_and_unicode",
         "text_escaping_and_cleaning",
         "text_lists_base64_and_mapping",
+        "phone_extraction",
     ],
 )
 
@@ -71,5 +72,39 @@ assert py_res["code"]["r2"] == "hi there"
 assert py_res["snip"]["clean_html"] == "Alpha Beta"
 assert py_res["csv"]["joined"] == "<a>,<b>,<c>"
 assert py_res["map"]["statuses"] == ["yes", "no", "no"]
+
+# Phone extraction & formatting (DSL + Python)
+phone_dsl = scrapers["phone_extraction"].from_string(html)
+assert phone_dsl["formatted"] == "+14155552671"
+assert len(phone_dsl["extracted"]) == 2
+
+phone_py = (
+    sp.ScraperPy()
+    .select("div.phones")
+    .find_all("span.raw", sp.Value.Text).format_phone("US", "e164", True).set("formatted")
+    .find("p.contact", sp.Value.Text).extract_phones("US", "e164", True).set("extracted")
+    .from_string(html)
+)
+assert phone_py["formatted"] == "+14155552671"
+assert phone_py["extracted"] == ["+14155552671", "+12125550199"]
+
+# ErrorPolicy, metrics, and JS digger limits
+tel = sp.ScraperPy()
+assert tel.error_policy() == sp.ErrorPolicy.LogAndContinue
+tel.set_error_policy(sp.ErrorPolicy.ThrowOnError)
+assert tel.error_policy() == sp.ErrorPolicy.ThrowOnError
+tel.set_error_policy(sp.ErrorPolicy.CollectErrors)
+assert tel.error_policy() == sp.ErrorPolicy.CollectErrors
+tel.set_strict_js(False)
+tel.set_max_scan_bytes(65536)
+tel.set_max_digger_tokens(4096)
+tel.select("h1.heading").text().squish().set("title")
+tel_res = tel.from_string(html)
+assert tel_res["title"].startswith("Café")
+assert isinstance(tel.errors(), list)
+tel.clear_errors()
+assert tel.metrics()["selector_attempts"] >= 1
+tel.reset_metrics()
+assert tel.metrics()["selector_attempts"] == 0
 
 print("ex_03_text_and_encoding: ALL ASSERTIONS PASSED")

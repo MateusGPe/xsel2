@@ -959,6 +959,8 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 | `strip_accents` | `()` | `values` | Strips combining marks (`Mn`) |
 | `fuzzy_filter` | `(query, threshold=0.8, algo="jaro_winkler", case_sensitive=false, sort_by_score=false)` | Filters `values` | `jaro_winkler` (`jw`), `levenshtein` (`lev`, `edit`) |
 | `similarity` | `(query, algo="jaro_winkler", case_sensitive=false, key="")` | `values` (or `dict[key]` + clears `values`) | Scores in `[0.0, 1.0]` |
+| `format_phone` | `(default_country="US", style="e164", drop_invalid=true)` | `values` | Normalizes phone numbers (`XSEL_USE_PHONE`) |
+| `extract_phones` | `(default_country="US", style="e164", deduplicate=true)` | `values` | Extracts & formats all phones from text (`XSEL_USE_PHONE`) |
 
 #### `xpath(expr, attr="")`
 - **Behavior**: Evaluates XPath 1.0 `expr` with `ctx->node` set to the current `Node`.
@@ -1083,6 +1085,14 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 - **Caveat**: `case_sensitive=false` performs ASCII `A-Z` folding only.
 - **Example**: `$("body") { find_all("li", Text) | fuzzy_filter("Mechanical Keyboard", threshold=0.75, sort_by_score=true) -> "matches" }`
 
+#### `format_phone(default_country="US", style="e164", drop_invalid=true)` & `extract_phones(default_country="US", style="e164", deduplicate=true)`
+- **Behavior**: Available when built with `-DXSEL_USE_PHONE=ON` (default; uses built-in light RE2 engine or Google `libphonenumber` when `-DXSEL_USE_LIBPHONENUMBER=ON`).
+  - `default_country`: ISO 3166-1 alpha-2 region code (e.g. `"US"`, `"BR"`, `"GB"`) used for numbers without an international `+` prefix.
+  - `style`: `"e164"` (default), `"international"`, `"national"`, or `"digits"`.
+  - `format_phone`: Formats each string in `values`. Invalid numbers are dropped when `drop_invalid=true`, or kept verbatim when `drop_invalid=false`.
+  - `extract_phones`: Scans each string in `values` for phone numbers, formats every match, and replaces `values` with the extracted list (deduplicated preserving order when `deduplicate=true`).
+- **Example**: `$(".contact") { text | extract_phones(default_country="US", style="e164") -> "phones" }`
+
 ---
 
 ### 6.9 Debugging
@@ -1180,3 +1190,32 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
   base = Scraper().select("head") { extract_meta("meta") };
   full = Scraper().include(base).select(".social a", "social") { use(link_kv) };
   ```
+
+---
+
+## Limitations
+
+- **No JS execution**: `.dsl` pipelines run over static HTML/XML (`libxml2`, or `lexbor` HTML5 parsing into a `libxml2` tree when built with `-DLXML2_QUERY_HTML5=ON`) and extract `<script>` state heuristically (`js_block` / `parse_js`) without a JS runtime. (Optional `QuickJS` execution and a full `lexbor` replacement of the `libxml2` tree are possibilities under consideration down the line.)
+- **Bounded recursion & regex**: `digger` and `xsel::common` enforce `MAX_PARSE_DEPTH = 512` and `MAX_JSON_DEPTH = 512` (`json_parse` defaults `max_nesting_depth = 1024`). Regex steps use `re2` (no lookahead, lookbehind, or backreferences).
+- **Control flow & fuzzy scope**: `.dsl` provides declarative branching (`each`, `when_exists`, `unless_exists`, `when_match`, `tee`, `save`/`restore`, `finalize`) rather than general-purpose loops or arithmetic. `fuzzy_filter` / `similarity` `case_sensitive=false` folds ASCII `A-Z` only.
+- **Silent misses by default**: Missing CSS/XPath selectors produce empty `values` and `ErrorPolicy::LogAndContinue` logs errors without aborting unless configured otherwise.
+
+---
+
+## Degradation Detection
+
+Combine in-pipeline DSL guards with runtime telemetry and strictness flags:
+
+```text
+product = Scraper()
+  | $("html") {
+      abort_if_exists(".captcha, .cf-challenge", key="_degraded", reason="bot_wall")
+      | skip_if_exists(".out-of-stock-deleted")
+    }
+  | $("h1.title") { text | squish | skip_if_empty() -> "title" }
+  | $("script") { text | js_block("window.__INITIAL_STATE__ =") | parse_js("state") }
+  | finalize { debug("post_finalize") }
+```
+
+- **Fail fast on JS drift**: Run with `--strict-js` (CLI) or `set_strict_js(true)` (Python/C++) so `js_block` prefix misses, unbalanced braces, depth overflows, or `--max-scan-bytes` / `--max-digger-tokens` caps raise errors instead of silently skipping.
+- **Track counters**: Inspect `ExtractionMetrics` (`--metrics` / `--metrics-file` / `metrics()`) for rising `selector_misses`, `xpath_misses`, `xpath_errors`, `js_block_prefix_misses`, `parse_js_partial`, `json_parse_failures`, `dict_key_misses`, and `step_errors`.

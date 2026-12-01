@@ -140,11 +140,16 @@ See [`xsel2` DSL & Pipeline Steps](https://github.com/MateusGPe/xsel2/blob/main/
 
 ## Features
 
-- **HTML/XML Scraping & `xsel2` DSL**: CSS selector & XPath 1.0 / 3.1 extraction (`lxml2-query`, `libxml2`), HTML table & metadata extraction, fluent C++/Python pipelines, and an `xsel2` (`.dsl`) parser (`parse_dsl_string`, `load_scrapers`).
-- **JS/JSON Digger**: Heuristically extracts and parses embedded JavaScript/JSON objects, comments, string concatenations, and typed scalars without executing JS.
+- **HTML/XML Scraping & `xsel2` DSL**: CSS selectors & XPath 1.0 / 3.1 extraction (`lxml2-query`, `libxml2`), single-pass multi-field extraction (`find`, `find_all`, `extract_fields`), HTML tables/dl/forms/links/media, Readability article extraction, and a compiled `.dsl` pipeline language with `let`, `pipe`/`use`, `include`, `tee`, `each`, `when_*`, `skip_if_*`, `abort_if_exists`, `save`/`restore`, and `finalize`.
+- **JS/JSON Digger & Hydration**: Heuristically extracts and parses embedded `<script>` JS/JSON objects (`js_block`, `js_blocks`, `parse_js`), comments, string concatenations, and typed scalars without a JS runtime, plus SvelteKit `parse_devalue`, Next.js `parse_rsc`, and HLS `parse_m3u8`.
+- **Open Metadata Standards**: Extracts and normalizes `extract_meta` (OpenGraph, Twitter Cards, JSON-LD, Dublin Core, Citation, Robots), `microdata`, `rdfa`, `microformats`, `coins`, and `format_metadata` profiles.
 - **Multi-Pattern & Fuzzy Algorithms**: Compressed-DFA Aho-Corasick matcher (`AhoCorasick`, `filter`, `replace`, `extract_many`) and UTF-8 Jaro-Winkler / Levenshtein fuzzy matching (`fuzzy_filter`, `similarity`).
-- **JSON & CSV Queries**: JMESPath, JSONPath, JSON Schema, and CSV parsing/serialization powered by `jsoncons`.
-- **Regex, Text, URL, Date & Unicode Steps**: RE2 regex filtering/replacement/extraction, RFC 3986 URL normalization, `absl::Time` date parsing, `utf8proc` Unicode normalization, and `FNV-1a 64`/`SHA-256`/Base64.
+- **JSON, CSV & Schema Queries**: JMESPath, JSONPath, JSON Schema validation, and CSV parsing/serialization powered by `jsoncons`.
+- **Text, URL, Date, Phone, Crypto & Unicode**: RE2 regex filtering/replacement/extraction, RFC 3986 URL normalization & `parse_srcset`/`css_url`, `absl::Time` date & duration parsing, `format_phone`/`extract_phones` (built-in RE2 or optional `libphonenumber`), `utf8proc` Unicode normalization, `decode_cf_email`/`rot13`/`visible_text`, `FNV-1a 64`/`SHA-256`/Base64, and `decrypt_aes128`.
+- **Telemetry, Error Policies & Safety Limits**: `ErrorPolicy` (`LogAndContinue`, `ThrowOnError`, `CollectErrors`), 21-counter `ExtractionMetrics` (`--metrics`, `--metrics-file`), `--strict-js`, `--max-scan-bytes`, and `--max-digger-tokens`.
+- **4 Targets**: Multi-threaded CLI (`xsel2 --batch -j 0`), Python bindings (`scraperpy` with `.pyi` stubs), C++20 static libraries (`xsel_common`, `digger`, `xsel_query`, `scraper`), and WebAssembly (`xsel2` Playground).
+
+See the [Complete Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) for the full categorized matrix of all 117 steps, 18 aliases, CLI flags, Python symbols, C++ APIs, and CMake options.
 
 ---
 
@@ -155,6 +160,7 @@ See [`xsel2` DSL & Pipeline Steps](https://github.com/MateusGPe/xsel2/blob/main/
 | [Website & Interactive Docs](https://mateusgpe.github.io/xsel2/) | Full documentation site |
 | [Live WASM Playground](https://mateusgpe.github.io/xsel2/playground/) | Interactive browser-based `xsel2` DSL & HTML playground |
 | [Quickstart](https://github.com/MateusGPe/xsel2/blob/main/docs/quickstart.md) | Prerequisites, CMake presets, helper scripts, building, testing, and 5-minute walkthrough |
+| [Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) | Complete categorized inventory of all 117 steps, 18 aliases, CLI flags, Python symbols, C++20 APIs, and CMake options |
 | [CLI Reference](https://github.com/MateusGPe/xsel2/blob/main/docs/cli.md) | `xsel2` CLI (single input, `stdin` pipe, and multi-threaded `--batch`) |
 | [Python Bindings (`scraperpy`)](https://github.com/MateusGPe/xsel2/blob/main/docs/python.md) | `ScraperPy`, `Document`, `scrape_many`, `InsertMode`, `AhoCorasick`, `.dsl` loading, JSON queries, and `pip`/`uv` packaging |
 | [`xsel2` DSL & Pipeline Steps](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl-and-steps.md) | Complete `xsel2` DSL (`.dsl`) manual: syntax, sugar, execution/merge model, caveats, control flow & composition, and pipeline steps reference |
@@ -166,9 +172,29 @@ Type stubs for `scraperpy` are provided in [`scraperpy-stubs/_scraperpy.pyi`](ht
 
 ---
 
+## Limitations
+
+- **Static HTML & no JS execution**: `xsel2` parses static HTML/XML with `libxml2` (or `lexbor` for HTML5 parsing into a `libxml2` DOM tree when built with `-DLXML2_QUERY_HTML5=ON`) and extracts embedded `<script>` state heuristically via `digger` without running a browser or JS engine. Pages that require client-side JavaScript execution or network fetching must be rendered/fetched beforehand. (Optional `QuickJS` execution and a full `lexbor` replacement of the `libxml2` tree are possibilities down the line, though not currently implemented.)
+- **Parser & regex bounds**: `digger` and `jsoncons` enforce `MAX_PARSE_DEPTH = 512` / `MAX_JSON_DEPTH = 512` (configurable `json_parse` `max_nesting_depth = 1024`). Regex steps use `re2` (linear-time, no lookahead/lookbehind/backreferences), and fuzzy matching case-insensitivity folds ASCII `A-Z` only.
+- **Build & backend options**: XPath 3.1 (`XSEL_USE_XPATH3`), AES-128-CBC (`XSEL_USE_AES`), and phone extraction (`XSEL_USE_PHONE`) are compile-time options (enabled by default), with Google `libphonenumber` optional (`XSEL_USE_LIBPHONENUMBER`).
+
+See the [Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md#limitations) and [DSL & Pipeline Steps](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl-and-steps.md#limitations) for the full engine-by-engine breakdown.
+
+---
+
+## Degradation Detection
+
+`xsel2` provides built-in telemetry and strictness controls to catch silent extraction drift (such as upstream HTML layout changes or truncated `<script>` payloads) in CI and production:
+
+- **21-counter `ExtractionMetrics`**: Tracks `selector_attempts`/`selector_misses`, `xpath_attempts`/`xpath_misses`/`xpath_errors`, `js_block_prefix_misses`/`js_block_unbalanced`/`js_block_limit_exceeded`, `parse_js_partial`/`parse_js_depth_overflows`/`parse_js_limit_exceeded`, `json_parse_failures`, `csv_parse_failures`, `structured_parse_failures`, `dict_key_misses`, and `step_errors` (exposed via `--metrics`/`--metrics-file` in CLI, `s.metrics()` in Python, and `last_metrics()` in C++).
+- **Strict JS & safety caps**: Enable `--strict-js` / `set_strict_js(true)` to fail visibly on `js_block` or `parse_js` degradation, and bound work with `--max-scan-bytes` / `--max-digger-tokens`.
+- **Error policies & DSL guards**: Switch from `ErrorPolicy::LogAndContinue` to `ThrowOnError` or `CollectErrors`, and use `abort_if_exists`, `skip_if_exists`, and `skip_if_empty` to gate broken pages.
+
+---
+
 ## Building from Source (C++20)
 
-Requires a C++20 compiler (GCC, Clang, or MSVC), CMake >= 3.24, and Python 3 dev headers. Dependencies (`jsoncons`, `pybind11`, `lxml2-query`, `abseil-cpp`, `re2`, `utf8proc`, `Catch2`) are fetched automatically via [CPM.cmake](https://github.com/MateusGPe/xsel2/blob/main/cmake/CPM.cmake). `libxml2` uses the system package if found, and falls back to fetching `GNOME/libxml2` via CPM otherwise (controlled by `-DXSEL_FETCH_LIBXML2=AUTO|ON|OFF`). XPath 3.1 (`xpath3` / `XPath3`) and AES-128-CBC (`decrypt_aes128` / `DecryptAes128`) are enabled by default via `-DXSEL_USE_XPATH3=ON|OFF` and `-DXSEL_USE_AES=ON|OFF`.
+Requires a C++20 compiler (GCC, Clang, or MSVC), CMake >= 3.24, and Python 3 dev headers. Dependencies (`jsoncons`, `pybind11`, `lxml2-query`, `abseil-cpp`, `re2`, `utf8proc`, `Catch2`) are fetched automatically via [CPM.cmake](https://github.com/MateusGPe/xsel2/blob/main/cmake/CPM.cmake). `libxml2` uses the system package if found, and falls back to fetching `GNOME/libxml2` via CPM otherwise (controlled by `-DXSEL_FETCH_LIBXML2=AUTO|ON|OFF`). XPath 3.1 (`xpath3` / `XPath3`), AES-128-CBC (`decrypt_aes128` / `DecryptAes128`), and phone extraction/formatting (`format_phone`, `extract_phones`) are enabled by default via `-DXSEL_USE_XPATH3=ON|OFF`, `-DXSEL_USE_AES=ON|OFF`, and `-DXSEL_USE_PHONE=ON|OFF` (with optional `-DXSEL_USE_LIBPHONENUMBER=ON|OFF` to use Google `libphonenumber`).
 
 ```bash
 cmake --preset debug

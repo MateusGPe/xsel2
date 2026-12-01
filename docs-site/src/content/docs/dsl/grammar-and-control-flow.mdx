@@ -103,3 +103,17 @@ See [Control Flow, Branching, Slots & Composition](/xsel2/dsl/steps-reference/#c
 
 ---
 
+## Limitations
+
+- **Declarative control flow only**: `.dsl` supports `each`, `when_exists`, `unless_exists`, `when_match`, `tee`, `save`/`restore`, `skip_if_*`, `abort_if_exists`, and `finalize`—there are no arbitrary `while`/`for` loops, arithmetic expressions, or user-defined functions beyond `pipe` / `use` and `include`.
+- **Static `let` interpolation**: `let name = value` variables are resolved at DSL parse time, not dynamically per-node at runtime.
+- **Slot scope**: `save("slot")` / `restore("slot")` state is scoped to a single matched node's `ExecutionContext` and does not persist across sibling nodes or `each(...)` sub-extractors.
+
+---
+
+## Degradation Detection
+
+- **Structural page guards**: Place `abort_if_exists(".captcha", key="_error", reason="blocked")` in an early `$("html")` extractor to detect anti-bot walls or error templates while still allowing `finalize { ... }` to emit a structured diagnostic object.
+- **Item-level filtering & fallbacks**: Combine `skip_if_exists`, `skip_if_empty()`, `when_exists` / `unless_exists`, and `?? "fallback"` (`default`) to prevent partial cards from polluting output arrays.
+- **Strictness & metrics**: Run compiled `.dsl` pipelines with `--strict-js` and `--metrics` (or `set_strict_js(true)` + `metrics()`) to surface `js_block` / `parse_js` degradation and `selector_misses`.
+

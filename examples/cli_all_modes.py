@@ -92,4 +92,15 @@ with tempfile.TemporaryDirectory() as td:
     assert r_outdir.returncode == 0
     assert (out_dir / "a.html.json").exists() and (out_dir / "b.html.json").exists()
 
+    # 5. --metrics, --metrics-file, --strict-js, --max-scan-bytes, --max-digger-tokens
+    metrics_file = tmp / "metrics.json"
+    r_metrics = run_cli([
+        "-s", "h1.t", "--html", inline_html, "-c",
+        "--metrics", "--metrics-file", str(metrics_file),
+        "--strict-js", "--max-scan-bytes", "65536", "--max-digger-tokens", "4096",
+    ])
+    assert r_metrics.returncode == 0
+    assert json.loads(r_metrics.stderr)["selector_attempts"] >= 1
+    assert json.loads(metrics_file.read_text(encoding="utf-8"))["selector_attempts"] >= 1
+
 print("ex_09_cli_all_modes: ALL ASSERTIONS PASSED")

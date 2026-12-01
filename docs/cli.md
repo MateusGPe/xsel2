@@ -45,6 +45,11 @@ Run `xsel2 --help` (or `-h`) to print usage.
 | `--json-object` | No | Batch output: single JSON object keyed by file path on `stdout` |
 | `--out-dir <dir>` | No | Batch output: write `<dir>/<filename>.json` for each input file |
 | `-j`, `--threads <N>` | No | Worker thread count for `--batch` (default `1`; `0` = auto-detect hardware concurrency) |
+| `--metrics` | No | Print JSON extraction metrics (`ExtractionMetrics`) to `stderr` |
+| `--metrics-file <path>` | No | Write JSON extraction metrics to `<path>` |
+| `--strict-js` | No | Fail visibly on `js_block` / `parse_js` degradation (prefix miss, unbalanced braces, depth overflow, or scan/token limit) |
+| `--max-scan-bytes <N>` | No | Cap bytes scanned by `js_block` (`0` = unlimited) |
+| `--max-digger-tokens <N>` | No | Cap tokens parsed by `parse_js` (`0` = unlimited) |
 | `-h`, `--help` | No | Print usage and exit |
 
 ---
@@ -82,3 +87,39 @@ xsel2 -d examples/product.dsl --batch examples/sample.html examples/metadata_sam
 # Write one .json file per input into out/
 xsel2 -d examples/product.dsl -n summary --batch examples/*.html --out-dir out -j 0 -c
 ```
+
+### Telemetry & JS Safety Limits
+
+```bash
+# Print ExtractionMetrics JSON to stderr
+xsel2 -d examples/product.dsl -n summary --html examples/sample.html --metrics
+
+# Write metrics to a file and fail visibly on JS digger degradation
+xsel2 -d examples/product.dsl -n summary --html examples/sample.html --metrics-file metrics.json --strict-js
+
+# Cap bytes scanned by js_block and tokens parsed by parse_js
+xsel2 -d examples/js_json_and_csv.dsl --html examples/js_digger_json_csv_queries.html --max-scan-bytes 65536 --max-digger-tokens 4096
+```
+
+---
+
+## Limitations
+
+- **Local files & `stdin` only**: `xsel2` has no built-in HTTP client or browser engine. Pipe fetched HTML via `stdin` (`curl -s URL | xsel2 ... -c`) or pass local files (`--html` / `--batch`).
+- **Quick CSS mode (`-s`) scope**: `-s` only selects elements and extracts text or `-a` attributes; use `-d <file.dsl>` for regex, JS digger, XPath, JSON/CSV, or control-flow pipelines.
+- **Static & heuristic parsing**: `js_block` and `parse_js` do not execute JavaScript and enforce `MAX_PARSE_DEPTH = 512`; regex steps use `re2` (no lookahead/lookbehind/backreferences).
+
+---
+
+## Degradation Detection
+
+Use `--strict-js`, `--metrics-file`, and safety caps in CI or batch jobs to fail fast or alert when upstream HTML/JS changes:
+
+```bash
+# Fail visibly on JS digger degradation and write 21-counter telemetry to metrics.json
+xsel2 -d examples/product.dsl -n summary --batch pages/*.html -j 0 \
+  --ndjson --strict-js --max-scan-bytes 65536 --max-digger-tokens 4096 \
+  --metrics-file metrics.json
+```
+
+When `--strict-js` is set, the CLI also switches `ErrorPolicy` to `ThrowOnError` so any `js_block` / `parse_js` degradation (prefix miss, unbalanced braces, depth overflow, or scan/token cap hit) exits non-zero. For non-JS selector drift, monitor `selector_misses` vs. `selector_attempts` and `xpath_misses` / `xpath_errors` in `--metrics` / `--metrics-file`.

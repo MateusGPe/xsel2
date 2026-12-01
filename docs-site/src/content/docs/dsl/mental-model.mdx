@@ -227,3 +227,16 @@ All dictionary and JSON transformation steps (`flatten`, `pick_keys`, `omit_keys
 
 ---
 
+## Limitations
+
+- **Static DOM & heuristic JS**: The DSL executes against a static `libxml2` DOM (which can be parsed via `lexbor` HTML5 when built with `-DLXML2_QUERY_HTML5=ON`) and heuristic `digger` token stream (`MAX_PARSE_DEPTH = 512`)—no browser rendering or JS evaluation occurs. (Optional `QuickJS` execution and a full `lexbor` replacement of the `libxml2` tree are possibilities under consideration down the line.)
+- **Empty-by-default stack semantics**: Unmatched `select` / `xpath` selectors or empty `values` do not throw under the default `ErrorPolicy::LogAndContinue`; steps downstream simply receive an empty `values` vector.
+- **Engine bounds**: `re2` disallows lookaround/backreferences, `jsoncons` enforces `MAX_JSON_DEPTH = 512`, and `fuzzy_filter` / `similarity` `case_sensitive=false` folds ASCII `A-Z` only.
+
+---
+
+## Degradation Detection
+
+- **In-DSL guards**: Use `abort_if_exists(selector, key, reason)` to flag and halt on error/captcha pages (while still running `finalize`), `skip_if_exists(selector)` / `skip_if_empty()` to drop incomplete items, and `debug("label")` to trace `values` and `dict` mid-pipeline.
+- **Runtime telemetry & strict mode**: Pair `.dsl` files with `--strict-js` / `set_strict_js(true)` and `--metrics` / `s.metrics()` to catch `selector_misses`, `js_block_prefix_misses`, `parse_js_partial`, and `step_errors` across runs.
+
