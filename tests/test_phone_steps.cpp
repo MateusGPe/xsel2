@@ -107,4 +107,30 @@ TEST_CASE("DSL parses format_phone and extract_phones", "[dsl][phone]") {
   REQUIRE(out["primary"].as_string() == "(415) 555-0199");
 }
 
+TEST_CASE("Expanded TDD: phone_backend and steps edge cases", "[phone][tdd][edge]") {
+  using xsel::phone::Style;
+
+  // Empty, whitespace, and non-phone text
+  CHECK_FALSE(xsel::phone::format_phone("", "US", Style::E164).has_value());
+  CHECK_FALSE(xsel::phone::format_phone("   ", "US", Style::E164).has_value());
+  CHECK_FALSE(xsel::phone::format_phone("not a phone", "US", Style::E164).has_value());
+  CHECK(xsel::phone::extract_phones("no numbers 123 here", "US", Style::E164).empty());
+
+  // tel: URI and extension parameter
+  const auto tel_e164 =
+      xsel::phone::format_phone("tel:+1-415-555-2671", "US", Style::E164);
+  CHECK(tel_e164 == "+14155552671");
+  const auto ext_e164 =
+      xsel::phone::format_phone("415-555-2671 x99", "US", Style::E164);
+  CHECK(ext_e164 == "+14155552671");
+
+  // FormatPhoneStep drop_invalid = false keeps invalid items untouched
+  std::vector<std::string> vals = {"(415) 555-2671", "invalid"};
+  jsoncons::json dict = jsoncons::json::object();
+  scraper::FormatPhoneStep("US", "e164", false).apply(dummy_node(), vals, dict);
+  REQUIRE(vals.size() == 2);
+  CHECK(vals[0] == "+14155552671");
+  CHECK(vals[1] == "invalid");
+}
+
 #endif // XSEL_USE_PHONE

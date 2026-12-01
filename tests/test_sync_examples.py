@@ -118,3 +118,27 @@ def test_sync_remove_flag_and_protects_exclusive_presets(tmp_path: Path) -> None
     assert res_rm.returncode == 0, res_rm.stderr
     data = json.loads(out_json.read_text(encoding="utf-8"))
     assert "a" not in data["presets"]
+
+
+
+def test_sync_idempotent_second_run(tmp_path: Path) -> None:
+    examples_dir = tmp_path / "examples"
+    examples_dir.mkdir()
+    dsl = examples_dir / "demo.dsl"
+    dsl.write_text(
+        '// @playground id=demo_id label="Demo" html=demo.html scraper=s\n'
+        's = Scraper() | $("h1") { text -> "title" }\n',
+        encoding="utf-8",
+    )
+    (examples_dir / "demo.html").write_text("<h1>Hello</h1>", encoding="utf-8")
+    docsite_json = tmp_path / "presets.json"
+    docsite_json.write_text(json.dumps({"presets": []}), encoding="utf-8")
+
+    env = {"XSEL_EXAMPLES_DIR": str(examples_dir), "XSEL_DOCSITE_PRESETS": str(docsite_json)}
+    r1 = _run_sync([], extra_env=env)
+    assert r1.returncode == 0
+    first_content = docsite_json.read_text(encoding="utf-8")
+
+    r2 = _run_sync([], extra_env=env)
+    assert r2.returncode == 0
+    assert docsite_json.read_text(encoding="utf-8") == first_content

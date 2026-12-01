@@ -3229,3 +3229,126 @@ TEST_CASE("Slice 4 TDD: TableStep, UrlPartStep, RegexFindAllStep, RdfaStep scopi
     CHECK(d["rsc"]["0"]["user"]["name"].as<std::string>() == "Alice");
   }
 }
+
+
+TEST_CASE("Expanded TDD: steps edge cases for meta, table, dates, numbers, visible_text, and xpath3",
+          "[steps][tdd][edge]") {
+  // 1. ExtractMetaStep with interleaved og:image tags & malformed JSON-LD alongside valid JSON-LD
+  {
+    Document doc;
+    doc.parseMemory(R"(
+      <html><head>
+        <meta property="og:image" content="/a.png">
+        <meta property="og:image:width" content="640">
+        <meta property="og:image:height" content="480">
+        <meta property="og:image" content="/b.png">
+        <meta property="og:image:width" content="invalid_px">
+        <script type="application/ld+json">{ invalid json </script>
+        <script type="application/ld+json">{"@type": "Product", "name": "Widget"}</script>
+      </head></html>
+    )");
+    auto html_node = *doc.Find("html")[0];
+    std::vector<std::string> vals;
+    jsoncons::json dict = jsoncons::json::object();
+    scraper::ExtractMetaStep("meta", true, {}, false, "spec", false, "")
+        .apply(html_node, vals, dict);
+    REQUIRE(dict["meta"]["open_graph"]["images"].size() == 2);
+    CHECK(dict["meta"]["open_graph"]["images"][0]["width"].as<int>() == 640);
+    CHECK(dict["meta"]["open_graph"]["images"][0]["height"].as<int>() == 480);
+    CHECK(dict["meta"]["open_graph"]["images"][1]["width"].as<std::string>() == "invalid_px");
+    REQUIRE(dict["meta"]["json_ld"].size() == 1);
+    CHECK(dict["meta"]["json_ld"][0]["name"].as<std::string>() == "Widget");
+  }
+
+  // 2. TableStep with colspan + empty cells
+  {
+    Document doc;
+    doc.parseMemory(R"(
+      <table>
+        <thead><tr><th>A</th><th>B</th><th>C</th></tr></thead>
+        <tbody><tr><td colspan="2">AB</td><td></td></tr></tbody>
+      </table>
+    )");
+    auto tbl = *doc.Find("table")[0];
+    std::vector<std::string> vals;
+    jsoncons::json dict = jsoncons::json::object();
+    scraper::TableStep("rows", true).apply(tbl, vals, dict);
+    REQUIRE(dict["rows"].is_array());
+    REQUIRE(dict["rows"].size() == 1);
+    CHECK(dict["rows"][0]["A"].as<std::string>() == "AB");
+    CHECK(dict["rows"][0]["C"].as<std::string>().empty());
+  }
+
+  // 3. ParseDateStep leap years and invalid Feb 29 (UTC/ISO-8601, TZ-independent)
+  {
+    jsoncons::json dict = jsoncons::json::object();
+    std::vector<std::string> vals = {"2024-02-29", "2023-02-29", "2026-11-30T12:30:00Z"};
+    scraper::ParseDateStep().apply(dummy_node(), vals, dict);
+    REQUIRE(vals.size() == 2);
+    CHECK(vals[0] == "2024-02-29T00:00:00Z");
+    CHECK(vals[1].rfind("2026-11-30", 0) == 0);
+  }
+
+  // 4. ParseNumberStep formatted numbers and ParseCompactNumberStep suffixes
+  {
+    jsoncons::json dict = jsoncons::json::object();
+    std::vector<std::string> vals = {"$2,345.67", "bad"};
+    scraper::ParseNumberStep(".", ",", true).apply(dummy_node(), vals, dict);
+    REQUIRE(vals.size() == 1);
+    CHECK(std::stod(vals[0]) == Catch::Approx(2345.67));
+
+    std::vector<std::string> cvals = {"1.5K", "2M"};
+    scraper::ParseNumberStep(".", ",", true, "", {}, true).apply(dummy_node(), cvals, dict);
+    REQUIRE(cvals.size() == 2);
+    CHECK(std::stod(cvals[0]) == Catch::Approx(1500.0));
+    CHECK(std::stod(cvals[1]) == Catch::Approx(2000000.0));
+  }
+
+  // 5. VisibleTextStep nested display:none / visibility:hidden
+  {
+    Document doc;
+    doc.parseMemory(R"(
+      <div class="vis">
+        Visible
+        <span style="display:none">Hidden1</span>
+        <span style="visibility:hidden">Hidden2<b style="visibility:visible">ShownChild</b></span>
+      </div>
+    )");
+    auto div = *doc.Find("div.vis")[0];
+    std::vector<std::string> vals;
+    jsoncons::json dict = jsoncons::json::object();
+    scraper::VisibleTextStep().apply(div, vals, dict);
+    REQUIRE(vals.size() == 1);
+    CHECK(vals[0].find("Visible") != std::string::npos);
+    CHECK(vals[0].find("Hidden1") == std::string::npos);
+    CHECK(vals[0].find("Hidden2") == std::string::npos);
+  }
+
+#ifdef XSEL_USE_XPATH3
+  // 6. XPath3Step empty sequence and function item FOTY0014
+  {
+    Document doc;
+    doc.parseMemory("<ul><li>A</li></ul>");
+    auto ul = *doc.Find("ul")[0];
+    std::vector<std::string> vals;
+    jsoncons::json dict = jsoncons::json::object();
+    scraper::XPath3Step("()", "").apply(ul, vals, dict);
+    CHECK(vals.empty());
+
+    scraper::XPath3Step fn_step("function($x) { $x + 1 }", "");
+    CHECK_THROWS_AS(fn_step.apply(ul, vals, dict), std::exception);
+  }
+#endif
+
+#ifdef XSEL_USE_AES
+  // 7. DecryptAes128Step rejects invalid PKCS#7 padding under strict/throw
+  {
+    jsoncons::json dict = jsoncons::json::object();
+    std::vector<std::string> vals = {"00000000000000000000000000000000"};
+    scraper::DecryptAes128Step step("2b7e151628aed2a6abf7158809cf4f3c",
+                                    "000102030405060708090a0b0c0d0e0f",
+                                    "hex", true);
+    CHECK_THROWS_AS(step.apply(dummy_node(), vals, dict), std::runtime_error);
+  }
+#endif
+}

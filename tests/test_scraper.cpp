@@ -833,3 +833,41 @@ TEST_CASE("Slice 3 TDD: Scraper copy semantics, finalize ErrorPolicy, and Each s
   scraper::ScraperBuilder bad_each;
   CHECK_THROWS_AS(bad_each.Each("div[invalid", "x", {}), std::runtime_error);
 }
+
+
+TEST_CASE("Expanded TDD: ScraperBuilder multi-select merge, CollectErrors, caps, and missing file",
+          "[scraper][tdd][edge]") {
+  // Multiple select blocks with colliding top-level keys combine into an array
+  scraper::ScraperBuilder sb;
+  sb.Select("h1").Text().Set("meta.title");
+  sb.Select("p.author").Text().Set("meta.author");
+  const auto out = sb.scrape_from_string("<h1>Title</h1><p class='author'>Ada</p>");
+  REQUIRE(out.is_array());
+  REQUIRE(out.size() == 2);
+  CHECK(out[0]["meta"]["title"].as<std::string>() == "Title");
+  CHECK(out[1]["meta"]["author"].as<std::string>() == "Ada");
+
+  // CollectErrors accumulates across multiple selectors
+  scraper::ScraperBuilder err_sb;
+  err_sb.set_error_policy(scraper::ErrorPolicy::CollectErrors);
+  err_sb.Select("div").JmesPath("bad.");
+  err_sb.Select("span").JsonPath("$[invalid");
+  (void)err_sb.scrape_from_string("<div>a</div><span>b</span>");
+  CHECK(err_sb.errors().size() == 2);
+  CHECK(err_sb.metrics().step_errors == 2);
+
+  // scrape_from_file on nonexistent path returns empty object without throwing
+  scraper::ScraperBuilder file_sb;
+  file_sb.Select("h1").Text().Set("title");
+  const auto missing = file_sb.scrape_from_file("nonexistent_xsel2_test_file_12345.html");
+  CHECK(missing.is_object());
+  CHECK(missing.empty());
+
+  // max_scan_bytes truncates JS block scanning
+  scraper::ScraperBuilder cap_sb;
+  cap_sb.set_max_scan_bytes(16);
+  cap_sb.Select("script").Text().JsBlock("window.X = {", "};").Set("x");
+  const std::string big_js = "<script>window.X = { a: 1, b: 2, c: 3, d: 4 };</script>";
+  const auto capped = cap_sb.scrape_from_string(big_js);
+  CHECK_FALSE(capped.contains("x"));
+}

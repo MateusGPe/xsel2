@@ -304,3 +304,32 @@ TEST_CASE("AhoCorasick matches raw non-UTF-8 byte patterns",
   CHECK(matches[0].start == 2u);
   CHECK(matches[0].length == 3u);
 }
+
+
+TEST_CASE("Expanded TDD: AhoCorasick empty patterns, single-byte, and Clear >64 reuse",
+          "[ahocorasick][tdd][edge]") {
+  AhoCorasick ac;
+  // Empty pattern is ignored or handled safely without infinite loop
+  ac.AddPattern("");
+  const uint32_t id_a = ac.AddPattern("a");
+  ac.Compile();
+
+  AhoCorasick::MatchList matches;
+  CHECK(ac.Find("aba", matches));
+  REQUIRE(matches.size() == 2u);
+  CHECK(matches[0].pattern_id == id_a);
+  CHECK(matches[0].start == 0u);
+  CHECK(matches[1].start == 2u);
+
+  // Clear and re-populate with >64 patterns (fallback bitset/vector path)
+  ac.Clear();
+  std::string hay;
+  for (int i = 0; i < 70; ++i) {
+    const std::string pat = "p" + std::to_string(i) + "_";
+    ac.AddPattern(pat);
+    hay += pat;
+  }
+  ac.Compile();
+  CHECK(ac.HasAllPatterns(hay));
+  CHECK_FALSE(ac.HasAllPatterns(hay.substr(0, hay.size() - 5)));
+}
