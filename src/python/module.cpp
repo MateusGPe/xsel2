@@ -276,7 +276,7 @@ PYBIND11_MODULE(_scraperpy, m) {
 #ifdef SCRAPERPY_VERSION_INFO
   m.attr("__version__") = SCRAPERPY_VERSION_INFO;
 #else
-  m.attr("__version__") = "0.7.0-dev";
+  m.attr("__version__") = "0.7.1rc1";
 #endif
 
   py::enum_<scraper::QueryAllStep::Type>(m, "Value")
