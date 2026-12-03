@@ -305,6 +305,13 @@ if(XSEL_USE_PHONE)
           set(_XSEL_LIBPHONE_FOUND TRUE)
         endif()
       endif()
+      if(WIN32 AND _XSEL_LIBPHONE_FOUND)
+        # Upstream libphonenumber-targets.cmake links raw Protobuf/ICU library paths
+        # instead of imported targets, omitting transitive static deps (absl::status,
+        # utf8_range, ICU::data) on static builds like vcpkg x64-windows-static-md.
+        find_package(protobuf CONFIG QUIET)
+        find_package(ICU QUIET COMPONENTS uc i18n OPTIONAL_COMPONENTS data)
+      endif()
     endif()
 
     if(NOT _XSEL_LIBPHONE_FOUND)
@@ -371,6 +378,14 @@ if(_XSEL_LIBPHONE_TARGET)
   # Link libphonenumber after CPM absl::* so its system/vcpkg include dirs
   # never shadow _deps/absl-src on MSVC or Unix.
   target_link_libraries(scraper PUBLIC ${_XSEL_LIBPHONE_TARGET})
+  if(WIN32)
+    if(TARGET protobuf::libprotobuf-lite)
+      target_link_libraries(scraper PUBLIC protobuf::libprotobuf-lite)
+    endif()
+    if(TARGET ICU::data)
+      target_link_libraries(scraper PUBLIC ICU::data)
+    endif()
+  endif()
 endif()
 
 # ── Python module target ─────────────────────────────────────────────────────
