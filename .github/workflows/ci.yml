@@ -59,10 +59,13 @@ jobs:
               -DXSEL_USE_XPATH3=ON
               -DLXML2_QUERY_HTML5=OFF
               -DLXML2_QUERY_CSS_RE2=OFF
-          - name: lexbor-html5
+          - name: full
             cmake_flags: >-
               -DXSEL_FETCH_LIBXML2=ON
               -DXSEL_USE_XPATH3=ON
+              -DXSEL_USE_AES=ON
+              -DXSEL_USE_PHONE=ON
+              -DXSEL_USE_LIBPHONENUMBER=ON
               -DLXML2_QUERY_HTML5=ON
               -DLXML2_QUERY_CSS_RE2=ON
 
@@ -71,12 +74,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install libphonenumber (Linux)
+        if: matrix.variant.name == 'full' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libphonenumber-dev
+
+      - name: Install libphonenumber (macOS)
+        if: matrix.variant.name == 'full' && runner.os == 'macOS'
+        run: |
+          brew install libphonenumber
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix)" >> "$GITHUB_ENV"
+
+      - name: Install libphonenumber (Windows)
+        if: matrix.variant.name == 'full' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install libphonenumber:x64-windows-static-md
+          $toolchain = ($env:VCPKG_INSTALLATION_ROOT -replace '\\', '/') + "/scripts/buildsystems/vcpkg.cmake"
+          "VCPKG_CMAKE_ARGS=-DCMAKE_TOOLCHAIN_FILE=$toolchain -DVCPKG_TARGET_TRIPLET=x64-windows-static-md" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Configure Release CLI (${{ matrix.variant.name }})
         run: >
           cmake -B build-cli
           -DCMAKE_BUILD_TYPE=Release
           -DBUILD_TESTING=OFF
           ${{ matrix.variant.cmake_flags }}
+          ${{ env.VCPKG_CMAKE_ARGS }}
 
       - name: Build xsel2 CLI (${{ matrix.variant.name }})
         run: cmake --build build-cli --config Release --target xsel2 --parallel
