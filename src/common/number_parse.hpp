@@ -3,6 +3,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -69,6 +70,22 @@ namespace xsel::common {
   out = val;
   return true;
 #endif
+}
+
+/// Formats a `double` using `std::to_chars` when available, falling back to
+/// `std::ostringstream` on Apple platforms where floating-point `std::to_chars`
+/// is unavailable for deployment targets below macOS 13.3.
+[[nodiscard]] inline std::string format_double_short(double val) {
+#if !defined(__APPLE__)
+  char buf[64];
+  const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), val);
+  if (ec == std::errc{}) {
+    return std::string(buf, static_cast<size_t>(ptr - buf));
+  }
+#endif
+  std::ostringstream oss;
+  oss << val;
+  return oss.str();
 }
 
 } // namespace xsel::common

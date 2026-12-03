@@ -1,27 +1,12 @@
 #include "scraper/dsl/value.hpp"
+#include "common/number_parse.hpp"
 #include "query/json_query.hpp"
 #include <charconv>
 #include <cmath>
 #include <limits>
-#include <sstream>
 #include <stdexcept>
 
 namespace scraper::dsl {
-
-namespace {
-
-std::string format_double_short(double val) {
-  char buf[64];
-  const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), val);
-  if (ec == std::errc{}) {
-    return std::string(buf, static_cast<size_t>(ptr - buf));
-  }
-  std::ostringstream oss;
-  oss << val;
-  return oss.str();
-}
-
-} // namespace
 
 DslValue::DslValue(std::string name, bool is_ident)
     : value(is_ident ? ValueType{Identifier{std::move(name)}}
@@ -38,7 +23,7 @@ std::string DslValue::to_string() const {
     return std::to_string(get_int());
   }
   if (is_double()) {
-    return format_double_short(get_double());
+    return xsel::common::format_double_short(get_double());
   }
   if (is_bool()) {
     return get_bool() ? "true" : "false";
@@ -78,7 +63,7 @@ std::string as_str(const DslValue &v) {
     return std::to_string(v.get_int());
   }
   if (v.is_double()) {
-    return format_double_short(v.get_double());
+    return xsel::common::format_double_short(v.get_double());
   }
   if (v.is_bool()) {
     return v.get_bool() ? "true" : "false";

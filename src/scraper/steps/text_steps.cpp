@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -22,7 +21,6 @@
 #include <lxml2-query.h>
 #include <memory>
 #include <re2/re2.h>
-#include <sstream>
 #include <stdexcept>
 #include <utf8proc.h>
 
@@ -613,16 +611,8 @@ void SimilarityStep::apply(Node, std::vector<std::string> &values,
     }
     values.clear();
   } else {
-    char buf[64];
     for (size_t i = 0; i < values.size(); ++i) {
-      const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), scores[i]);
-      if (ec == std::errc{}) {
-        values[i].assign(buf, static_cast<size_t>(ptr - buf));
-      } else {
-        std::ostringstream oss;
-        oss << scores[i];
-        values[i] = oss.str();
-      }
+      values[i] = xsel::common::format_double_short(scores[i]);
     }
   }
 }
