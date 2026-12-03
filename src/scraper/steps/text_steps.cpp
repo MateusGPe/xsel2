@@ -324,13 +324,7 @@ void StripTagsStep::apply(Node, std::vector<std::string> &values,
 void Base64EncodeStep::apply(Node, std::vector<std::string> &values,
                              jsoncons::json &) {
   for (auto &v : values) {
-    std::string encoded;
-    if (urlsafe_) {
-      absl::WebSafeBase64Escape(v, &encoded);
-    } else {
-      absl::Base64Escape(v, &encoded);
-    }
-    v = std::move(encoded);
+    v = urlsafe_ ? absl::WebSafeBase64Escape(v) : absl::Base64Escape(v);
   }
 }
 
