@@ -105,6 +105,27 @@ jobs:
       - name: Build xsel2 CLI (${{ matrix.variant.name }})
         run: cmake --build build-cli --config Release --target xsel2 --parallel
 
+      - name: Smoke test xsel2 CLI (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          ./build-cli/xsel2 --help > /dev/null
+          printf 'smoke = Scraper() | $("p") { text | format_phone("US", "E164") -> "phone" }\n' > /tmp/smoke.dsl
+          out=$(./build-cli/xsel2 -d /tmp/smoke.dsl --html "<p>(650) 253-0000</p>" -c)
+          echo "Smoke test output: $out"
+          test "$out" = '{"phone":"+16502530000"}'
+
+      - name: Smoke test xsel2 CLI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./build-cli/Release/xsel2.exe --help | Out-Null
+          $dsl = Join-Path $env:RUNNER_TEMP "smoke.dsl"
+          'smoke = Scraper() | $("p") { text | format_phone("US", "E164") -> "phone" }' | Set-Content -Path $dsl -Encoding utf8
+          $out = (& ./build-cli/Release/xsel2.exe -d $dsl --html "<p>(650) 253-0000</p>" -c).Trim()
+          Write-Host "Smoke test output: $out"
+          if ($out -ne '{"phone":"+16502530000"}') { throw "Unexpected smoke test output: $out" }
+
       - name: Package CLI archive (Unix)
         if: runner.os != 'Windows'
         shell: bash

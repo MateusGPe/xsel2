@@ -116,10 +116,50 @@ if(NOT EMSCRIPTEN)
   endif()
 endif()
 
+# Probe abslConfigVersion.cmake without loading abslTargets.cmake so an older
+# distro Abseil (e.g. Ubuntu 24.04's 20220623) never pollutes absl::* targets
+# before CPM falls back to lts_2025_08_14, while newer system Abseil (>= 20250127,
+# e.g. 20260107 on vcpkg or 20260817 on Homebrew) is accepted without CMake's
+# SameMajorVersion lock rejecting it.
+function(_xsel_probe_absl_version config_version_file out_var)
+  set(PACKAGE_FIND_VERSION "0")
+  set(PACKAGE_FIND_VERSION_MAJOR "0")
+  set(PACKAGE_FIND_VERSION_MINOR "0")
+  set(PACKAGE_FIND_VERSION_PATCH "0")
+  set(PACKAGE_FIND_VERSION_TWEAK "0")
+  set(PACKAGE_FIND_VERSION_COUNT 0)
+  include("${config_version_file}")
+  set(${out_var} "${PACKAGE_VERSION}" PARENT_SCOPE)
+endfunction()
+
 if(NOT EMSCRIPTEN)
-  find_package(absl 20250127 CONFIG QUIET)
+  set(_XSEL_ABSL_PROBE_SUFFIXES
+    lib/cmake/absl
+    lib64/cmake/absl
+    share/absl
+    share/cmake/absl)
+  if(CMAKE_LIBRARY_ARCHITECTURE)
+    list(PREPEND _XSEL_ABSL_PROBE_SUFFIXES "lib/${CMAKE_LIBRARY_ARCHITECTURE}/cmake/absl")
+  endif()
+  find_file(_XSEL_ABSL_CONFIG_VERSION
+    NAMES abslConfigVersion.cmake absl-config-version.cmake
+    PATHS ${absl_DIR}
+    PATH_SUFFIXES ${_XSEL_ABSL_PROBE_SUFFIXES}
+    NO_CACHE)
+  if(_XSEL_ABSL_CONFIG_VERSION)
+    _xsel_probe_absl_version("${_XSEL_ABSL_CONFIG_VERSION}" _XSEL_SYSTEM_ABSL_VERSION)
+    if(_XSEL_SYSTEM_ABSL_VERSION AND _XSEL_SYSTEM_ABSL_VERSION VERSION_GREATER_EQUAL "20250127")
+      find_package(absl CONFIG QUIET)
+      if(absl_FOUND)
+        message(STATUS "xsel2: Using system absl ${absl_VERSION} (${absl_DIR})")
+      endif()
+    else()
+      message(STATUS "xsel2: System absl '${_XSEL_SYSTEM_ABSL_VERSION}' at ${_XSEL_ABSL_CONFIG_VERSION} is < 20250127; falling back to CPM")
+    endif()
+  endif()
 endif()
 if(NOT absl_FOUND)
+  message(STATUS "xsel2: Using CPM absl (lts_2025_08_14)")
   # Do not pass SYSTEM ON to absl: marking _deps/absl-src as -isystem lets
   # /usr/local/include (e.g. Homebrew abseil from libphonenumber) shadow it on macOS.
   CPMAddPackage(
@@ -299,6 +339,9 @@ if(XSEL_USE_PHONE)
       set(_XSEL_LIBPHONE_TARGET phonenumber-static)
     elseif(TARGET xsel_system_libphonenumber)
       set(_XSEL_LIBPHONE_TARGET xsel_system_libphonenumber)
+    endif()
+    if(_XSEL_LIBPHONE_TARGET)
+      message(STATUS "xsel2: Using libphonenumber target '${_XSEL_LIBPHONE_TARGET}'")
     endif()
   endif()
 endif()
