@@ -116,18 +116,23 @@ if(NOT EMSCRIPTEN)
   endif()
 endif()
 
-# Do not pass SYSTEM ON to absl: marking _deps/absl-src as -isystem lets
-# /usr/local/include (e.g. Homebrew abseil from libphonenumber) shadow it on macOS.
-CPMAddPackage(
-  NAME absl
-  GITHUB_REPOSITORY abseil/abseil-cpp
-  GIT_TAG lts_2025_08_14
-  GIT_SHALLOW TRUE
-  OPTIONS
-    "ABSL_PROPAGATE_CXX_STD ON"
-    "ABSL_BUILD_TESTING OFF"
-    "ABSL_BUILD_TEST_HELPERS OFF"
-    "ABSL_ENABLE_INSTALL OFF")
+if(NOT EMSCRIPTEN)
+  find_package(absl 20250127 CONFIG QUIET)
+endif()
+if(NOT absl_FOUND)
+  # Do not pass SYSTEM ON to absl: marking _deps/absl-src as -isystem lets
+  # /usr/local/include (e.g. Homebrew abseil from libphonenumber) shadow it on macOS.
+  CPMAddPackage(
+    NAME absl
+    GITHUB_REPOSITORY abseil/abseil-cpp
+    GIT_TAG lts_2025_08_14
+    GIT_SHALLOW TRUE
+    OPTIONS
+      "ABSL_PROPAGATE_CXX_STD ON"
+      "ABSL_BUILD_TESTING OFF"
+      "ABSL_BUILD_TEST_HELPERS OFF"
+      "ABSL_ENABLE_INSTALL OFF")
+endif()
 
 CPMAddPackage(
   NAME re2
