@@ -116,12 +116,13 @@ if(NOT EMSCRIPTEN)
   endif()
 endif()
 
+# Do not pass SYSTEM ON to absl: marking _deps/absl-src as -isystem lets
+# /usr/local/include (e.g. Homebrew abseil from libphonenumber) shadow it on macOS.
 CPMAddPackage(
   NAME absl
   GITHUB_REPOSITORY abseil/abseil-cpp
   GIT_TAG lts_2025_08_14
   GIT_SHALLOW TRUE
-  SYSTEM ON
   OPTIONS
     "ABSL_PROPAGATE_CXX_STD ON"
     "ABSL_BUILD_TESTING OFF"
@@ -284,14 +285,15 @@ if(XSEL_USE_PHONE)
     endif()
 
     target_compile_definitions(scraper PUBLIC XSEL_USE_LIBPHONENUMBER)
+    set(_XSEL_LIBPHONE_TARGET "")
     if(TARGET libphonenumber::phonenumber)
-      target_link_libraries(scraper PUBLIC libphonenumber::phonenumber)
+      set(_XSEL_LIBPHONE_TARGET libphonenumber::phonenumber)
     elseif(TARGET phonenumber)
-      target_link_libraries(scraper PUBLIC phonenumber)
+      set(_XSEL_LIBPHONE_TARGET phonenumber)
     elseif(TARGET phonenumber-static)
-      target_link_libraries(scraper PUBLIC phonenumber-static)
+      set(_XSEL_LIBPHONE_TARGET phonenumber-static)
     elseif(TARGET xsel_system_libphonenumber)
-      target_link_libraries(scraper PUBLIC xsel_system_libphonenumber)
+      set(_XSEL_LIBPHONE_TARGET xsel_system_libphonenumber)
     endif()
   endif()
 endif()
@@ -317,6 +319,11 @@ target_link_libraries(scraper PUBLIC
   absl::flat_hash_set
   absl::time
   utf8proc)
+if(_XSEL_LIBPHONE_TARGET)
+  # Link libphonenumber after CPM absl::* so its system/vcpkg include dirs
+  # never shadow _deps/absl-src on MSVC or Unix.
+  target_link_libraries(scraper PUBLIC ${_XSEL_LIBPHONE_TARGET})
+endif()
 
 # ── Python module target ─────────────────────────────────────────────────────
 if(NOT EMSCRIPTEN)
