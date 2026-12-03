@@ -241,6 +241,9 @@ if(XSEL_USE_PHONE)
 
     set(_XSEL_LIBPHONE_FOUND FALSE)
     if(NOT XSEL_FETCH_LIBPHONENUMBER STREQUAL "ON")
+      # Homebrew's libphonenumber-targets.cmake references Boost::date_time without
+      # calling find_dependency(Boost) in libphonenumber-config.cmake.
+      find_package(Boost QUIET OPTIONAL_COMPONENTS date_time thread)
       find_package(libphonenumber CONFIG QUIET)
       if(TARGET libphonenumber::phonenumber OR TARGET phonenumber)
         set(_XSEL_LIBPHONE_FOUND TRUE)
