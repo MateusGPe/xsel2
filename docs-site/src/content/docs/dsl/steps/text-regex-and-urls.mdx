@@ -1,0 +1,440 @@
+---
+title: Text, Regex, URLs & Parsing
+description: Pipeline steps for text cleaning, encoding/hashing, URL normalization, RE2 regex & Aho-Corasick filtering, slicing, dates, prices, bytes, Unicode, fuzzy matching, and phones.
+---
+
+import { Aside, Badge } from '@astrojs/starlight/components';
+
+## Text Normalization & Manipulation
+
+All steps in this section operate in-place on `values` (except `split`, which expands `values`, `join`, which collapses `values` to 1 item, and hydration/deobfuscation steps like `parse_devalue`, `parse_rsc`, and `parse_m3u8` which write to `dict`).
+
+| Step | Parameters & Defaults | Aliases | Notes |
+| --- | --- | --- | --- |
+| `trim` | `()` | `strip` | Trims ASCII whitespace `" \t\n\r\f\v"` |
+| `squish` | `()` | `clean`, `normalize_whitespace` | Trims & collapses whitespace runs |
+| `lower` | `()` | — | Lowercases each value |
+| `upper` | `()` | — | Uppercases each value |
+| `unescape` | `(url_decode=true)` | — | Decodes `\n`, `\uXXXX`, and optional `%XX` |
+| `replace` | `(from, to="", first_only=false)` or `(mapping)` | — | Replaces **all** occurrences by default (or single-pass AC via dict) |
+| `split` | `(delimiter, keep_empty_parts=false)` | — | Splits each value into multiple items |
+| `join` | `(delimiter)` | — | Joins all `values` into 1 string |
+| `prepend` | `(prefix)` | — | Prepends `prefix` to each value |
+| `append` | `(suffix)` | — | Appends `suffix` to each value |
+| `drop_empty` | `(also_trim=true)` | — | Removes empty (or whitespace-only) items |
+| `substring` | `(start_pos, length=null)` | — | Byte-indexed slice with negative support |
+| `strip_comments` | `(multiline=true, single_line=true)` | — | Strips `/* ... */` and `// ...` |
+| `strip_tags` | `()` | — | Strips `<...>` HTML/XML tags |
+| `base64_encode` | `(urlsafe=false)` | — | Standard or URL-safe Base64 encode |
+| `base64_decode` | `(urlsafe=false)` | — | Standard or URL-safe Base64 decode |
+| `hex_encode` | `()` | — | Lowercase hexadecimal encoding |
+| `hex_decode` | `(allow_0x_prefix=true)` | — | Decodes hex strings (optional `0x`/`0X` prefix) |
+| `hash` | `(algo="fnv1a64")` | — | `"fnv1a64"` or `"sha256"` hex digest |
+| `hmac_sha256` | `(secret)` | — | Lowercase hex HMAC-SHA256 digest |
+| `truncate` | `(max_len, suffix="...")` | — | UTF-8-safe truncation with optional suffix |
+| `strip_control_chars` | `(keep_newlines=true)` | — | Removes ASCII control chars (optionally keeps `\n`/`\r`) |
+| `slugify` | `(separator="-", max_len=null)` | — | Lowercase ASCII URL slug |
+| `map_values` | `(mapping, default_val=null)` | — | O(1) exact-string lookup replacement |
+| `unescape_html` | `()` | — | Decodes HTML entities to UTF-8 |
+| `parse_srcset` | `(mode="largest")` | — | Picks `"largest"`/`"best"`, `"smallest"`, or `"all"` URLs |
+| `css_url` | `()` | — | Extracts URLs from CSS `url(...)` declarations |
+| `decode_cf_email` | `()` | `cf_decode_email` | Decodes Cloudflare `data-cfemail` / `email-protection#...` hex strings |
+| `rot13` | `()` | — | Applies ASCII ROT13 cipher in place |
+| `reverse_text` | `()` | `str_reverse` | Reverses each string by UTF-8 codepoints |
+| `visible_text` | `()` | — | Extracts visible DOM text, stripping hidden noise and resolving `rtl`/flex `order`/`attr()` |
+| `parse_devalue` | `(objname="", strict=true)` | — | Resolves Nuxt 3 `__NUXT_DATA__` flat-array index payloads into `dict` |
+| `parse_rsc` | `(objname="", strict=true)` | — | Reassembles Next.js App Router Flight (`self.__next_f.push`) into `dict` |
+| `parse_m3u8` | `(objname="", strict=true)` | — | Parses HLS `.m3u8` master/media playlists into `dict` |
+| `decrypt_aes128` | `(key, iv="", encoding="raw", unpad=true)` | — | Decrypts AES-128-CBC values (`XSEL_USE_AES=ON`) |
+
+### `trim()` / `strip`
+- **Behavior**: Strips leading and trailing ASCII whitespace (`" \t\n\r\f\v"`) from each string in `values`.
+- **Example**: `$("h1") { text | strip -> "title" }`
+
+### `squish()` / `clean` / `normalize_whitespace`
+- **Behavior**: Strips leading/trailing whitespace and collapses internal whitespace runs into single spaces (`normalizeHtmlText`).
+- **Example**: `$("p") { text | clean -> "body" }`
+
+### `lower()` & `upper()`
+- **Behavior**: Converts each string in `values` to lowercase (`lower`) or uppercase (`upper`).
+- **Example**: `$("span.code") { text | upper -> "code" }`
+
+### `unescape(url_decode=true)`
+- **Behavior**: Decodes C/JSON backslash escapes (`\n`, `\r`, `\t`, `\b`, `\f`, `\\`, `\"`, `\'`, `\/`, `\uXXXX` including UTF-16 surrogate pairs) and, when `url_decode=true`, decodes `%XX` hex sequences.
+- **Caveats**: Does **not** decode HTML entities like `&amp;` (those are already decoded by `libxml2` when extracting `text`/`attr`). Note `url_decode` does not convert `+` to space (unlike `query_param`).
+- **Example**: `$("script") { text | unescape(url_decode=false) -> "raw" }`
+
+### `replace(from, to="", first_only=false)` / `replace(mapping)`
+- **String mode (`from`, `to=""`, `first_only=false`)**: Replaces **all occurrences** of `from` with `to` in each string by default (`first_only=false`). Pass `first_only=true` to replace only the first occurrence. No-op if `from` is `""`.
+- **Mapping mode (`mapping` or `{"old": "new", ...}` / JSON string)**: Simultaneous single-pass Aho-Corasick replacement across all keys in `mapping`. Overlapping matches resolve by leftmost-longest.
+- **Examples**:
+  - `$("span") { text | replace(",", "") -> "clean_num" }`
+  - `$("p") { text | replace({"&": "and", "@": "at"}) -> "clean" }`
+
+### `split(delimiter, keep_empty_parts=false)`
+- **Behavior**: Splits every string in `values` by `delimiter` (`string`, required, non-empty) and flattens all parts into `values`.
+- **Caveats**: Passing `delimiter=""` throws `std::runtime_error` at parse/construction time.
+- **Example**: `$("p.csv") { text | split(",") | trim -> "items" }`
+
+### `join(delimiter)`
+- **Behavior**: Concatenates all strings in `values` into a single string separated by `delimiter` (`string`, required). No-op if `values` is empty.
+- **Example**: `$("body") { find_all("li", Text) | join(" | ") -> "list_str" }`
+
+### `prepend(prefix)` & `append(suffix)`
+- **Behavior**: Prepends `prefix` or appends `suffix` to every string in `values`.
+- **Example**: `$("a") { @href | prepend("https://example.com") -> "url" }`
+
+### `drop_empty(also_trim=true)`
+- **Behavior**: Removes empty strings from `values`. When `also_trim=true`, trims each string in-place first, so whitespace-only items are also dropped.
+- **Example**: `$("body") { find_all("p", Text) | drop_empty -> "paragraphs" }`
+
+### `substring(start_pos, length=null)`
+- **Behavior**: Extracts a byte-indexed substring from each string in `values`.
+  - `start_pos` (`int`, required): Supports negative indices (counts from end of string; clamped to `0` if `-start_pos >= len`).
+  - `length` (`int | null`, default `null`): When `null`, takes to end of string. When `> 0`, takes up to `length` bytes. When `== 0`, clears the string. When `< 0`, trims `abs(length)` bytes from the end of the string (Python-style slice end).
+- **Caveat**: Operates on raw UTF-8 **bytes**, not Unicode codepoints.
+- **Example**: `$("span.sku") { text | substring(4, -1) -> "sku_core" }`
+
+### `strip_comments(multiline=true, single_line=true)`
+- **Behavior**: Strips `/* ... */` (`multiline=true`) and/or `// ...` (`single_line=true`) comments from each value while respecting quoted strings.
+- **Example**: `$("script") { text | strip_comments -> "clean_js" }`
+
+### `strip_tags()`
+- **Behavior**: Strips `<...>` HTML/XML tags from each string in `values`, respecting quoted attributes inside tags.
+- **Example**: `$("div.raw") { html | strip_tags | clean -> "plain" }`
+
+### `base64_encode(urlsafe=false)` & `base64_decode(urlsafe=false)`
+- **Behavior**: Encodes or decodes each string in `values` using standard Base64 (`urlsafe=false`) or URL-safe Base64 (`urlsafe=true`).
+- **Caveats**: `base64_decode` throws `std::runtime_error` on invalid Base64 input.
+- **Example**: `$("span.token") { text | base64_decode(urlsafe=true) -> "payload" }`
+
+### `hash(algo="fnv1a64")`
+- **Behavior**: Replaces each string in `values` with its lowercase hex digest.
+  - `algo`: `"fnv1a64"` / `"fnv1a"` (16 hex chars) or `"sha256"` / `"sha-256"` (64 hex chars). Unknown `algo` throws.
+- **Example**: `$("h1") { text | hash("sha256") -> "title_hash" }`
+
+### `hex_encode()` & `hex_decode(allow_0x_prefix=true)`
+- **Behavior**:
+  - `hex_encode()`: Encodes each string in `values` as lowercase hexadecimal.
+  - `hex_decode(allow_0x_prefix=true)`: Decodes each hex string in `values` (stripping a leading `0x`/`0X` when `allow_0x_prefix=true`).
+- **Caveats**: `hex_decode` throws `std::runtime_error` on odd-length or non-hex input.
+- **Example**: `$("span.hex") { text | hex_decode -> "decoded" }`
+
+### `hmac_sha256(secret)`
+- **Behavior**: Computes the lowercase hex HMAC-SHA256 digest of each string in `values` using `secret`.
+- **Example**: `$("span.payload") { text | hmac_sha256("my-secret") -> "sig" }`
+
+### `truncate(max_len, suffix="...")`
+- **Behavior**: Truncates each string in `values` longer than `max_len` bytes on a UTF-8 codepoint boundary and appends `suffix`.
+- **Caveats**: `max_len` must be non-negative.
+- **Example**: `$("p.bio") { text | squish | truncate(120, "...") -> "excerpt" }`
+
+### `strip_control_chars(keep_newlines=true)`
+- **Behavior**: Strips ASCII control characters (`0x00–0x1F` and `0x7F`) from each string in `values`. When `keep_newlines=true`, `\n` and `\r` are preserved.
+- **Example**: `$("pre.raw") { text | strip_control_chars(keep_newlines=false) -> "clean" }`
+
+### `slugify(separator="-", max_len=null)`
+- **Behavior**: Lowercases ASCII letters, keeps `[a-z0-9]`, replaces runs of other bytes with `separator`, strips leading/trailing `separator`, and optionally truncates to `max_len` (without leaving a trailing `separator`).
+- **Caveat**: Non-ASCII characters are treated as separators; pair with `strip_accents()` first for accented Latin text.
+- **Example**: `$("h1") { text | strip_accents | slugify(max_len=40) -> "slug" }`
+
+### `map_values(mapping, default_val=null)`
+- **Parameters**:
+  - `mapping` (`object | JSON string`, required): Exact-match string mapping `{old: new}`. Non-string values are coerced via `json_to_string`.
+  - `default_val` (`string | null`, default `null`): Replacement string when a value is not in `mapping`. When `null`, unmatched values remain unchanged.
+- **Behavior**: Performs an O(1) hash-table lookup on each string in `values`.
+- **Example**: `$(".status") { text | lower | map_values({"in stock": "available", "sold out": "unavailable"}, default_val="unknown") -> "status" }`
+
+### `unescape_html()`
+- **Behavior**: Decodes named HTML entities (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&nbsp;`, `&ndash;`, `&mdash;`, `&hellip;`, `&copy;`, `&reg;`, `&trade;`, `&laquo;`, `&raquo;`, `&lsquo;`, `&rsquo;`, `&ldquo;`, `&rdquo;`, `&bull;`, `&middot;`, `&euro;`, `&pound;`, `&yen;`, `&cent;`, `&times;`, `&divide;`, `&plusmn;`) and decimal/hex numeric character references (`&#NNN;`, `&#xHHH;`) to UTF-8 in `values`.
+- **Caveat**: Unknown entities and invalid codepoints (`0`, surrogates, `> 0x10FFFF`) are preserved literally.
+- **Example**: `$("script") { text | unescape_html -> "decoded" }`
+
+### `parse_srcset(mode="largest")`
+- **Parameters**:
+  - `mode` (`string`, default `"largest"`): `"largest"` (or `"best"`), `"smallest"`, or `"all"` (case-insensitive; unknown value throws `std::invalid_argument`).
+- **Behavior**: Parses HTML `srcset` attributes (`url 2x`, `url 1080w`, or bare `url` weighted as `1.0`) and replaces `values` with the selected candidate URL(s). Drops items with no valid candidates.
+- **Example**: `$("img.cover") { @srcset | parse_srcset("largest") -> "cover_hd" }`
+
+### `css_url()`
+- **Behavior**: Runs a case-insensitive RE2 scan for `url(...)` declarations (double-quoted, single-quoted, or unquoted) across every string in `values` and replaces `values` with all extracted non-empty URLs.
+- **Example**: `$("div.hero") { @style | css_url | first -> "bg_image" }`
+
+### `decode_cf_email()` / `cf_decode_email`
+- **Behavior**: Decodes Cloudflare email-protection XOR-obfuscated hex strings (either raw `data-cfemail` hex or `/cdn-cgi/l/email-protection#<hex>` URLs) in `values`. Invalid/non-hex inputs are preserved unchanged.
+- **Credits**: [Usama Ejaz](https://usamaejaz.com/cloudflare-email-decoding/)
+- **Example**: `$("a.__cf_email__") { @"data-cfemail" | decode_cf_email -> "email" }`
+
+### `rot13()` & `reverse_text()` / `str_reverse`
+- **Behavior**: `rot13` rotates ASCII `[A-Za-z]` by 13 positions in-place. `reverse_text` reverses each string in `values` by UTF-8 codepoints (unlike `reverse()`, which reverses the `values` list order).
+- **Example**: `$("span.rtl") { text | reverse_text -> "email" }`
+
+### `visible_text()`
+- **Behavior**: Extracts visible text from the current DOM node, skipping HTML comments, `<script>`/`<style>`/`<noscript>`/`<template>`, `hidden` attributes, and inline `style` hiding (`display: none`, `visibility: hidden`, `opacity: 0`, `font-size: 0`). Reverses UTF-8 codepoints for `direction: rtl; unicode-bidi: bidi-override`, reorders flex children by inline `order: <int>`, and resolves simple `<style>` `::before`/`::after` `content: attr(...)` rules.
+- **Example**: `$("span.contact") { visible_text -> "contact" }`
+
+### `parse_devalue(objname="", strict=true)` & `parse_rsc(objname="", strict=true)` <Badge text="dict" variant="success" />
+- **Behavior**: `parse_devalue` resolves Nuxt 3 `__NUXT_DATA__` flat-array index references (including `ShallowReactive`, `Reactive`, `Ref`, `Set`, `Map`, `Date`, `BigInt`, and negative sentinels) into `dict`. `parse_rsc` extracts and concatenates `self.__next_f.push([n, "..."])` chunks (or raw Flight lines), resolves `$` references, and stores the JSON in `dict`.
+- **Example**: `$("script#__NUXT_DATA__") { text | parse_devalue("nuxt") }`
+
+### `parse_m3u8(objname="", strict=true)` & `decrypt_aes128(key, iv="", encoding="raw", unpad=true)`
+- **Behavior**: `parse_m3u8` parses HLS media/master `.m3u8` playlists into `dict` (`type`, `media_sequence`, `keys`, `segments` with 128-bit `derived_iv` per RFC 8216, and `variants`). `decrypt_aes128` (enabled when `XSEL_USE_AES=ON`) decrypts AES-128-CBC values using 32-char hex `key`/`iv`, `"raw"`/`"base64"`/`"hex"` `encoding`, and optional PKCS#7 unpadding.
+
+---
+
+## URL & Web Normalization
+
+URL steps process `values` (and `dict` for `query_params`) via `libxml2`'s RFC 3986 URI parser (`xmlBuildURI`, `xmlParseURI`, `xmlSaveUri`). `query_params`, `strip_query`, and `filter_urls` also include fallbacks for URLs with unencoded `[` or `]` in query strings.
+
+| Step | Parameters & Defaults | Aliases | Notes |
+| --- | --- | --- | --- |
+| `resolve_url` | `(base_url)` | `url_join` | Resolves relative URLs against `base_url` |
+| `url_part` | `(part)` | — | Extracts `scheme`, `host`, `port`, `path`, `query`, or `fragment` |
+| `query_param` | `(name, default_val="")` | — | Extracts & URL-decodes query param (`+` → space) |
+| `query_params` | `(mapping, default_val="")` | — | Multi-param query extraction into `dict`, clears `values` |
+| `set_query_param` | `(name, value)` | — | Sets or replaces a query parameter (deduplicating keys) |
+| `merge_query_params` | `(params)` | — | Merges `{name: value}` query params into URLs |
+| `strip_query` | `(keep_params=[], drop_params=[])` | — | Strips all, non-whitelisted, or blacklisted query params (supports `*` globs) |
+| `normalize_url` | `(sort_query=true, strip_fragment=true, strip_default_port=true)` | — | Lowercases scheme/host, sorts query, strips fragment/default port |
+| `url_encode` | `(space_as_plus=false)` | — | Percent-encodes strings (optional `+` for spaces) |
+| `url_decode` | `(plus_as_space=false)` | — | Percent-decodes strings (optional `+` → space) |
+| `filter_urls` | `(allowed_domains=[], blocked_domains=[], allowed_schemes=["http", "https"], same_origin_of="")` | — | Filters `values` by scheme, domain suffix, and origin |
+
+### `resolve_url(base_url)` / `url_join`
+- **Behavior**: Resolves each non-empty string in `values` against `base_url`. No-op if `base_url` is `""` or value is `""`.
+- **Example**: `$("a") { @href | url_join("https://example.com/docs/") -> "url" }`
+
+### `url_part(part)`
+- **Behavior**: Replaces each URL in `values` with the requested component (`"scheme"`, `"host"`, `"port"`, `"path"`, `"query"`, `"fragment"`, case-insensitive). Clears invalid URLs or missing parts to `""`. Unknown `part` throws at parse time.
+- **Example**: `$("a") { @href | url_part("host") -> "domain" }`
+
+### `query_param(name, default_val="")`
+- **Behavior**: Extracts the first query parameter matching `name` (after URL-decoding keys and values, with `+` → space). Replaces the value with `default_val` if the URL has no query or `name` is absent.
+- **Example**: `$("a") { @href | query_param("utm_source", "direct") -> "source" }`
+
+### `query_params(mapping, default_val="")` <Badge text="dict" variant="success" />
+- **Parameters**:
+  - `mapping` (`list<string> | string | object`, required): Either a list `["id", "page"]` (writes to `dict["id"]`, `dict["page"]`) or an object `{"utm_source": "meta.source"}` mapping query parameter names to dot-path target keys.
+  - `default_val` (`string`, default `""`): Fallback written for missing parameters when `default_val != ""`.
+- **Behavior**: Parses the query string of each URL in `values` once (URL-decoding keys/values with `+` → space; tolerating unencoded `[`/`]`), inserts extracted parameters into `dict`, and **clears `values`** (wrap in `tee { ... }` if you still need the URL afterwards).
+- **Example**: `$("a.track") { @href | query_params({"id": "item_id", "utm_source": "source"}) }`
+
+### `strip_query(keep_params=[], drop_params=[])`
+- **Behavior**: Filters query parameters on each URL in `values` while preserving scheme, host, path, and fragment:
+  - If both `keep_params` and `drop_params` are empty: removes the entire query string.
+  - If `keep_params` is non-empty: retains only parameters whose decoded key matches any pattern in `keep_params`.
+  - If `drop_params` is non-empty: drops parameters whose decoded key matches any pattern in `drop_params` (applied after `keep_params`).
+  - Both lists accept `*` wildcards (e.g., `drop_params=["utm_*", "fbclid"]`) or a single scalar string.
+- **Example**: `$("a") { @href | strip_query(drop_params=["utm_*", "ref"]) -> "clean_url" }`
+
+### `filter_urls(allowed_domains=[], blocked_domains=[], allowed_schemes=["http", "https"], same_origin_of="")`
+- **Parameters**:
+  - `allowed_domains` (`list<string> | string`, default `[]`): Allowed hostnames (exact or `.subdomain` suffix match, case-insensitive). Empty allows any domain.
+  - `blocked_domains` (`list<string> | string`, default `[]`): Blocked hostnames (exact or `.subdomain` suffix match).
+  - `allowed_schemes` (`list<string> | string`, default `["http", "https"]`): Permitted URL schemes (case-insensitive). Pass `[]` to disable scheme filtering.
+  - `same_origin_of` (`string`, default `""`): Reference URL whose `(scheme, host, port)` must match. Throws `std::invalid_argument` if non-empty and invalid.
+- **Behavior**: Retains only non-empty URLs in `values` passing all configured scheme, origin, allowlist, and blocklist checks.
+- **Example**: `$("body") { find_all("a", Attribute, "href") | resolve_url("https://shop.example/p") | filter_urls(same_origin_of="https://shop.example") -> "internal_links" }`
+
+### `set_query_param(name, value)` & `merge_query_params(params)`
+- **Behavior**: Sets or replaces query parameters on each URL in `values` while preserving scheme, host, port, path, and fragment, deduplicating any existing occurrences of the replaced key(s).
+  - `set_query_param(name, value)`: Sets a single query parameter `name=value` (percent-encoded).
+  - `merge_query_params(params)`: Takes a `{name: value}` object and sets/replaces all provided parameters.
+- **Example**: `$("a.next") { @href | merge_query_params({"page": "2", "sort": "asc"}) -> "next_url" }`
+
+### `normalize_url(sort_query=true, strip_fragment=true, strip_default_port=true)`
+- **Behavior**: Canonicalizes each URL in `values`: lowercases scheme and host, removes empty/default ports (`80` for `http`/`ws`, `443` for `https`/`wss`, `21` for `ftp`) when `strip_default_port=true`, sorts query parameters lexicographically when `sort_query=true`, and drops `#fragment` when `strip_fragment=true`.
+- **Example**: `$("a.canon") { @href | normalize_url -> "canonical_url" }`
+
+### `url_encode(space_as_plus=false)` & `url_decode(plus_as_space=false)`
+- **Behavior**: Percent-encodes or percent-decodes each string in `values`.
+  - `url_encode(space_as_plus=true)` encodes spaces as `+` instead of `%20`.
+  - `url_decode(plus_as_space=true)` decodes `+` as a space before percent-decoding.
+- **Example**: `$("input.q") { @value | url_encode(space_as_plus=true) -> "encoded_q" }`
+
+---
+
+## Regex, Aho-Corasick & Filtering
+
+| Step | Parameters & Defaults | Aliases | Engine |
+| --- | --- | --- | --- |
+| `regex_replace` | `(pattern, replacement, flags=null)` | `sub` | RE2 |
+| `regex_filter` | `(pattern, negate=false, flags=null)` | `grep` | RE2 |
+| `regex_extract` | `(pattern, group_index=0, flags=null)` | `extract` | RE2 |
+| `regex_find_all` | `(pattern, group_index=0, flags=null)` | — | RE2 |
+| `regex_groups` | `(pattern, flags=null, prefix="")` | — | RE2 |
+| `regex_split` | `(pattern, keep_empty=false, flags=null)` | — | RE2 |
+| `regex_count` | `(pattern, flags=null, key="")` | — | RE2 |
+| `filter` | `(patterns)` | — | Aho-Corasick |
+| `filter_all` | `(patterns)` | — | Aho-Corasick |
+| `extract_many` | `(patterns, unique=true)` | — | Aho-Corasick |
+
+<Aside type="tip" title="Multi-pattern Aho-Corasick replacement">
+  For simultaneous multi-pattern literal replacement, pass a mapping object to `replace({"&": "and", "@": "at"})` in [Text Normalization & Manipulation](#text-normalization--manipulation).
+</Aside>
+
+<Aside type="note" title="RE2 flags behavior">
+  When `flags` is `null` or `""` (the default), RE2 runs **case-sensitive**. Supported flags: `"icase"` / `"i"` (case-insensitive), `"dotall"` / `"s"` (`.` matches `\n`), `"multiline"` / `"m"` (`^`/`$` match line boundaries). Full flag words are consumed before single-letter flags, so `"multiline"` does **not** trigger `icase`, and short forms like `"im"` combine cleanly. Invalid regex syntax throws `std::invalid_argument` at parse time.
+</Aside>
+
+### `regex_replace(pattern, replacement, flags=null)` / `sub`
+- **Behavior**: Runs `RE2::GlobalReplace` on every string in `values`. Supports RE2 backreferences `\1`, `\2`, etc. in `replacement`.
+- **Example**: `$(".price") { text | sub("[^0-9.]", "") -> "price" }`
+
+### `regex_filter(pattern, negate=false, flags=null)` / `grep`
+- **Behavior**: Retains items in `values` where `RE2::PartialMatch` succeeds (or fails when `negate=true`).
+- **Example**: `$("body") { find_all("a", Attribute, "href") | grep("^https://") -> "ext_links" }`
+
+### `regex_extract(pattern, group_index=0, flags=null)` / `extract`
+- **Behavior**: Runs unanchored `regex_.Match` on each item in `values` and replaces `values` with extracted matches:
+  - `group_index == 0`: emits group `0` (full match) **and** all capturing groups `1..N` that matched.
+  - `group_index < 0` (e.g., `-1`): emits capturing groups `abs(group_index)..N` (skipping group `0`). Emits nothing on non-match.
+  - `group_index > 0`: emits only capturing group `group_index`, or `""` if unmatched / optional group didn't participate.
+- **Example**: `$(".price") { text | extract("([0-9]+\\.[0-9]+)", 1) -> "price" }`
+
+### `regex_find_all(pattern, group_index=0, flags=null)`
+- **Behavior**: Repeatedly runs unanchored non-overlapping `RE2::Match` across every string in `values` and replaces `values` with all extracted matches:
+  - `group_index == 0`: emits non-empty captures `0..N` per match.
+  - `group_index < 0`: emits non-empty captures `abs(group_index)..N` per match.
+  - `group_index > 0`: emits capturing group `group_index` per match (or `""` if optional group didn't participate).
+- **Caveat**: Advances cursor by `1` byte on zero-length matches to avoid infinite loops.
+- **Example**: `$("p.tags") { text | regex_find_all("#([a-z0-9_]+)", 1) -> "hashtags" }`
+
+### `regex_groups(pattern, flags=null, prefix="")` <Badge text="dict" variant="success" />
+- **Parameters**:
+  - `pattern` (`string`, required): RE2 regex containing named capturing groups `(?P<name>...)`.
+  - `flags` (`string | null`, default `null`): RE2 flags.
+  - `prefix` (`string`, default `""`): Prefix prepended to each named group when writing to `dict`.
+- **Behavior**: Matches `pattern` once per item in `values`, inserts each non-empty named capture into `dict[prefix + name]`, and **clears `values`** (wrap in `tee { ... }` if you need `values` afterwards).
+- **Example**: `$(".dim") { text | regex_groups("(?P<w>\\d+)x(?P<h>\\d+)", prefix="size_") }`
+
+### `regex_split(pattern, keep_empty=false, flags=null)`
+- **Behavior**: Splits each string in `values` on non-overlapping RE2 matches of `pattern` (correctly advancing past zero-width matches) and replaces `values` with the resulting segments. Empty segments are dropped unless `keep_empty=true`.
+- **Example**: `$(".tags") { text | regex_split("[,;]+") | trim -> "tags" }`
+
+### `regex_count(pattern, flags=null, key="")`
+- **Behavior**: Counts non-overlapping RE2 matches of `pattern` in each string in `values`.
+  - If `key == ""`: replaces `values` with stringified integer counts.
+  - If `key != ""`: writes the total integer count to `dict[key]`.
+- **Example**: `$("article") { text | regex_count("\\bTODO\\b", flags="i") | to_int -> "todo_count" }`
+
+### `filter(patterns)`
+- **Behavior**: Multi-pattern literal filter using two compiled Aho-Corasick DFAs.
+  - `patterns` (`list<string>` or `string`, required, non-empty):
+    - `"+foo"` or `"foo"` → include pattern (value must contain at least one include pattern, if any includes exist).
+    - `"-bar"` → exclude pattern (value is dropped if it contains any exclude pattern).
+- **Caveats**: Empty list throws. Empty string `""` or bare `"+"`/`"-"` entries are ignored.
+- **Example**: `$("body") { find_all("li", Text) | filter(["+Pro", "-Refurbished"]) -> "items" }`
+
+### `filter_all(patterns)`
+- **Behavior**: Multi-pattern literal filter using Aho-Corasick that retains only items in `values` containing **every** literal pattern in `patterns`.
+- **Example**: `$("body") { find_all("li", Text) | filter_all(["NVMe", "SSD", "16GB"]) -> "matching_laptops" }`
+
+### `extract_many(patterns, unique=true)`
+- **Behavior**: Finds all literal `patterns` occurring in `values` in a single Aho-Corasick pass and replaces `values` with the matched pattern strings.
+  - `unique` (`bool`, default `true`): Deduplicates matched patterns across `values` when `true`.
+- **Example**: `$("article") { text | extract_many(["C++20", "CMake", "RE2"]) -> "topics" }`
+
+---
+
+## Slicing, Ordering & Fallbacks
+
+| Step | Parameters & Defaults | Aliases / Sugar | Notes |
+| --- | --- | --- | --- |
+| `first` | `(count=1)` | `limit` | Keeps first `count` items |
+| `last` | `(count=1)` | `[-1]` (`last(1)`) | Keeps last `count` items |
+| `nth` | `(index)` | `[i]` | Keeps item at `index` (empty if out of bounds) |
+| `slice` | `(start_index, end_index_inclusive)` | — | Keeps `[start_index, end_index_inclusive]` |
+| `unique` | `(preserve_order=true)` | `dedup` | Deduplicates `values` |
+| `sort` | `(ascending=true, numeric=false)` | — | Lexicographical or numeric sort |
+| `reverse` | `()` | — | Reverses `values` |
+| `default` | `(default_value)` | `?? "val"` | Drops whitespace-only items, then sets `[default_value]` if empty |
+
+### `first(count=1)` / `limit`, `last(count=1)`, `nth(index)`, `slice(start_index, end_index_inclusive)`
+- **Behavior**: All require non-negative integer indices (`< 0` throws at parse time).
+  - `first(count)`: Keeps up to `count` items from the start.
+  - `last(count)`: Keeps up to `count` items from the end (preserving original relative order).
+  - `nth(index)`: Keeps `[values[index]]` if `index < values.size()`, otherwise clears `values` to `[]`.
+  - `slice(start, end)`: Inclusive range `[start, min(end, size - 1)]`. Throws at construction if `start > end`.
+- **Example**: `$("ul") { find_all("li", Text) | slice(1, 3) -> "mid_items" }`
+
+### `unique(preserve_order=true)` / `dedup`
+- **Behavior**: Deduplicates `values`. When `preserve_order=true`, keeps first-seen order via hash set. When `false`, sorts `values` first and runs `std::unique`.
+- **Example**: `$("body") { find_all(".tag", Text) | dedup -> "tags" }`
+
+### `sort(ascending=true, numeric=false)` & `reverse()`
+- **Behavior**:
+  - `sort`: Lexicographical `std::sort` by default; when `numeric=true`, uses `std::stable_sort` parsing trimmed numbers via `std::from_chars` (valid numbers sort before non-numeric strings).
+  - `reverse`: Reverses `values` in-place.
+- **Example**: `$("body") { find_all(".score", Text) | sort(ascending=false, numeric=true) -> "scores" }`
+
+### `default(default_value)` / `??`
+- **Behavior**: First erases all items containing only whitespace (`""`, `"   "`, etc.) from `values`, then sets `[default_value]` if `values.empty()`.
+- **Example**: `$(".badge") { text | ?? "none" -> "badge" }`
+
+---
+
+## Dates, Prices, Bytes, Unicode, Fuzzy & Phones
+
+| Step | Parameters & Defaults | Mutates | Notes |
+| --- | --- | --- | --- |
+| `parse_date` | `(fmt="", output="iso", key="", tz="UTC", now="")` | `values` (or `dict[key]` + clears `values`) | `absl::Time` + relative dates |
+| `format_date` | `(fmt="%Y-%m-%dT%H:%M:%SZ", tz="UTC", input_fmt="", key="")` | `values` (or `dict[key]` + clears `values`) | Formats parsed timestamps to target `fmt`/`tz` |
+| `parse_price` | `(key="", prefix="", default_currency="")` | `values` (or `dict[key]` / `dict[prefix+*]` + clears `values`) | Extracts `{amount, currency, raw}` |
+| `parse_bytes` | `(unit="bytes", key="")` | `values` (or `dict[key]` + clears `values`) | Parses byte sizes (`KB`/`KiB`/`MB`/`MiB`/...) |
+| `unicode_normalize` | `(form="NFC")` | `values` | `NFC`, `NFD`, `NFKC`, `NFKD` |
+| `strip_accents` | `()` | `values` | Strips combining marks (`Mn`) |
+| `fuzzy_filter` | `(query, threshold=0.8, algo="jaro_winkler", case_sensitive=false, sort_by_score=false)` | Filters `values` | `jaro_winkler` (`jw`), `levenshtein` (`lev`, `edit`) |
+| `similarity` | `(query, algo="jaro_winkler", case_sensitive=false, key="")` | `values` (or `dict[key]` + clears `values`) | Scores in `[0.0, 1.0]` |
+| `format_phone` | `(default_country="US", style="e164", drop_invalid=true)` | `values` | Normalizes phone numbers (`XSEL_USE_PHONE`) |
+| `extract_phones` | `(default_country="US", style="e164", deduplicate=true)` | `values` | Extracts & formats all phones from text (`XSEL_USE_PHONE`) |
+
+### `parse_date(fmt="", output="iso", key="", tz="UTC", now="")`
+- **Behavior**: Parses each trimmed non-empty string in `values` via `absl::Time` (using `fmt` if provided, or auto-detecting 15 common ISO/RFC/slash/month-name formats). When `fmt == ""` and auto-formats fail, falls back to relative expressions (`"just now"`, `"now"`, `"today"`, `"yesterday"`, `"tomorrow"`, `"last/next <unit>"`, `"<N|a|an> <unit> ago"`, `"in <N|a|an> <unit>"`). Unparseable strings are dropped.
+  - `output`: `"iso"` (`%Y-%m-%dT%H:%M:%SZ` for UTC, `%Y-%m-%dT%H:%M:%S%Ez` otherwise), `"date"` (`%Y-%m-%d`), `"unix"` (integer seconds), `"unix_ms"` (integer milliseconds), or any custom `absl::FormatTime` format string.
+  - `now` (`string`, default `""`): Optional anchor timestamp (auto-parsed in `tz`) used for relative expressions instead of `absl::Now()`.
+  - If `key == ""`: replaces `values` with formatted strings.
+  - If `key != ""`: writes native ints/strings to `dict[key]` (when at least one date parsed) and **clears `values`**.
+- **Caveat**: Unknown `tz` or invalid `now` throws `std::invalid_argument`.
+- **Example**: `$("time") { text | parse_date(output="date", now="2026-11-20T12:00:00Z", key="posted_date") }`
+
+### `format_date(fmt="%Y-%m-%dT%H:%M:%SZ", tz="UTC", input_fmt="", key="")`
+- **Behavior**: Parses each string in `values` (using `input_fmt` if provided, or auto-detection) and formats it with `absl::FormatTime` using `fmt` in timezone `tz` (validated at construction time).
+  - If `key == ""`: replaces `values` with formatted strings.
+  - If `key != ""`: writes formatted string(s) to `dict[key]` and **clears `values`**.
+- **Example**: `$(".dt") { text | format_date("%Y/%m/%d", key="dt") }`
+
+### `parse_price(key="", prefix="", default_currency="")`
+- **Behavior**: Parses currency symbols/ISO codes (e.g., `$`, `€`, `£`, `R$`, `USD`, `BRL`) and locale-aware numeric amounts (`.` or `,` decimals/thousands) from each string in `values`.
+  - If `prefix != ""`: writes `<prefix>amount`, `<prefix>currency`, and `<prefix>raw` directly to `dict` (emitting arrays when multiple prices are extracted) and **clears `values`**.
+  - Else if `key != ""`: writes `{amount, currency, raw}` object(s) to `dict[key]` and **clears `values`**.
+  - Else: replaces `values` with serialized JSON `{amount, currency, raw}` strings.
+- **Example**: `$(".price") { text | parse_price(key="price", default_currency="USD") }`
+
+### `parse_bytes(unit="bytes", key="")`
+- **Behavior**: Parses human-readable byte sizes (SI decimal `KB`/`MB`/`GB`/`TB`/`PB` and IEC binary `KiB`/`MiB`/`GiB`/`TiB`/`PiB`, handling both `"1,024 KB"` thousands and `"1,5 MB"` decimal commas) and converts to `unit` (`"bytes"`, `"kb"`, `"mb"`, `"gb"`, `"tb"`, `"pb"`, `"kib"`, `"mib"`, `"gib"`, `"tib"`, `"pib"`, validated at construction time).
+  - If `key == ""`: replaces `values` with formatted numeric strings.
+  - If `key != ""`: writes native JSON number(s) to `dict[key]` and **clears `values`**.
+- **Example**: `$(".size") { text | parse_bytes(unit="mib", key="size_mib") }`
+
+### `unicode_normalize(form="NFC")` & `strip_accents()`
+- **Behavior**:
+  - `unicode_normalize`: Normalizes UTF-8 strings in `values` to `NFC`, `NFD`, `NFKC`, or `NFKD` (case-insensitive). Unknown form throws.
+  - `strip_accents`: Decomposes and strips combining marks (`UTF8PROC_DECOMPOSE | UTF8PROC_STRIPMARK`) — e.g. `"Café"` → `"Cafe"`.
+- **Example**: `$("h1") { text | unicode_normalize("NFKC") | strip_accents -> "ascii_title" }`
+
+### `fuzzy_filter(query, threshold=0.8, algo="jaro_winkler", case_sensitive=false, sort_by_score=false)` & `similarity(query, algo="jaro_winkler", case_sensitive=false, key="")`
+- **Behavior**:
+  - `algo`: `"jaro_winkler"` (`"jw"`) or `"levenshtein"` (`"lev"`, `"edit"`). Unknown algo throws.
+  - `fuzzy_filter`: Retains items in `values` with similarity `>= threshold`, optionally sorted descending by score (`sort_by_score=true`).
+  - `similarity`: If `key == ""`, replaces `values` with score strings (`[0.0, 1.0]`); if `key != ""`, writes native `double`s to `dict[key]` and **clears `values`**.
+- **Caveat**: `case_sensitive=false` performs ASCII `A-Z` folding only.
+- **Example**: `$("body") { find_all("li", Text) | fuzzy_filter("Mechanical Keyboard", threshold=0.75, sort_by_score=true) -> "matches" }`
+
+### `format_phone(default_country="US", style="e164", drop_invalid=true)` & `extract_phones(default_country="US", style="e164", deduplicate=true)`
+- **Behavior**: Available when built with `-DXSEL_USE_PHONE=ON` (default; uses built-in light RE2 engine or Google `libphonenumber` when `-DXSEL_USE_LIBPHONENUMBER=ON`).
+  - `default_country`: ISO 3166-1 alpha-2 region code (e.g. `"US"`, `"BR"`, `"GB"`) used for numbers without an international `+` prefix.
+  - `style`: `"e164"` (default), `"international"`, `"national"`, or `"digits"`.
+  - `format_phone`: Formats each string in `values`. Invalid numbers are dropped when `drop_invalid=true`, or kept verbatim when `drop_invalid=false`.
+  - `extract_phones`: Scans each string in `values` for phone numbers, formats every match, and replaces `values` with the extracted list (deduplicated preserving order when `deduplicate=true`).
+- **Example**: `$(".contact") { text | extract_phones(default_country="US", style="e164") -> "phones" }`

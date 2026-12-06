@@ -1,0 +1,102 @@
+---
+title: Tables, Metadata & Batching
+description: Extract HTML tables and OpenGraph/JSON-LD/Microdata metadata, project with JMESPath, and process thousands of HTML files with multi-threaded CLI batching.
+---
+
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+import IoPreview from '../../../components/IoPreview.astro';
+
+`xsel2` includes built-in extractors for HTML `<table>` matrices, OpenGraph/Twitter/Dublin Core/JSON-LD metadata, Microdata, and multi-threaded NDJSON batching.
+
+## 1. Financial Tables + JMESPath Filtering
+
+Use `table(key="stocks", normalize_headers=true)` to turn any HTML table into typed-header row objects, then filter and project with `jmespath`:
+
+<IoPreview
+  leftTitle="table_financial.dsl"
+  rightTitle="Filtered JSON Output"
+  leftLang="xsel2"
+  leftCode={`market_summary = Scraper()
+  | $("header") {
+      find("h1") | clean -> "index_title"
+      | find("span.timestamp", Attribute, "data-epoch") | to_int(key="epoch")
+    }
+  | $("table.financial-matrix") {
+      table(key="stocks", header=true, normalize_headers=true, trim_cells=true)
+    }
+  | jmespath("{
+      index: index_title,
+      updated_epoch: epoch,
+      buy_recommendations: stocks[?rating == 'Strong Buy' || rating == 'Buy'].{
+        symbol: ticker,
+        company: company,
+        price: price,
+        change: change
+      }
+    }")`}
+  rightCode={`{
+  "index": "Tech Sector Watch",
+  "updated_epoch": 1732924800,
+  "buy_recommendations": [
+    {
+      "symbol": "ACME",
+      "company": "Acme Semiconductors",
+      "price": "$142.50",
+      "change": "+3.2%"
+    }
+  ]
+}`}
+/>
+
+## 2. Open Metadata Standards (`extract_meta` + `format_metadata`)
+
+Extract `<title>`, canonical links, OpenGraph, Twitter Cards, Dublin Core, JSON-LD, Microdata, and discovery links in one pass, then normalize with `format_metadata`:
+
+<Tabs>
+  <TabItem label="xsel2 DSL">
+    ```xsel2
+    spec_and_profiles = Scraper()
+      | $("html") {
+          extract_meta(key="meta", format="spec", resolve_urls=true, base_url="https://example.com")
+          | microdata(key="microdata", resolve_urls=true, base_url="https://example.com", format="spec")
+          | extract_links(key="links", base_url="https://example.com", format="spec")
+        }
+      | format_metadata(profile="citation", source_key="meta", target_key="citation")
+    ```
+  </TabItem>
+  <TabItem label="Python (scraperpy)">
+    ```python
+    import scraperpy as sp
+
+    s = sp.ScraperPy()
+    (
+        s.select("html")
+         .extract_meta(key="meta", format="spec", resolve_urls=True, base_url="https://example.com")
+         .format_metadata(profile="citation", source_key="meta", target_key="citation")
+    )
+    meta = s.from_file("examples/open_metadata_standards.html")
+    ```
+  </TabItem>
+</Tabs>
+
+## 3. Multi-Threaded CLI Batching (NDJSON)
+
+Run any `.dsl` pipeline across thousands of HTML files in parallel using `-j 0` (auto-detect hardware threads) and `--ndjson`:
+
+```bash
+xsel2 -d examples/table_financial.dsl -n market_summary \
+  --batch pages/*.html \
+  --ndjson -j 0 \
+  --strict-js --metrics-file metrics.json > results.ndjson
+```
+
+<Aside type="tip" title="CI & pipeline health checks">
+  Combine `--metrics-file metrics.json` with `jq -e '.step_errors == 0 and .selector_misses == 0' metrics.json` to detect layout drift automatically in batch jobs.
+</Aside>
+
+## Related Steps & Guides
+
+- [`table`](/xsel2/dsl/steps/dom-and-selection/#tablekey-headertrue-normalize_headersfalse-trim_cellstrue)
+- [`extract_meta`](/xsel2/dsl/steps/dom-and-selection/#extract_metakeymeta-include_json_ldtrue-index_json_ldfalse-formatraw-resolve_urlsfalse-base_url)
+- [`format_metadata`](/xsel2/dsl/steps/js-json-and-csv/#format_metadataprofilecommon-source_keymeta-target_key)
+- [CLI Reference (`--batch`)](/xsel2/cli/)

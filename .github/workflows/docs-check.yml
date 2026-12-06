@@ -1,0 +1,53 @@
+name: Docs Check
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - "docs/**"
+      - "docs-site/**"
+      - "scripts/sync_docs.py"
+      - "tests/python/test_sync_docs.py"
+      - "README.md"
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - "docs/**"
+      - "docs-site/**"
+      - "scripts/sync_docs.py"
+      - "tests/python/test_sync_docs.py"
+      - "README.md"
+
+jobs:
+  docs-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run sync_docs unit tests
+        run: python3 -m unittest tests/python/test_sync_docs.py -v
+
+      - name: Check docs/ is in sync with docs-site/
+        run: python3 scripts/sync_docs.py --check
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs-site/package-lock.json
+
+      - name: Install docs-site dependencies
+        working-directory: docs-site
+        run: npm ci
+
+      - name: Build Starlight site & run JS tests
+        working-directory: docs-site
+        run: |
+          npm run build
+          node --test tests/*.test.mjs

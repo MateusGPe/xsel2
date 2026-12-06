@@ -1,0 +1,241 @@
+---
+title: JS Digger, JSON, CSV & QuickJS
+description: Pipeline steps for heuristic JS/JSON block digging, dictionary transforms, typed casting, JMESPath/JSONPath/JSON Schema queries, CSV, and embedded QuickJS execution.
+---
+
+import { Aside, Badge } from '@astrojs/starlight/components';
+
+## JS / JSON Block Digger
+
+| Step | Parameters & Defaults | Aliases | Mutates |
+| --- | --- | --- | --- |
+| `js_block` | `(prefix="")` | `extract_js_block` | Replaces `values` |
+| `js_blocks` | `(prefixes, aliases=null)` | `extract_js_blocks` | Writes to `dict`, clears `values` |
+| `parse_js` | `(objname, simplify=true)` | — | Writes to `dict`, clears `values` |
+
+### `js_block(prefix="")` / `extract_js_block` <Badge text="values" variant="tip" />
+- **Behavior**: For each string in `values`, searches after `prefix` (if non-empty) for the first `{`, `[`, or `(` outside comments/strings and extracts the balanced block. Drops items where no balanced block is found.
+- **Example**: `$("script#state") { text | js_block("window.__STATE__ =") | parse_js("state") }`
+
+### `js_blocks(prefixes, aliases=null)` / `extract_js_blocks` <Badge text="dict" variant="success" />
+- **Parameters**:
+  - `prefixes` (`list<string> | string | object`, required):
+    - List or string: each entry searches for `entry` and stores under `entry` as dot-path. Entries ending in `"*"` (length > 1, e.g. `"varObj_*"`) search for `"varObj_"` and store under `"varObj"` (stripping `*` and trailing `_`).
+    - Object `{prefix: target_key}`: searches for `prefix` and stores under `target_key`.
+  - `aliases` (`object | null`, default `null`): Optional extra `{prefix: target_key}` mappings merged into the search list.
+- **Behavior**: For each string in `values` and each `(prefix, target_key)` entry, extracts the balanced block after `prefix`, parses it via `digger::parse_object(..., simplify=true)`, inserts into `dict` at dot-path `target_key` (`InsertMode::Merge`), and clears `values`.
+- **Example**: `$("script") { text | js_blocks(["app.config", "varObj_*"], aliases={"window.__USER__": "user"}) }`
+
+### `parse_js(objname, simplify=true)` <Badge text="dict" variant="success" />
+- **Behavior**: Joins `values` with `\n`, clears `values`, and parses with `digger::parse_object(combined, simplify)`.
+  - `objname` (`string`, required): Target dot-path in `dict`. If `""`, merges into `dict` root; otherwise inserts under `objname`.
+  - `simplify` (`bool`, default `true`): Concatenates `+`-joined strings, unwraps redundant parens/brackets, and recursively expands `JSON.parse("...")`.
+- **Example**: `$("script") { text | js_block("cfg =") | parse_js("cfg") }`
+
+---
+
+## Dictionary, Typed Casting, JSON/CSV & Query Steps
+
+Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run immediately on local `dict` when inside `{ ... }` or `.( ... )`, or once on the accumulated `dest` document when placed at top level or inside `finalize { ... }`.
+
+### Summary Table
+
+| Step | Parameters & Defaults | Aliases / Sugar | Mutates |
+| --- | --- | --- | --- |
+| `set` | `(name, type="string")` | `as`, `->`, `>>` | Writes `dict`, clears `values` |
+| `append_to` | `(key, allow_empty=false)` | — | Appends `dict[key]`, clears `values` |
+| `count` | `(dict_key)` | — | Writes `dict`, clears `values` |
+| `parse_number` | `(decimal=".", thousands=",", allow_float=true, key="", compact=false, si=false, si_loose=false)` | `to_number` | `values` (or `dict[key]` + clears `values`) |
+| `parse_duration` | `(key="", unit="seconds")` | — | `values` (or `dict[key]` + clears `values`) |
+| `to_int` | `(key="", default_val=null)` | — | `values` (or `dict[key]` + clears `values`) |
+| `to_float` | `(key="", default_val=null)` | — | `values` (or `dict[key]` + clears `values`) |
+| `to_bool` | `(key="", default_val=null)` | — | `values` (or `dict[key]` + clears `values`) |
+| `cast_keys` | `(schema)` | — | `dict` / `dest` |
+| `zip_keys` | `(keys_key, values_key, target_key="")` | — | `dict` / `dest` |
+| `coalesce_keys` | `(mapping, drop_sources=true)` | — | `dict` / `dest` |
+| `flatten` | `()` | — | `dict` / `dest` |
+| `unflatten_keys` | `(separator=".")` | — | Expands delimited keys into nested `dict` / `dest` |
+| `group_by` | `(array_key, by_key, out_key="")` | — | Groups array of objects by `by_key` |
+| `pick_keys` | `(keys_to_keep)` | — | `dict` / `dest` |
+| `omit_keys` | `(keys_to_remove)` | — | `dict` / `dest` |
+| `rename_keys` | `(pairs)` | — | `dict` / `dest` |
+| `merge_keys` | `(source_keys, target_key)` | — | `dict` / `dest` |
+| `sort_array` | `(ascending=true)` | — | `dict` / `dest` |
+| `deduplicate` | `()` | — | `dict` / `dest` |
+| `jmespath` | `(expr)` | — | `dict` / `dest` |
+| `jsonpath` | `(expr)` | — | `dict` / `dest` |
+| `json_pointer` | `(pointer, key="")` | — | Evaluates RFC 6901 JSON Pointer |
+| `json_merge_patch` | `(patch)` | — | Applies RFC 7396 JSON Merge Patch |
+| `json_patch` | `(patch)` | — | Applies RFC 6902 JSON Patch |
+| `json_schema` | `(schema, strict=true, error_key="_schema_errors")` | — | Validates / writes errors |
+| `format_metadata` | `(profile="common", source_key="meta", target_key="")` | — | Reshapes `meta` into standard profiles |
+| `json_parse` | `(objname="", allow_comments=false, allow_trailing_comma=false, allow_inf_and_nan=false, lossless_number=false, max_nesting_depth=1024, strict=true, lenient=false)` | `json` | Writes `dict`, clears `values` |
+| `json_dump` | `(pretty=false, indent=2, source_key="")` | — | Replaces `values` |
+| `csv_parse` | `(objname="", assume_header=true, delimiter=",", trim=true, strict=true)` | — | Writes `dict`, clears `values` |
+| `csv_dump` | `(assume_header=true, delimiter=",", trim=true, source_key="")` | — | Replaces `values` |
+
+### `set(name, type="string")` / `as` / `->` / `>>` <Badge text="dict" variant="success" />
+- **Behavior**: Filters `values` to non-whitespace items, coerces each according to `type`, writes a scalar (1 item) or array (2+ items) to `dict` at dot-path `name`, and **clears `values`**.
+  - `type` (`string`, default `"string"`): `"string"` (`"str"`), `"int"` (`"integer"`), `"float"` (`"double"`), `"number"` (`"num"`), `"bool"` (`"boolean"`), `"auto"`.
+- **Caveats**:
+  - Unparseable values for `"int"`/`"float"`/`"number"`/`"bool"` coerce to `null` (which is still written if it's the sole value, or inside an array).
+  - `"bool"` recognizes `"true"`, `"1"`, `"yes"`, `"y"`, `"on"`, `"in stock"`, `"available"` vs `"false"`, `"0"`, `"no"`, `"n"`, `"off"`, `"out of stock"`, `"unavailable"` (case-insensitive).
+  - `"auto"` only converts `"true"`, `"false"`, `"null"`, and numbers; otherwise keeps string.
+- **Example**: `$(".qty") { text | set("quantity", type="int") }`
+
+### `append_to(key, allow_empty=false)`
+- **Behavior**: Appends non-empty items (or all items if `allow_empty=true`) from `values` into an array at `dict[key]` using `InsertMode::AppendToList`, and clears `values`.
+- **Example**: `$("a.ref") { @href | append_to("links") }`
+
+### `count(dict_key)`
+- **Behavior**: Writes `values.size()` (as integer) to `dict[dict_key]` and **clears `values`**. Wrap in `tee { ... }` if you also want to save the items afterwards.
+- **Example**: `$("ul") { find_all("li", Text) | tee { count("item_count") } -> "items" }`
+
+### `parse_number(decimal=".", thousands=",", allow_float=true, key="", compact=false, si=false, si_loose=false)` / `to_number`
+- **Behavior**: Extracts the first numeric token from each string in `values`, stripping currency symbols/text and `thousands`, converting `decimal` to `.`, and supporting accounting parentheses `($12.50)` → `"-12.50"`.
+  - `compact` (`bool`, default `false`): When `true`, expands `K` (`1e3`), `M` (`1e6`), `B` (`1e9`), `T` (`1e12`) suffixes (case-insensitive, not followed by another letter)—e.g., `"1.2M"` → `"1200000"`.
+  - `si` (`bool`, default `false`): When `true`, expands standard case-sensitive SI prefixes (`da`, `µ`/`μ`, `Q`..`q`, where `m` = `1e-3` and `M` = `1e6`).
+  - `si_loose` (`bool`, default `false`): When `true` (takes precedence over `si` and `compact`), uses internet-friendly overrides (`k`/`K`=`1e3`, `m`/`M`=`1e6`, `g`/`G`=`1e9`, `t`/`T`=`1e12`, `b`/`B`=`1e9`) while preserving all other standard SI prefixes.
+  - If `key == ""`: replaces `values` with the normalized numeric strings.
+  - If `key != ""`: writes native JSON numbers to `dict[key]` and **clears `values`**.
+- **Example**: `$(".views") { text | to_number(key="views", compact=true) }`
+
+### `parse_duration(key="", unit="seconds")`
+- **Parameters**:
+  - `key` (`string`, default `""`): Target dot-path in `dict`.
+  - `unit` (`string`, default `"seconds"`): Output unit—`"seconds"` (`"sec"`, `"s"`), `"ms"` (`"millisecond"`, `"milliseconds"`), or `"minutes"` (`"min"`, `"m"`). Unknown unit throws `std::invalid_argument`.
+- **Behavior**: Parses ISO-8601 (`PT1H5M20S`, `P2DT3H`), colon (`MM:SS`, `HH:MM:SS` with optional fractional seconds), and prose (`"1h 5m 20s"`, `"12 min 30 sec"`, `"2 hours"`) durations, dropping unparseable items.
+  - If `key == ""`: replaces `values` with formatted numeric strings.
+  - If `key != ""`: writes native JSON ints/floats to `dict[key]` and **clears `values`**.
+- **Example**: `$(".duration") { text | parse_duration(key="duration_sec", unit="seconds") }`
+
+### `to_int(key="", default_val=null)`, `to_float(key="", default_val=null)`, `to_bool(key="", default_val=null)`
+- **Behavior**: Coerces each string in `values`. Unparseable items are dropped unless `default_val` is non-null.
+  - If `key == ""`: replaces `values` with stringified coerced values.
+  - If `key != ""`: writes native JSON ints/floats/booleans to `dict[key]` and **clears `values`**.
+- **Example**: `$(".stock") { text | to_bool(key="in_stock", default_val=false) }`
+
+### `cast_keys(schema)`
+- **Behavior**: Traverses arrays and coerces matching string fields (or string elements of array fields) matching keys in `schema` (`{key: "int"|"float"|"number"|"bool"|"auto"}`). Keys in `schema` match immediate object property names; dot-separated paths (e.g., `"parent.child"`) are not supported.
+- **Example**: `cast_keys({"price": "float", "qty": "int"})`
+
+### `zip_keys(keys_key, values_key, target_key="")`
+- **Behavior**: Zips two parallel arrays `input[keys_key]` and `input[values_key]` (up to `min(len1, len2)`) into an object. If `target_key == ""`, merges pairs into the active object; otherwise writes to `out[target_key]`. No-op if either key is missing or not an array.
+- **Example**: `zip_keys("spec_names", "spec_values", target_key="specs")`
+
+### `coalesce_keys(mapping, drop_sources=true)`
+- **Parameters**:
+  - `mapping` (`object`, required): `{target_key: [source_path1, source_path2, ...]}` (each value may be a list or single string dot-path).
+  - `drop_sources` (`bool`, default `true`): Removes single-segment (top-level) source keys from the output object unless they also appear as a `target_key`.
+- **Behavior**: For each `target_key`, resolves candidate `source_path` dot-paths in order and writes the first non-null, non-empty value into `target_key` (overwriting with `nested_path=true`). Unlike `pick_keys`/`omit_keys`, source candidates support dot paths (e.g., `"meta.title"`).
+- **Example**: `coalesce_keys({"title": ["og_title", "h1_title", "meta.title"]}, drop_sources=true)`
+
+### `flatten()`
+- **Behavior**: Flattens nested objects by joining keys with **`_`** (underscore, e.g., `meta_author`), and unwraps nested arrays by appending scalar values into arrays under the parent key.
+- **Example**: `$("div.card") { attrs() | flatten() }`
+
+### `pick_keys(keys_to_keep)` & `omit_keys(keys_to_remove)`
+- **Behavior**: Recursively keeps only (`pick_keys`) or removes (`omit_keys`) object keys in the provided list across all nesting levels.
+
+<Aside type="note" title="Exact property name matching">
+  `pick_keys` and `omit_keys` match exact property names (`key`), **not dot-separated paths** (`"parent.child"`). To omit a nested property such as `@context` inside `json_ld`, specify `omit_keys(["@context"])` rather than `omit_keys(["json_ld.@context"])`.
+</Aside>
+
+- **Example**: `omit_keys(["@context", "raw_html"])`
+
+### `rename_keys(pairs)`
+- **Behavior**: Recursively renames object keys across all nesting levels matching exact property names (`pairs` may be an object `{old: new}` or an even-length list `["old1", "new1", "old2", "new2"]`; odd-length list throws). Dot-separated paths are not supported.
+- **Example**: `rename_keys({"title": "heading"})`
+
+### `merge_keys(source_keys, target_key)`
+- **Behavior**: Collects values from each key in `source_keys` on the root object (flattening arrays, skipping `null`), erases `source_keys`, and stores the combined array under `target_key` (if non-empty). `source_keys` must be top-level keys in the object (dot-separated paths are not supported).
+- **Example**: `merge_keys(["primary_tags", "extra_tags"], "all_tags")`
+
+### `sort_array(ascending=true)`
+- **Behavior**: Recursively sorts JSON **array elements** using total JSON type ordering (`null < bool < number < string < array < object`). Object keys are already maintained in ascending alphabetical order by `jsoncons::json`.
+- **Example**: `sort_array(ascending=true)`
+
+### `deduplicate()`
+- **Behavior**: Recursively removes duplicate elements from JSON arrays using canonical JSON serialization (`canonical_json_key`).
+- **Example**: `deduplicate()`
+
+### `jmespath(expr)` & `jsonpath(expr)`
+- **Behavior**: Transforms the JSON document using a JMESPath expression or queries it using a JSONPath expression (`jsoncons`). Invalid expressions throw at runtime.
+- **Example**: `jmespath("{title: title, count: length(tags)}")`
+
+### `json_schema(schema, strict=true, error_key="_schema_errors")`
+- **Behavior**: Validates against a JSON Schema (`schema` object or JSON string).
+  - `strict=true`: throws `std::runtime_error` with all validation errors if invalid.
+  - `strict=false`: leaves document intact and writes error strings array to `error_key` (if `error_key != ""` and root is an object).
+- **Example**: `json_schema({type: "object", required: ["title"]})`
+
+### `unflatten_keys(separator=".")`
+- **Behavior**: Expands flattened keys containing `separator` (e.g., `"a.b.0"` → `{"a": {"b": [...]}}`) in `dict` / `dest`. Keys with empty segments (leading, trailing, or consecutive separators) are kept literal, and nesting depth is bounded by `MAX_JSON_DEPTH`.
+- **Example**: `unflatten_keys(".")`
+
+### `group_by(array_key, by_key, out_key="")`
+- **Behavior**: Groups the array of objects at `dict[array_key]` by each element's `by_key` value into an object mapping group keys to arrays of matching items, written to `dict[out_key]` (or overwriting `dict[array_key]` if `out_key == ""`). Uses `try_emplace` semantics so the group map is safely initialized even on empty inputs.
+- **Example**: `group_by("items", "category", "by_category")`
+
+### `json_pointer(pointer, key="")`
+- **Behavior**: Evaluates an RFC 6901 JSON Pointer (`pointer`, validated at construction time) against `dict` (or JSON strings in `values` if `values` is non-empty).
+  - If `key != ""`: writes the resolved JSON value to `dict[key]` and clears `values`.
+  - If `key == ""`: replaces `values` with the serialized/stringified resolved value (or replaces `dict` when operating at dict level).
+- **Example**: `json_pointer("/meta/author/name", key="author_name")`
+
+### `json_merge_patch(patch)` & `json_patch(patch)`
+- **Behavior**:
+  - `json_merge_patch(patch)`: Applies an RFC 7396 JSON Merge Patch string (`patch`, e.g., `'{"status":"ok","temp":null}'`) to `dict` / `dest`.
+  - `json_patch(patch)`: Applies an RFC 6902 JSON Patch array string (`patch`, e.g., `'[{"op":"replace","path":"/title","value":"New"}]'`) to `dict` / `dest`.
+- **Example**: `json_merge_patch('{"verified": true}')`
+
+### `format_metadata(profile="common", source_key="meta", target_key="")`
+- **Behavior**: Post-processes extracted metadata at `dict[source_key]` (default `"meta"`) into a normalized profile and writes to `dict[target_key]` (or overwrites `dict[source_key]` when `target_key == ""`).
+  - `profile`: `"common"` (default), `"spec"`, `"ogp"`, `"dublin_core"`, `"citation"`, `"robots"`.
+- **Example**: `format_metadata(profile="citation", source_key="meta", target_key="citation")`
+
+### `json_parse(...)` / `json`
+- **Signature**: `json_parse(objname="", allow_comments=false, allow_trailing_comma=false, allow_inf_and_nan=false, lossless_number=false, max_nesting_depth=1024, strict=true, lenient=false)`
+- **Behavior**: Joins `values` with `\n`, clears `values`, parses JSON, and writes to `dict[objname]` (or merges into `dict` if `objname == ""`).
+- **Caveats**:
+  - `strict=false` suppresses parse exceptions (does nothing on invalid JSON).
+  - `lenient=true` delegates to `digger::parse_object(..., true)` (ignoring `allow_comments`..`max_nesting_depth`), allowing unquoted keys, single quotes, `undefined`, and `+`-concatenated strings; invalid input returns `null` (skipped).
+- **Example**: `$("script#cfg") { text | json("cfg", allow_comments=true) }`
+
+### `json_dump(pretty=false, indent=2, source_key="")`
+- **Behavior**: Serializes `dict` (or `dict[source_key]`) to a JSON string and replaces `values` with `[serialized]`.
+- **Example**: `$("body") { json_dump(pretty=true, indent=2) -> "raw_json" }`
+
+### `csv_parse(objname="", assume_header=true, delimiter=",", trim=true, strict=true)` & `csv_dump(assume_header=true, delimiter=",", trim=true, source_key="")`
+- **Behavior**: Decodes CSV in `values` into `dict` (array of objects if `assume_header=true`, array of arrays if `false`) or encodes `dict`/`dict[source_key]` into CSV in `values`.
+- **Example**: `$("pre.csv") { text | csv_parse("rows", delimiter=";") }`
+
+---
+
+## Embedded QuickJS Execution, Mocking & Debugging
+
+<Aside type="caution" title="Build & Sandbox Requirements">
+  Available when built with `-DXSEL_USE_QUICKJS=ON` (enabled by default). Runs inside a per-document sandboxed QuickJS session with DOM mutation support, browser shims, and offline mocking—no live network requests are made.
+</Aside>
+
+| Step | Parameters & Defaults | Mutates | Notes |
+| --- | --- | --- | --- |
+| `exec_scripts` | `(selector="script", ignore_errors=false)` | DOM + JS session | Executes inline `<script>` elements (or `values` if `selector=""`) and flushes queued `DOMContentLoaded`/`load`/timer/microtask callbacks |
+| `eval_js` | `(code, key="")` | `dict[key]` or `values` | Evaluates JS `code` with `node`, `document`, `values`, and `dict` in scope |
+| `js_mock` | `(path, value)` | JS session | Sets a JSON `value` at a dotted JS `path` (e.g. `"window.config.tier"`) |
+| `js_mock_fn` | `(path, code)` | JS session | Installs a JS function defined by `code` at dotted `path` |
+| `js_mock_fetch` | `(pattern, status=200, body="")` | JS session | Registers an offline `fetch()` mock matching URL `pattern` |
+| `js_spy` | `(path)` | JS session | Installs a call spy on dotted JS `path` |
+| `js_debug` | `(key="")` | `dict[key]` or `values` | Emits the session's JSON debug report (calls, DOM mutations, missing accesses, console) |
+
+### `exec_scripts(selector="script", ignore_errors=false)` & `eval_js(code, key="")` <Badge text="QuickJS" variant="caution" />
+- **Behavior**: `exec_scripts` runs matching inline `<script>` tags (or `values` when `selector == ""`) against the document's live DOM tree, updating `js_scripts_executed` and `js_dom_mutations` metrics. `eval_js` evaluates `code` with `node`, `document`, `values`, and `dict` bound; non-`undefined` return values are written to `dict[key]` (or replace `values` when `key == ""`).
+- **Example**:
+  ```xsel2
+  page = Scraper()
+    | $("html") {
+        js_mock_fetch("/api/price", 200, "{\"price\": 49.99}")
+        | exec_scripts("script")
+        | eval_js("document.querySelector('.price')?.textContent", key="price")
+      }
+  ```

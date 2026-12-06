@@ -42,22 +42,22 @@ description: Exhaustive categorized inventory of every engine, interface, DSL co
   - `-> "key"` (`set`), `>> "key"` (`append_to`), `as "key"` (`set` alias)
   - Comments (`#`, `//`, `/* ... */`), single/double/multiline strings, `=`, `:`, `:=` scraper declarations, and `.` / `|` / `|>` step separators.
 
-## 4. Complete Pipeline Steps Inventory (124 Steps + 18 Aliases)
+## 4. Complete Pipeline Steps Inventory (150 Steps + 18 Aliases)
 
-See [Pipeline Steps Reference](/xsel2/dsl/steps-reference/) for full parameter signatures and defaults.
+See the [Pipeline Steps Overview](/xsel2/dsl/steps-reference/) or jump directly to a category: [DOM, XPath & Metadata](/xsel2/dsl/steps/dom-and-selection/), [Text, Regex, URLs & Parsing](/xsel2/dsl/steps/text-regex-and-urls/), [JS Digger, JSON, CSV & QuickJS](/xsel2/dsl/steps/js-json-and-csv/), and [Control Flow, Slots & Debugging](/xsel2/dsl/steps/control-flow-and-debugging/).
 
 | Category | Canonical Steps |
 | --- | --- |
-| **DOM, Selection & XPath (13)** | `select`, `text`, `attr`, `find`, `find_all`, `extract_fields`, `html`, `outer_html`, `tag_name`, `classes`, `attrs`, `xpath`, `xpath3` |
-| **Text Cleaning & Manipulation (16)** | `trim`, `squish`, `lower`, `upper`, `unescape`, `unescape_html`, `replace`, `split`, `join`, `prepend`, `append`, `drop_empty`, `substring`, `strip_comments`, `strip_tags`, `slugify` |
-| **Unicode & Encoding (5)** | `unicode_normalize`, `strip_accents`, `base64_encode`, `base64_decode`, `hash` |
-| **URLs, Srcset & CSS URL (8)** | `resolve_url`, `url_part`, `query_param`, `query_params`, `strip_query`, `filter_urls`, `parse_srcset`, `css_url` |
-| **Regex, Aho-Corasick & Fuzzy (9)** | `regex_replace`, `regex_filter`, `regex_extract`, `regex_find_all`, `regex_groups`, `filter`, `extract_many`, `fuzzy_filter`, `similarity` |
+| **DOM, Selection & XPath (16)** | `select`, `text`, `attr`, `find`, `find_all`, `closest`, `parent`, `siblings`, `extract_fields`, `html`, `outer_html`, `tag_name`, `classes`, `attrs`, `xpath`, `xpath3` |
+| **Text Cleaning & Manipulation (18)** | `trim`, `squish`, `lower`, `upper`, `unescape`, `unescape_html`, `replace`, `split`, `join`, `prepend`, `append`, `drop_empty`, `substring`, `truncate`, `strip_control_chars`, `strip_comments`, `strip_tags`, `slugify` |
+| **Unicode, Encoding & Crypto (8)** | `unicode_normalize`, `strip_accents`, `base64_encode`, `base64_decode`, `hex_encode`, `hex_decode`, `hash`, `hmac_sha256` |
+| **URLs, Srcset & CSS URL (13)** | `resolve_url`, `url_part`, `query_param`, `query_params`, `set_query_param`, `merge_query_params`, `strip_query`, `normalize_url`, `url_encode`, `url_decode`, `filter_urls`, `parse_srcset`, `css_url` |
+| **Regex, Aho-Corasick & Fuzzy (12)** | `regex_replace`, `regex_filter`, `regex_extract`, `regex_find_all`, `regex_groups`, `regex_split`, `regex_count`, `filter`, `filter_all`, `extract_many`, `fuzzy_filter`, `similarity` |
 | **Slicing, Ordering & Defaults (9)** | `first`, `last`, `nth`, `slice`, `unique`, `sort`, `reverse`, `default`, `map_values` |
-| **Types, Numbers, Dates & Phone (8)** | `parse_number`, `parse_duration`, `parse_date`, `to_int`, `to_float`, `to_bool`, `format_phone`, `extract_phones` |
-| **JS Digger, JSON, CSV & Queries (10)** | `js_block`, `js_blocks`, `parse_js`, `json_parse`, `json_dump`, `csv_parse`, `csv_dump`, `jmespath`, `jsonpath`, `json_schema` |
-| **Dictionary & Array Transforms (13)** | `set`, `append_to`, `count`, `flatten`, `pick_keys`, `omit_keys`, `rename_keys`, `merge_keys`, `zip_keys`, `coalesce_keys`, `cast_keys`, `sort_array`, `deduplicate` |
-| **Structured Extraction & Readability (7)** | `table`, `dl`, `forms`, `microdata`, `extract_links`, `extract_media`, `readability` |
+| **Types, Numbers, Dates & Phone (11)** | `parse_number`, `parse_duration`, `parse_date`, `format_date`, `parse_price`, `parse_bytes`, `to_int`, `to_float`, `to_bool`, `format_phone`, `extract_phones` |
+| **JS Digger, JSON, CSV & Queries (13)** | `js_block`, `js_blocks`, `parse_js`, `json_parse`, `json_dump`, `csv_parse`, `csv_dump`, `jmespath`, `jsonpath`, `json_pointer`, `json_merge_patch`, `json_patch`, `json_schema` |
+| **Dictionary & Array Transforms (15)** | `set`, `append_to`, `count`, `flatten`, `unflatten_keys`, `group_by`, `pick_keys`, `omit_keys`, `rename_keys`, `merge_keys`, `zip_keys`, `coalesce_keys`, `cast_keys`, `sort_array`, `deduplicate` |
+| **Structured Extraction & Readability (9)** | `table`, `dl`, `lists`, `headings`, `forms`, `microdata`, `extract_links`, `extract_media`, `readability` |
 | **Open Metadata Standards (5)** | `extract_meta`, `rdfa`, `microformats`, `coins`, `format_metadata` |
 | **Deobfuscation & Hydration (8)** | `decode_cf_email`, `rot13`, `reverse_text`, `visible_text`, `decrypt_aes128`, `parse_devalue`, `parse_rsc`, `parse_m3u8` |
 | **Embedded QuickJS, Mocking & Debugging (7)** | `exec_scripts`, `eval_js`, `js_mock`, `js_mock_fn`, `js_mock_fetch`, `js_spy`, `js_debug` |

@@ -26,6 +26,7 @@ EXPECTED_MODULES = [
     "deobfuscation_and_hydration.py",
     "open_metadata_standards.py",
     "js_execution_and_mocking.py",
+    "extended_steps_and_transforms.py",
     "cli_all_modes.py",
 ]
 
@@ -61,6 +62,7 @@ SPLIT_DSL_FILES = [
     "js_spying_and_debugging.dsl",
     "metadata_rdfa_mf2_coins.dsl",
     "metadata_spec_and_profiles.dsl",
+    "extended_steps_and_transforms.dsl",
 ]
 
 # DSL `include(base)` requires declaring the base scraper in the same file.

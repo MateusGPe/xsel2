@@ -99,7 +99,7 @@ s = Scraper().select("article")
   - `abort_if_exists(selector, key="", reason="")`: optionally record `reason` (or `true`) under `key` and stop subsequent extractors immediately.
 - **Scraper-level post-processing (`finalize { ... }`)**: Always runs once after all extractors finish (even if the final `select(...)` matched 0 nodes).
 
-See [Control Flow, Branching, Slots & Composition](/xsel2/dsl/steps-reference/#control-flow-branching-slots--composition) for full signatures, caveats, and examples of every control-flow and composition step.
+See [Control Flow, Slots & Debugging](/xsel2/dsl/steps/control-flow-and-debugging/) for full signatures, caveats, and examples of every control-flow and composition step.
 
 ---
 

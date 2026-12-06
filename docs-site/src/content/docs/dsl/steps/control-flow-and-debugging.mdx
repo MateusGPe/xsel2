@@ -1,0 +1,110 @@
+---
+title: Control Flow, Slots & Debugging
+description: Pipeline steps for save/restore slots, tee branching, relative each sub-extractors, conditional blocks, skip/abort guards, finalize, pipe/use, include, and debug.
+---
+
+import { Aside, Badge } from '@astrojs/starlight/components';
+
+## Control Flow, Branching, Slots & Composition
+
+| Construct / Step | Syntax / Parameters | Aliases | Scope / Behavior |
+| --- | --- | --- | --- |
+| `save` / `restore` | `save(name)` / `restore(name)` | — | Save/recall `values` in per-node `ExecutionContext` slots |
+| `tee` | `tee { ... }` | `branch` | Runs block on a copy of `values`, sharing `dict` |
+| `each` | `each(selector, key="") { ... }` | — | Relative nested sub-extractor on current `Node` |
+| `when_exists` / `unless_exists` | `when_exists(selector) { ... }` / `unless_exists(selector) { ... }` | — | Conditional block on CSS selector match inside current `Node` |
+| `when_match` | `when_match(pattern, negate=false, flags=null) { ... }` | — | Conditional block if any item in `values` matches RE2 `pattern` |
+| `skip_if_exists` | `skip_if_exists(selector)` | — | Drops current item before merge if `selector` matches inside `Node` |
+| `skip_if_empty` | `skip_if_empty()` | — | Drops current item before merge if `values` has no non-whitespace items |
+| `abort_if_exists` | `abort_if_exists(selector, key="", reason="")` | — | Optionally sets `dict[key]`, then aborts remaining extractors |
+| `finalize` | `finalize { ... }` | — | Scraper-level post-processing block (always runs once at end) |
+| `pipe` / `use` | `pipe name = { ... }` / `use(name)` | — | Defines and splices reusable step sequences |
+| `include` | `include(scraper_name)` | — | Appends extractors and `finalize` steps from another scraper |
+
+### `save(name)` & `restore(name)` <Badge text="slots" variant="note" />
+- **Behavior**: `save(name)` snapshots `values` into `ctx.slots[name]` for the current node; `restore(name)` restores `values` from `ctx.slots[name]` (or clears `values` if `name` was never saved).
+- **Caveats**:
+  - Slots belong to the current `Extractor` match's `ExecutionContext`; they are shared with nested `tee`, `when_*`, and `unless_exists` blocks on the same node, but **not** across different matched nodes or `each(...)` sub-extractors.
+  - Calling `SaveValuesStep` directly in C++ without an `ExecutionContext` throws `std::runtime_error`.
+- **Example**: `$("a.profile") { text | squish | save("label") | @href -> "url" | restore("label") -> "name" }`
+
+### `tee { ... }` / `branch { ... }` <Badge text="branch" variant="note" />
+- **Behavior**: Clones `values` into `local_values` and executes the steps inside `{ ... }` against `(node, local_values, dict, ctx)`. Dict/JSON transforms inside `tee` run immediately against `dict`. When the block exits, outer `values` remains unmodified.
+- **Caveats**: Shares `dict` and `ctx` (`save`/`restore`, `skip_item`, `abort_scraper`) with the outer node pass.
+- **Example**: `$("a.item") { @href | tee { url_part("host") -> "domain" } | strip_query -> "url" }`
+
+### `each(selector, key="") { ... }`
+- **Parameters**:
+  - `selector` (`string`, required): CSS selector evaluated relative to the current `Node` (pass `""` to target the current `Node` itself).
+  - `key` (`string`, default `""`): Optional dot-path in `dict` under which matched sub-items are merged.
+- **Behavior**: Runs a nested `Extractor` inside the current `Node`, supporting arbitrary nesting, overlapping-key array grouping, and `@key` / `@value` collapsing. (Writing `select(sel, key) { ... }` or `$(sel, key) { ... }` directly inside `{ ... }` is syntactic sugar for `each(sel, key) { ... }`.)
+- **Caveats**: Does not read or modify the outer `values` vector. If `abort_if_exists` triggers inside `each`, `ctx.abort_scraper` propagates to abort the outer scraper too.
+- **Example**:
+  ```xsel2
+  $("div.product") {
+    each("ul.specs li", "specs") {
+      find(".k") -> "@key"
+      | find(".v") -> "@value"
+    }
+  }
+  ```
+
+### `when_exists(selector) { ... }`, `unless_exists(selector) { ... }` & `when_match(pattern, negate=false, flags=null) { ... }`
+- **Behavior**:
+  - `when_exists(selector)` / `unless_exists(selector)`: Runs `{ ... }` on the shared `(node, values, dict, ctx)` if `selector` matches (or does not match, for `unless_exists`) any node inside the current `Node`.
+  - `when_match(pattern, negate=false, flags=null)`: Runs `{ ... }` if any string in `values` matches RE2 `pattern` (`RE2::PartialMatch`; inverted when `negate=true`). Uses the same RE2 `flags` rules as [Regex, Aho-Corasick & Filtering](/xsel2/dsl/steps/text-regex-and-urls/#regex-aho-corasick--filtering) (`null`/`""` = **case-sensitive**).
+- **Caveats**: Dict/JSON transforms placed inside these blocks execute immediately on `dict` when the condition passes.
+- **Example**: `$(".price") { text | when_match("free", negate=true) { to_number(key="price") } }`
+
+### `skip_if_exists(selector)`, `skip_if_empty()` & `abort_if_exists(selector, key="", reason="")` <Badge text="guard" variant="caution" />
+- **Behavior**:
+  - `skip_if_exists(selector)`: Sets `ctx.skip_item = true` if `selector` matches inside the current `Node`, discarding the current item before merging into `dest`.
+  - `skip_if_empty()`: Sets `ctx.skip_item = true` if `values` contains no non-whitespace strings.
+  - `abort_if_exists(selector, key="", reason="")`: If `selector` matches inside the current `Node`, optionally writes `reason` (or `true` when `reason == ""`) to `dict[key]` (using `Overwrite`, `nested_path=true`) if `key != ""`, sets `ctx.abort_scraper = true` (leaving the current item to merge), and stops all remaining extractors.
+
+<Aside type="note" title="abort_if_exists vs. finalize">
+  Even when `abort_if_exists` fires and stops all remaining extractors, `finalize { ... }` still executes afterwards so you can emit structured error/diagnostic objects.
+</Aside>
+
+- **Example**:
+  ```xsel2
+  page = Scraper()
+    | $("html") { abort_if_exists(".geo-blocked", key="blocked_reason", reason="geo") }
+    | $("div.card", "cards") { skip_if_exists(".ad-banner") | find("h2") -> "title" }
+  ```
+
+### `finalize { ... }`
+- **Behavior**: Attaches post-processing steps to the scraper that execute **once** after all extractors finish (and after the first `preprocess_key_value` pass), even if preceding extractors matched 0 nodes or `abort_if_exists` aborted early. Every step inside `finalize` (including dict/JSON transforms) runs immediately with `root_node`, an empty `values` vector, and `dest` as `dict`. Top-level dict/JSON transforms placed outside `{ ... }` blocks execute in this same pass. Runs `preprocess_key_value` again upon completion.
+- **Example**:
+  ```xsel2
+  product = Scraper()
+    | $("h1") { text | clean -> "title" }
+    | finalize { coalesce_keys({"heading": ["og_title", "title"]}) | omit_keys(["_tmp"]) }
+  ```
+
+### `pipe <name> = { ... }` / `use(name)` & `include(scraper_name)`
+- **Behavior**:
+  - `pipe <name> = { ... }` (top-level declaration; `=`, `:`, `:=`, or space accepted before `{`): Compiles a reusable step sequence. `use(<name>)` splices those steps into the current chain at parse time (unknown `<name>` throws).
+  - `include(<scraper_name>)`: Appends all extractors and `finalize` steps from a previously declared scraper into the current scraper (unknown `<scraper_name>` throws).
+- **Example**:
+  ```xsel2
+  pipe link_kv = { text | squish -> "@key" | @href | squish -> "@value" };
+  base = Scraper().select("head") { extract_meta("meta") };
+  full = Scraper().include(base).select(".social a", "social") { use(link_kv) };
+  ```
+
+---
+
+## Debugging
+
+| Step | Parameters & Defaults | Mutates | Notes |
+| --- | --- | --- | --- |
+| `debug` | `(prefix="DEBUG: ", print_dict=false, print_node=false)` | None (prints to `stderr`) | Inspects live pipeline state |
+
+### `debug(prefix="DEBUG: ", print_dict=false, print_node=false)`
+- **Behavior**: Prints `values` (with indices and quoted strings), and optionally `dict` (`print_dict=true`) and `node.Text()` / `node.OwnText()` (`print_node=true`) to `stderr`. Does not modify `values` or `dict`.
+- **Example**: `$(".price") { text | debug("raw_price", print_dict=true) | trim -> "price" }`
+
+<Aside type="tip" title="Debugging QuickJS scripts">
+  For QuickJS script execution, use [`js_spy` and `js_debug`](/xsel2/dsl/steps/js-json-and-csv/#embedded-quickjs-execution-mocking--debugging) (or `--js-debug` / `--js-trace-file` in the CLI).
+</Aside>

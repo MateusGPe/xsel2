@@ -80,6 +80,9 @@ xsel2 -s "h1" --html "<html><body><h1>  Hello  </h1></body></html>" -c
 # Run a named scraper from a .dsl file
 xsel2 -d examples/product.dsl -n summary --html examples/sample.html
 
+# Run all scrapers in a .dsl file (when -n is omitted)
+xsel2 -d examples/metadata.dsl --html examples/metadata_sample.html
+
 # Stream HTML from stdin (pipe mode)
 cat examples/sample.html | xsel2 -d examples/product.dsl -n summary -c`}
       rightCode={`{"matches":[{"text":"Hello"}]}

@@ -134,7 +134,7 @@ product = Scraper()
 }
 ```
 
-See [`xsel2` DSL & Pipeline Steps](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl-and-steps.md) for the full language and step reference.
+See [`xsel2` DSL Mental Model](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/mental-model.md) and the [Pipeline Steps Reference](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/steps-reference.md) for the full language and step reference.
 
 ---
 
@@ -149,7 +149,7 @@ See [`xsel2` DSL & Pipeline Steps](https://github.com/MateusGPe/xsel2/blob/main/
 - **Telemetry, Error Policies & Safety Limits**: `ErrorPolicy` (`LogAndContinue`, `ThrowOnError`, `CollectErrors`), 25-counter `ExtractionMetrics` (`--metrics`, `--metrics-file`), `--strict-js`, `--max-scan-bytes`, `--max-digger-tokens`, and QuickJS sandbox bounds (`--js-timeout-ms`, `--js-memory-mb`, `--js-debug`).
 - **4 Targets**: Multi-threaded CLI (`xsel2 --batch -j 0`), Python bindings (`scraperpy` with `.pyi` stubs), C++20 static libraries (`xsel_common`, `digger`, `xsel_query`, `scraper`), and WebAssembly (`xsel2` Playground).
 
-See the [Complete Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) for the full categorized matrix of all 124 steps, 18 aliases, CLI flags, Python symbols, C++ APIs, and CMake options.
+See the [Complete Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) for the full categorized matrix of all 150 steps, 18 aliases, CLI flags, Python symbols, C++ APIs, and CMake options.
 
 ---
 
@@ -160,10 +160,11 @@ See the [Complete Features Catalog](https://github.com/MateusGPe/xsel2/blob/main
 | [Website & Interactive Docs](https://mateusgpe.github.io/xsel2/) | Full documentation site |
 | [Live WASM Playground](https://mateusgpe.github.io/xsel2/playground/) | Interactive browser-based `xsel2` DSL & HTML playground |
 | [Quickstart](https://github.com/MateusGPe/xsel2/blob/main/docs/quickstart.md) | Prerequisites, CMake presets, helper scripts, building, testing, and 5-minute walkthrough |
-| [Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) | Complete categorized inventory of all 124 steps, 18 aliases, CLI flags, Python symbols, C++20 APIs, and CMake options |
+| [Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) | Complete categorized inventory of all 150 steps, 18 aliases, CLI flags, Python symbols, C++20 APIs, and CMake options |
 | [CLI Reference](https://github.com/MateusGPe/xsel2/blob/main/docs/cli.md) | `xsel2` CLI (single input, `stdin` pipe, and multi-threaded `--batch`) |
 | [Python Bindings (`scraperpy`)](https://github.com/MateusGPe/xsel2/blob/main/docs/python.md) | `ScraperPy`, `Document`, `scrape_many`, `InsertMode`, `AhoCorasick`, `.dsl` loading, JSON queries, and `pip`/`uv` packaging |
-| [`xsel2` DSL & Pipeline Steps](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl-and-steps.md) | Complete `xsel2` DSL (`.dsl`) manual: syntax, sugar, execution/merge model, caveats, control flow & composition, and pipeline steps reference |
+| [`xsel2` DSL Manual](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/mental-model.md) | [Mental Model](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/mental-model.md), [Grammar & Control Flow](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/grammar-and-control-flow.md), and [Pipeline Steps Reference](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/steps-reference.md) |
+| [Cookbook & Recipes](https://github.com/MateusGPe/xsel2/blob/main/docs/recipes/ecommerce-scraping.md) | End-to-end guides: [E-Commerce](https://github.com/MateusGPe/xsel2/blob/main/docs/recipes/ecommerce-scraping.md), [JS Hydration](https://github.com/MateusGPe/xsel2/blob/main/docs/recipes/js-state-and-hydration.md), and [Tables, Metadata & Batching](https://github.com/MateusGPe/xsel2/blob/main/docs/recipes/tables-metadata-and-batching.md) |
 | [C++20 API Guide](https://github.com/MateusGPe/xsel2/blob/main/docs/cpp-api.md) | Embedding `scraper`, `digger`, `xsel_query`, and `xsel_common` |
 | [Exhaustive Examples Index](https://github.com/MateusGPe/xsel2/blob/main/examples/EXAMPLES_INDEX.md) | Complete coverage matrix of all DSL steps, `scraperpy` methods, and `xsel2` CLI flags |
 | [Examples](https://github.com/MateusGPe/xsel2/tree/main/examples) | Runnable [`sample.html`](https://github.com/MateusGPe/xsel2/blob/main/examples/sample.html), [`product.dsl`](https://github.com/MateusGPe/xsel2/blob/main/examples/product.dsl), [`scrape_example.py`](https://github.com/MateusGPe/xsel2/blob/main/examples/scrape_example.py), [`metadata.dsl`](https://github.com/MateusGPe/xsel2/blob/main/examples/metadata.dsl) / [`metadata_sample.html`](https://github.com/MateusGPe/xsel2/blob/main/examples/metadata_sample.html), [`marketplace.dsl`](https://github.com/MateusGPe/xsel2/blob/main/examples/marketplace.dsl) / [`marketplace_example.py`](https://github.com/MateusGPe/xsel2/blob/main/examples/marketplace_example.py), and complete all-steps showcase [`all_steps_showcase.dsl`](https://github.com/MateusGPe/xsel2/blob/main/examples/all_steps_showcase.dsl) / [`all_steps_showcase.py`](https://github.com/MateusGPe/xsel2/blob/main/examples/all_steps_showcase.py) |
@@ -178,7 +179,7 @@ Type stubs for `scraperpy` are provided in [`scraperpy-stubs/_scraperpy.pyi`](ht
 - **Parser & regex bounds**: `digger` and `jsoncons` enforce `MAX_PARSE_DEPTH = 512` / `MAX_JSON_DEPTH = 512` (configurable `json_parse` `max_nesting_depth = 1024`). Regex steps use `re2` (linear-time, no lookahead/lookbehind/backreferences), and fuzzy matching case-insensitivity folds ASCII `A-Z` only.
 - **Build & backend options**: DOM backend (`LXML2_QUERY_BACKEND=LIBXML2|LEXBOR`), QuickJS (`XSEL_USE_QUICKJS`), XPath 3.1 (`XSEL_USE_XPATH3`), AES-128-CBC (`XSEL_USE_AES`), and phone extraction (`XSEL_USE_PHONE`) are compile-time options (all enabled by default with `LIBXML2`), with Google `libphonenumber` optional (`XSEL_USE_LIBPHONENUMBER`).
 
-See the [Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md#limitations) and [DSL & Pipeline Steps](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl-and-steps.md#limitations) for the full engine-by-engine breakdown.
+See the [Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md#limitations) and [Pipeline Steps Reference](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/steps-reference.md#limitations) for the full engine-by-engine breakdown.
 
 ---
 

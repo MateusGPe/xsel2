@@ -1,0 +1,63 @@
+---
+title: Pipeline Steps Reference
+description: Category index, limitations, and degradation-detection signals for all 150 xsel2 pipeline steps.
+---
+
+import { Aside, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+`xsel2` ships **150 built-in pipeline steps** and **18 aliases** that operate on the per-node `values` stack, the `dict` output object, or the document-level `dest` JSON tree.
+
+<Aside type="tip" title="How to read step signatures">
+  Every category page starts with a quick-lookup summary table showing **Parameters & Defaults**, **Aliases / Sugar**, and **Mutates** (`values`, `dict`, or `dest`). See [Mental Model & Execution](/xsel2/dsl/mental-model/) for how `values` and `dict` flow through a pipeline.
+</Aside>
+
+## Step Categories
+
+<CardGrid>
+  <LinkCard
+    title="DOM, XPath & Structured Metadata"
+    description="CSS selection, find/find_all, extract_fields, XPath 1.0/3.1, tables, lists, forms, Microdata, RDFa, Microformats2, COinS, and readability."
+    href="/xsel2/dsl/steps/dom-and-selection/"
+  />
+  <LinkCard
+    title="Text, Regex, URLs & Parsing"
+    description="Whitespace & HTML cleaning, Base64/hex/hashing, URL normalization, RE2 regex & Aho-Corasick filtering, slicing, dates, prices, bytes, Unicode, fuzzy matching, and phones."
+    href="/xsel2/dsl/steps/text-regex-and-urls/"
+  />
+  <LinkCard
+    title="JS Digger, JSON, CSV & QuickJS"
+    description="js_block/parse_js digger, dict transforms, typed casting, JMESPath/JSONPath/JSON Schema, CSV, and embedded QuickJS execution & mocking."
+    href="/xsel2/dsl/steps/js-json-and-csv/"
+  />
+  <LinkCard
+    title="Control Flow, Slots & Debugging"
+    description="save/restore slots, tee branching, each sub-extractors, when_exists/when_match, skip/abort guards, finalize, pipe/use, include, and debug."
+    href="/xsel2/dsl/steps/control-flow-and-debugging/"
+  />
+</CardGrid>
+
+---
+
+## Limitations
+
+- **Regex (`regex_*`, `when_match`)**: Powered by `re2`—linear-time, but no lookahead, lookbehind, or backreferences. Default is case-sensitive unless `flags="icase"` / `"i"` is passed.
+- **JS Digger (`js_block`, `js_blocks`, `parse_js`)**: Heuristic literal extraction without a JS runtime (`MAX_PARSE_DEPTH = 512`). Dynamic expressions or non-literal JS constructs cannot be evaluated (use `exec_scripts` / `eval_js` when built with `-DXSEL_USE_QUICKJS=ON`).
+- **QuickJS (`exec_scripts`, `eval_js`, `js_mock*`, `js_spy`, `js_debug`)**: Requires `-DXSEL_USE_QUICKJS=ON` (default); runs offline without live network access (`fetch` is mocked via `js_mock_fetch`).
+- **XPath (`xpath`, `xpath3`)**: `xpath3` requires `-DXSEL_USE_XPATH3=ON` (default).
+- **Fuzzy (`fuzzy_filter`, `similarity`)**: `case_sensitive=false` folds ASCII `A-Z` only (not full Unicode case folding).
+- **Save/Restore (`save`, `restore`)**: Calling `SaveValuesStep` in C++ without an `ExecutionContext` throws `std::runtime_error`; slots do not cross node or `each(...)` boundaries.
+
+---
+
+## Degradation Detection
+
+Each step family updates corresponding `ExtractionMetrics` counters so you can pinpoint where a pipeline degraded:
+
+| Step Family | Counters / Signals |
+| --- | --- |
+| **CSS (`select`, `find`, `find_all`)** | `selector_attempts`, `selector_misses` |
+| **XPath (`xpath`, `xpath3`)** | `xpath_attempts`, `xpath_misses`, `xpath_errors` |
+| **JS Digger (`js_block`, `js_blocks`, `parse_js`)** | `bytes_scanned`, `js_block_prefix_misses`, `js_block_unbalanced`, `js_block_limit_exceeded`, `parse_js_empty`, `parse_js_partial`, `parse_js_depth_overflows`, `parse_js_limit_exceeded` (plus `--strict-js` / `strict=true`) |
+| **QuickJS (`exec_scripts`, `eval_js`)** | `js_eval_attempts`, `js_eval_errors`, `js_scripts_executed`, `js_dom_mutations`, plus `js_debug()` / `--js-debug` |
+| **JSON / CSV / Structured** | `json_parse_failures`, `csv_parse_failures`, `structured_parse_failures` |
+| **Dict & Pipeline** | `dict_key_misses`, `step_errors`, plus `debug(label)` and `abort_if_exists` / `skip_if_empty` |

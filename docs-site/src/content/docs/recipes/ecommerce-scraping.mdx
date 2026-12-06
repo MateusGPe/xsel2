@@ -1,0 +1,99 @@
+---
+title: E-Commerce Product Scraping
+description: End-to-end recipe for scraping product catalogs, variants, formatted prices, lazy images, and pagination in xsel2 DSL and Python.
+---
+
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+import IoPreview from '../../../components/IoPreview.astro';
+
+This recipe demonstrates how to extract a multi-variant product catalog—including typed prices, boolean availability, variant SKUs, resolved URLs, and pagination—from real-world HTML.
+
+<Aside type="tip" title="Runnable example in the repo">
+  You can run this exact pipeline locally with `examples/ecommerce_catalog.dsl`, `examples/ecommerce_catalog.html`, and `examples/ecommerce_catalog.py`.
+</Aside>
+
+## 1. Extract Catalog Items & Pagination
+
+Use `$(selector, "items")` to iterate over product cards, `@attr` for attributes, `to_bool` / `to_float` for typed fields, and `url_join` (`resolve_url`) for relative links.
+
+<Tabs>
+  <TabItem label="xsel2 DSL">
+    <IoPreview
+      leftTitle="ecommerce_catalog.dsl"
+      rightTitle="Typed JSON Output"
+      leftLang="xsel2"
+      leftCode={`let origin = "https://audiohub.example"
+
+catalog = Scraper()
+  | $("div.product-item", "items") {
+      @"data-id" -> "product_id"
+      | @"data-available" | to_bool(key="available")
+      | find("h3.name") | clean -> "name"
+      | find(".price", Attribute, "data-usd") | to_float(key="price_usd")
+      | find_all(".badge") | clean -> "badges"
+      | find_all(".variants .color", Attribute, "data-color") -> "available_colors"
+      | find_all(".variants .color", Attribute, "data-sku") -> "variant_skus"
+      | find("a.p-link", Attribute, "href") | url_join(origin) -> "url"
+    }
+  | $("nav.pagination") {
+      find("span.current") | clean -> "page_status"
+      | find("a.next-page", Attribute, "href") | url_join(origin) -> "next_page_url"
+    }`}
+      rightCode={`{
+  "items": [
+    {
+      "product_id": "sku-100",
+      "available": true,
+      "name": "Titanium Wireless Earbuds",
+      "price_usd": 129.0,
+      "badges": ["New", "ANC"],
+      "available_colors": ["Space Gray", "Silver"],
+      "variant_skus": ["EAR-SG", "EAR-SV"],
+      "url": "https://audiohub.example/p/titanium-earbuds"
+    }
+  ],
+  "page_status": "Page 1 of 4",
+  "next_page_url": "https://audiohub.example/catalog?page=2"
+}`}
+    />
+  </TabItem>
+  <TabItem label="Python (scraperpy)">
+    ```python
+    import scraperpy as sp
+
+    # Load and run the .dsl file directly, then query with JMESPath
+    scrapers = sp.load_scrapers("examples/ecommerce_catalog.dsl")
+    catalog_doc = scrapers["catalog"].from_file("examples/ecommerce_catalog.html")
+
+    in_stock = sp.jmespath_eval(catalog_doc, "items[?available == `true`].name")
+    print(in_stock)
+    ```
+  </TabItem>
+</Tabs>
+
+## 2. Handling Formatted Prices, Lazy Images & Specs
+
+For product detail pages with locale-formatted prices, `srcset` / lazy `data-src` images, and `<dl>` spec lists, combine these steps:
+
+```xsel2
+let origin = "https://shop.example"
+
+product = Scraper()
+  | $("main.product") {
+      find(".price-tag") | parse_price(key="price", default_currency="USD")
+      | find("img.hero", attr=["data-src", "src"]) | resolve_url(origin) -> "hero_image"
+      | find("img.hero", attr="srcset") | parse_srcset("largest") | resolve_url(origin) -> "hero_hd"
+      | dl(key="specs", normalize_keys=true)
+    }
+```
+
+<Aside type="note" title="Guard against out-of-stock or promo cards">
+  Inside `$("div.product-item", "items") { ... }`, add `skip_if_exists(".sponsored-ad")` or `when_exists(".in-stock") { ... }` to filter noisy cards before they are merged into `items`.
+</Aside>
+
+## Related Steps
+
+- [`find` & `find_all`](/xsel2/dsl/steps/dom-and-selection/#findselector-typevaluetext-attr-squishtrue-requiredfalse)
+- [`parse_price`](/xsel2/dsl/steps/text-regex-and-urls/#parse_pricekey-prefix-default_currency)
+- [`parse_srcset`](/xsel2/dsl/steps/text-regex-and-urls/#parse_srcsetmodelargest)
+- [`dl`](/xsel2/dsl/steps/dom-and-selection/#dlkey-normalize_keysfalse-trim_valuestrue-collapse_singletrue)

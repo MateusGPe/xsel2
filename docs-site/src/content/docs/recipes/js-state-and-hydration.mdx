@@ -1,0 +1,106 @@
+---
+title: Embedded JS State & Hydration
+description: Extract window.__STATE__, SvelteKit/Nuxt devalue, Next.js RSC payloads without a JS runtime—and opt into QuickJS when scripts must execute.
+---
+
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+import IoPreview from '../../../components/IoPreview.astro';
+
+Modern web pages frequently embed structured application state inside `<script>` tags. `xsel2` handles these with **zero JS runtime overhead** using the heuristic `digger` and hydration parsers—and lets you opt into sandboxed QuickJS when dynamic execution is unavoidable.
+
+## 1. Extracting `window.__INITIAL_DATA__` Without a JS Runtime
+
+Combine DOM extraction with `js_block` + `parse_js`, then reshape the combined output using `jmespath`:
+
+<Tabs>
+  <TabItem label="xsel2 DSL">
+    <IoPreview
+      leftTitle="social_hydration.dsl"
+      rightTitle="Projected JSON Output"
+      leftLang="xsel2"
+      leftCode={`social = Scraper()
+  .$(".post-card") {
+    find(".author-row .handle") | clean -> "author_handle"
+    | find(".content") | clean -> "post_text"
+    | find(".engagement .likes", Attribute, "data-count") | to_number(key="likes_count")
+  }
+  .$("script") {
+    text | js_block("window.__INITIAL_DATA__ =") | parse_js("payload", true)
+  }
+  | jmespath("{
+      author: payload.author.username,
+      followers: payload.author.followers,
+      post: post_text,
+      likes: likes_count,
+      top_comments: payload.comments[?score > \`50\`].{
+        user: user,
+        score: score,
+        text: text
+      }
+    }")`}
+      rightCode={`{
+  "author": "alex_dev",
+  "followers": 14200,
+  "post": "Shipping xsel2 v0.7 today!",
+  "likes": 318,
+  "top_comments": [
+    {
+      "user": "sam",
+      "score": 84,
+      "text": "The JS digger is super fast."
+    }
+  ]
+}`}
+    />
+  </TabItem>
+  <TabItem label="Python (scraperpy)">
+    ```python
+    import scraperpy as sp
+
+    s = sp.ScraperPy()
+    s.set_strict_js(True)  # Fail visibly if prefix is missing or truncated
+    (
+        s.select(".post-card")
+         .find(".content").squish().set("post_text")
+         .select("script")
+         .text()
+         .js_block("window.__INITIAL_DATA__ =")
+         .parse_js("payload", True)
+    )
+    data = s.from_file("examples/social_hydration.html")
+    ```
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="Catch JS hydration drift in production">
+  Always enable `--strict-js` (CLI) or `set_strict_js(True)` (Python/C++) in production jobs so a renamed `window.__STATE__` variable or truncated `<script>` tag fails loudly instead of silently returning `null`.
+</Aside>
+
+## 2. Nuxt 3 (`devalue`) & Next.js App Router (`RSC`)
+
+For framework-specific hydration payloads, use the dedicated zero-runtime decoders:
+
+```xsel2
+hydration = Scraper()
+  | $("script#__NUXT_DATA__") { text | parse_devalue("nuxt") }
+  | $("script") { text | parse_rsc("rsc") }
+```
+
+## 3. Opting Into QuickJS When Scripts Must Execute
+
+When a page mutates the DOM or computes values via inline JavaScript, use `exec_scripts`, `js_mock_fetch`, and `eval_js` (available when built with `-DXSEL_USE_QUICKJS=ON`):
+
+```xsel2
+dynamic_page = Scraper()
+  | $("html") {
+      js_mock_fetch("/api/price", 200, "{\"price\": 49.99}")
+      | exec_scripts("script")
+      | eval_js("document.querySelector('.price')?.textContent", key="price")
+    }
+```
+
+## Related Steps
+
+- [`js_block`, `js_blocks` & `parse_js`](/xsel2/dsl/steps/js-json-and-csv/#js-json-block-digger)
+- [`parse_devalue` & `parse_rsc`](/xsel2/dsl/steps/text-regex-and-urls/#parse_devalueobjname-stricttrue--parse_rscobjname-stricttrue)
+- [`exec_scripts`, `eval_js` & `js_mock_fetch`](/xsel2/dsl/steps/js-json-and-csv/#embedded-quickjs-execution-mocking--debugging)

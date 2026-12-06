@@ -49,7 +49,25 @@ export default defineConfig({
           items: [
             { label: 'Mental Model & Execution', slug: 'dsl/mental-model' },
             { label: 'Grammar & Control Flow', slug: 'dsl/grammar-and-control-flow' },
-            { label: 'Pipeline Steps Reference', slug: 'dsl/steps-reference' },
+            {
+              label: 'Pipeline Steps Reference',
+              collapsed: false,
+              items: [
+                { label: 'Overview & Quick Index', slug: 'dsl/steps-reference' },
+                { label: 'DOM, XPath & Metadata', slug: 'dsl/steps/dom-and-selection' },
+                { label: 'Text, Regex, URLs & Parsing', slug: 'dsl/steps/text-regex-and-urls' },
+                { label: 'JS Digger, JSON, CSV & QuickJS', slug: 'dsl/steps/js-json-and-csv' },
+                { label: 'Control Flow, Slots & Debugging', slug: 'dsl/steps/control-flow-and-debugging' },
+              ],
+            },
+          ],
+        },
+        {
+          label: 'Cookbook & Recipes',
+          items: [
+            { label: 'E-Commerce Product Scraping', slug: 'recipes/ecommerce-scraping' },
+            { label: 'Embedded JS State & Hydration', slug: 'recipes/js-state-and-hydration' },
+            { label: 'Tables, Metadata & Batching', slug: 'recipes/tables-metadata-and-batching' },
           ],
         },
         {
