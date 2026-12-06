@@ -123,6 +123,37 @@ public:
     return js_config_;
   }
 
+  void set_js_debug(const js::JsDebugConfig &cfg) noexcept {
+    js_config_.debug = cfg;
+  }
+  [[nodiscard]] const js::JsDebugConfig &js_debug() const noexcept {
+    return js_config_.debug;
+  }
+  void set_js_trace_sink(std::shared_ptr<js::JsTraceSink> sink) noexcept {
+    js_config_.trace_sink = std::move(sink);
+  }
+
+  void apply_js_mock(js::JsMockSpec spec) {
+    js_mocks_.push_back(std::move(spec));
+  }
+  void js_mock_value(std::string_view path, const jsoncons::json &value) {
+    apply_js_mock(js::MockValueSpec{std::string(path), value});
+  }
+  void js_mock_fn(std::string_view path, std::string_view js_code) {
+    apply_js_mock(js::MockFnSpec{std::string(path), std::string(js_code)});
+  }
+  void js_mock_fetch(std::string_view pattern, int status,
+                     std::string_view body,
+                     const jsoncons::json &headers = jsoncons::json::object()) {
+    apply_js_mock(js::MockFetchSpec{std::string(pattern), status,
+                                    std::string(body), headers});
+  }
+  void add_js_spy(std::string_view path) { js_spies_.emplace_back(path); }
+
+  [[nodiscard]] const js::JsDebugReport &js_debug_report() const noexcept {
+    return last_js_debug_report_;
+  }
+
   [[nodiscard]] const std::vector<std::shared_ptr<Extractor>> &
   get_extractors() const noexcept {
     return extractors_;
@@ -157,6 +188,9 @@ protected:
   size_t max_scan_bytes_ = 0;
   size_t max_digger_tokens_ = 0;
   js::JsConfig js_config_;
+  std::vector<js::JsMockSpec> js_mocks_;
+  std::vector<std::string> js_spies_;
+  js::JsDebugReport last_js_debug_report_;
 };
 
 template <typename Derived> class ScraperBuilderBase : public Scraper {
@@ -1000,6 +1034,36 @@ public:
   Derived &EvalJs(std::string_view code, std::string_view key = "",
                   InsertOptions insert_opts = {}) {
     add_step(std::make_shared<EvalJsStep>(code, key, insert_opts));
+    return self();
+  }
+
+  Derived &JsMock(js::JsMockSpec spec) {
+    add_step(std::make_shared<JsMockStep>(std::move(spec)));
+    return self();
+  }
+
+  Derived &JsMockValue(std::string_view path, const jsoncons::json &value) {
+    return JsMock(js::MockValueSpec{std::string(path), value});
+  }
+
+  Derived &JsMockFn(std::string_view path, std::string_view js_code) {
+    return JsMock(js::MockFnSpec{std::string(path), std::string(js_code)});
+  }
+
+  Derived &JsMockFetch(std::string_view pattern, int status,
+                       std::string_view body,
+                       const jsoncons::json &headers = jsoncons::json::object()) {
+    return JsMock(js::MockFetchSpec{std::string(pattern), status,
+                                    std::string(body), headers});
+  }
+
+  Derived &JsSpy(std::string_view path) {
+    add_step(std::make_shared<JsSpyStep>(path));
+    return self();
+  }
+
+  Derived &JsDebug(std::string_view key = "", InsertOptions insert_opts = {}) {
+    add_step(std::make_shared<JsDebugStep>(key, insert_opts));
     return self();
   }
 

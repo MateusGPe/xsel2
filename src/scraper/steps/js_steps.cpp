@@ -139,4 +139,32 @@ void EvalJsStep::apply(Node node, std::vector<std::string> &values,
   }
 }
 
+void JsMockStep::apply(Node node, std::vector<std::string> &, jsoncons::json &,
+                       ExecutionContext &ctx) {
+  lxq::NativeDocPtr doc =
+      node.valid() ? lxq::dom::ownerDoc(node.getRaw()) : nullptr;
+  ctx.ensure_js_session(doc).apply_mock(spec_);
+}
+
+void JsSpyStep::apply(Node node, std::vector<std::string> &, jsoncons::json &,
+                      ExecutionContext &ctx) {
+  lxq::NativeDocPtr doc =
+      node.valid() ? lxq::dom::ownerDoc(node.getRaw()) : nullptr;
+  ctx.ensure_js_session(doc).spy(path_);
+}
+
+void JsDebugStep::apply(Node node, std::vector<std::string> &values,
+                        jsoncons::json &dict, ExecutionContext &ctx) {
+  lxq::NativeDocPtr doc =
+      node.valid() ? lxq::dom::ownerDoc(node.getRaw()) : nullptr;
+  jsoncons::json report = ctx.ensure_js_session(doc).debug_report().to_json();
+  if (!key_.empty()) {
+    xml_helpers::store_step_json(key_, std::move(report), insert_opts_, values,
+                                 dict);
+  } else {
+    values.clear();
+    values.push_back(report.to_string());
+  }
+}
+
 } // namespace scraper

@@ -446,3 +446,36 @@ def test_quickjs_steps():
     )
     assert out["label"] == "Hydrated"
     assert out["state"] == {"ok": True, "items": [10, 20]}
+
+
+def test_quickjs_debug_and_mocks():
+    html = """
+    <html><body>
+      <div id="app">init</div>
+      <script>
+        window.greet = (name) => "hi " + name;
+      </script>
+      <script>
+        document.getElementById("app").setAttribute("data-ua", navigator.userAgent);
+        console.log("py-log", window.greet("world"));
+        const c = window.chrome;
+      </script>
+    </body></html>
+    """
+    s = sp.ScraperPy()
+    s.set_js_debug(True)
+    s.js_mock_value("navigator.userAgent", "PyTestBot/1.0")
+    s.exec_scripts("script")
+    s.js_spy("window.greet")
+    s.eval_js("window.greet('py')", "greeted")
+    s.eval_js("document.getElementById('app').getAttribute('data-ua')", "ua")
+
+    out = s.from_string(html)
+    assert out["ua"] == "PyTestBot/1.0"
+    assert out["greeted"] == "hi py"
+
+    rep = s.js_debug_report()
+    assert len(rep["mutations"]) == 1
+    assert len(rep["console_logs"]) == 1
+    assert any(c["path"] == "window.greet" for c in rep["calls"])
+    assert any(m["property"] == "chrome" for m in rep["missing_accesses"])

@@ -150,11 +150,17 @@ R"XSEL_SHIMS(
     global.console = { log: noop, warn: noop, error: noop, info: noop, debug: noop };
   }
 
+  const mediaMocks = new Map();
+  global.__xsel_add_media_mock = function(query, matches) {
+    mediaMocks.set(String(query), !!matches);
+  };
   if (typeof global.matchMedia !== "function") {
     global.matchMedia = function(query) {
+      const q = String(query);
+      const matched = mediaMocks.has(q) ? mediaMocks.get(q) : false;
       return {
-        matches: false,
-        media: String(query),
+        matches: matched,
+        media: q,
         onchange: null,
         addListener: function() {},
         removeListener: function() {},
@@ -178,13 +184,115 @@ R"XSEL_SHIMS(
   }
   if (typeof global.ResizeObserver !== "function") global.ResizeObserver = NoopObserver;
   if (typeof global.IntersectionObserver !== "function") global.IntersectionObserver = NoopObserver;
-  if (typeof global.MutationObserver !== "function") global.MutationObserver = NoopObserver;
 
+  const mutationObservers = [];
+  class XselMutationObserver {
+    constructor(cb) {
+      this._cb = typeof cb === "function" ? cb : function() {};
+      this._records = [];
+      this._opts = {};
+      this._active = false;
+    }
+    observe(target, opts) {
+      this._target = target || null;
+      this._opts = opts && typeof opts === "object" ? opts : {};
+      if (!this._active) {
+        this._active = true;
+        mutationObservers.push(this);
+      }
+    }
+    disconnect() {
+      this._active = false;
+      this._records.length = 0;
+      const idx = mutationObservers.indexOf(this);
+      if (idx >= 0) mutationObservers.splice(idx, 1);
+    }
+    takeRecords() {
+      return this._records.splice(0, this._records.length);
+    }
+  }
+  if (typeof global.MutationObserver !== "function") {
+    global.MutationObserver = XselMutationObserver;
+  }
+  global.__xsel_notify_mutation = function(rec) {
+    if (mutationObservers.length === 0 || !rec) return;
+    const type = rec.op === "setAttribute" || rec.op === "removeAttribute"
+      ? "attributes"
+      : (rec.op === "textContent" ? "characterData" : "childList");
+    const domRec = {
+      type: type,
+      op: rec.op,
+      target: rec.target,
+      attributeName: rec.name || null,
+      oldValue: rec.old_value || null,
+      newValue: rec.new_value || null,
+      addedNodes: [],
+      removedNodes: []
+    };
+    for (const obs of mutationObservers) {
+      const o = obs._opts;
+      const want = (type === "attributes" && o.attributes) ||
+                   (type === "characterData" && o.characterData) ||
+                   (type === "childList" && o.childList) ||
+                   (!o.attributes && !o.characterData && !o.childList);
+      if (want) {
+        obs._records.push(domRec);
+        if (obs._records.length === 1 && typeof global.queueMicrotask === "function") {
+          global.queueMicrotask(() => {
+            const batch = obs.takeRecords();
+            if (batch.length > 0) obs._cb(batch, obs);
+          });
+        }
+      }
+    }
+  };
+
+  const fetchRoutes = [];
+  global.__xsel_add_fetch_mock = function(pattern, status, body, headers) {
+    fetchRoutes.push({
+      pattern: String(pattern),
+      status: Number(status) || 200,
+      body: String(body ?? ""),
+      headers: headers && typeof headers === "object" ? headers : {}
+    });
+  };
   if (typeof global.fetch !== "function") {
-    global.fetch = function() {
+    global.fetch = function(input) {
+      const url = typeof input === "string" ? input : (input && input.url ? String(input.url) : String(input));
+      for (let i = fetchRoutes.length - 1; i >= 0; --i) {
+        const route = fetchRoutes[i];
+        if (url.includes(route.pattern)) {
+          const hdrs = route.headers;
+          return Promise.resolve({
+            ok: route.status >= 200 && route.status < 300,
+            status: route.status,
+            statusText: "",
+            url: url,
+            headers: {
+              get(name) {
+                const lower = String(name).toLowerCase();
+                for (const k of Object.keys(hdrs)) {
+                  if (k.toLowerCase() === lower) return String(hdrs[k]);
+                }
+                return null;
+              }
+            },
+            text() { return Promise.resolve(route.body); },
+            json() {
+              try { return Promise.resolve(JSON.parse(route.body)); }
+              catch (e) { return Promise.reject(e); }
+            }
+          });
+        }
+      }
       return Promise.reject(new Error("fetch is disabled in xsel2 sandbox"));
     };
   }
+
+  const origDateNow = Date.now.bind(Date);
+  Date.now = function() {
+    return typeof global.__xsel_mock_now === "number" ? global.__xsel_mock_now : origDateNow();
+  };
 
   const listeners = new Map();
   const timers = [];

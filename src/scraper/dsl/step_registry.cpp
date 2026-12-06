@@ -939,6 +939,31 @@ get_method_registry() {
          b.EvalJs(as_str(require_arg(args, 0, "code", name)),
                   opt_str(args, 1, "key", ""));
        }},
+      {"js_mock",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         std::string path = as_str(require_arg(args, 0, "path", name));
+         const DslValue &val = require_arg(args, 1, "value", name);
+         b.JsMockValue(path, dsl_value_to_json(val));
+       }},
+      {"js_mock_fn",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         b.JsMockFn(as_str(require_arg(args, 0, "path", name)),
+                    as_str(require_arg(args, 1, "code", name)));
+       }},
+      {"js_mock_fetch",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         b.JsMockFetch(as_str(require_arg(args, 0, "pattern", name)),
+                       static_cast<int>(opt_int(args, 1, "status", 200)),
+                       opt_str(args, 2, "body", ""));
+       }},
+      {"js_spy",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         b.JsSpy(as_str(require_arg(args, 0, "path", name)));
+       }},
+      {"js_debug",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.JsDebug(opt_str(args, 0, "key", ""));
+       }},
 #ifdef XSEL_USE_AES
       {"decrypt_aes128",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {

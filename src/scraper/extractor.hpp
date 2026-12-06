@@ -26,6 +26,8 @@ struct ExtractionOptions {
   size_t max_scan_bytes = 0;
   size_t max_digger_tokens = 0;
   js::JsConfig js_config;
+  const std::vector<js::JsMockSpec> *js_mocks = nullptr;
+  const std::vector<std::string> *js_spies = nullptr;
   std::shared_ptr<js::JsSession> *js_session = nullptr;
 
   [[nodiscard]] ExecutionContext make_context() const noexcept {
@@ -35,6 +37,8 @@ struct ExtractionOptions {
     ctx.max_scan_bytes = max_scan_bytes;
     ctx.max_digger_tokens = max_digger_tokens;
     ctx.js_config = js_config;
+    ctx.js_mocks = js_mocks;
+    ctx.js_spies = js_spies;
     ctx.js_session = js_session;
     return ctx;
   }
@@ -45,6 +49,8 @@ struct ExtractionOptions {
     max_scan_bytes = ctx.max_scan_bytes;
     max_digger_tokens = ctx.max_digger_tokens;
     js_config = ctx.js_config;
+    js_mocks = ctx.js_mocks;
+    js_spies = ctx.js_spies;
     js_session = ctx.js_session;
   }
 };

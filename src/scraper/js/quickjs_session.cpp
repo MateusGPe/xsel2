@@ -1,5 +1,6 @@
 #include "scraper/js/dom_mut.hpp"
 #include "scraper/js/js_session.hpp"
+#include "scraper/js/quickjs_debug.hpp"
 #include "scraper/js/quickjs_helpers.hpp"
 #include <algorithm>
 #include <cctype>
@@ -22,6 +23,7 @@ const char kBrowserShimsJs[] =
 struct SessionState {
   lxq::NativeDocPtr doc = nullptr;
   size_t mutation_count = 0;
+  JsDebugStore debug_store;
 #if !defined(LXQ_BACKEND_LEXBOR)
   std::vector<lxq::NativeNodePtr> unattached_nodes;
 #endif
@@ -52,9 +54,45 @@ SessionState *get_state(JSContext *ctx) noexcept {
   return static_cast<SessionState *>(JS_GetContextOpaque(ctx));
 }
 
+std::string describe_node(lxq::NativeNodePtr raw) {
+  if (raw == nullptr) {
+    return "<null>";
+  }
+  Node n(raw);
+  std::string out = n.TagName().value_or("node");
+  if (auto id = n.Attribute("id"); id && !id->empty()) {
+    out += "#" + *id;
+  }
+  if (auto cls = n.Attribute("class"); cls && !cls->empty()) {
+    out += "." + *cls;
+  }
+  return out;
+}
+
+void note_dom_mutation(JSContext *ctx, std::string_view op,
+                       std::string_view target_desc, std::string_view name = {},
+                       std::string_view old_val = {},
+                       std::string_view new_val = {}) {
+  auto *st = get_state(ctx);
+  ++st->mutation_count;
+  if (st->debug_store.config().trace_dom_mutations) {
+    qjs_debug::record_dom_mutation(ctx, st->debug_store, op, target_desc, name,
+                                   old_val, new_val);
+  }
+}
+
 lxq::NativeNodePtr unwrap_node(JSContext *ctx, JSValueConst val) noexcept {
-  return static_cast<lxq::NativeNodePtr>(
+  auto *p = static_cast<lxq::NativeNodePtr>(
       JS_GetOpaque2(ctx, val, g_node_class_id));
+  if (p == nullptr && JS_IsObject(val)) {
+    JSValue raw_target = JS_GetPropertyStr(ctx, val, "__xsel_target__");
+    if (!JS_IsUndefined(raw_target) && !JS_IsException(raw_target)) {
+      p = static_cast<lxq::NativeNodePtr>(
+          JS_GetOpaque2(ctx, raw_target, g_node_class_id));
+    }
+    JS_FreeValue(ctx, raw_target);
+  }
+  return p;
 }
 
 lxq::NativeDocPtr unwrap_doc(JSContext *ctx, JSValueConst val) noexcept {
@@ -71,6 +109,10 @@ JSValue wrap_node(JSContext *ctx, lxq::NativeNodePtr node) {
     return obj;
   }
   JS_SetOpaque(obj, node);
+  if (auto *st = get_state(ctx);
+      st != nullptr && st->debug_store.config().trace_missing_access) {
+    return qjs_debug::maybe_wrap_node_proxy(ctx, st->debug_store, obj);
+  }
   return obj;
 }
 
@@ -156,8 +198,10 @@ JSValue js_node_id_set(JSContext *ctx, JSValueConst this_val,
   if (!s) {
     return JS_EXCEPTION;
   }
+  std::string old_id = Node(raw).Attribute("id").value_or(std::string{});
+  std::string desc = describe_node(raw);
   dom_mut::set_attribute(raw, "id", s.view());
-  ++get_state(ctx)->mutation_count;
+  note_dom_mutation(ctx, "setAttribute", desc, "id", old_id, s.view());
   return JS_UNDEFINED;
 }
 
@@ -171,8 +215,10 @@ JSValue js_node_class_name_set(JSContext *ctx, JSValueConst this_val,
   if (!s) {
     return JS_EXCEPTION;
   }
+  std::string old_cls = Node(raw).Attribute("class").value_or(std::string{});
+  std::string desc = describe_node(raw);
   dom_mut::set_attribute(raw, "class", s.view());
-  ++get_state(ctx)->mutation_count;
+  note_dom_mutation(ctx, "setAttribute", desc, "class", old_cls, s.view());
   return JS_UNDEFINED;
 }
 
@@ -187,8 +233,9 @@ JSValue js_node_text_content_set(JSContext *ctx, JSValueConst this_val,
     return JS_EXCEPTION;
   }
   auto *st = get_state(ctx);
+  std::string desc = describe_node(raw);
   dom_mut::set_text_content(st->doc, raw, s.view());
-  ++st->mutation_count;
+  note_dom_mutation(ctx, "textContent", desc, {}, {}, s.view());
   return JS_UNDEFINED;
 }
 
@@ -203,8 +250,9 @@ JSValue js_node_inner_html_set(JSContext *ctx, JSValueConst this_val,
     return JS_EXCEPTION;
   }
   auto *st = get_state(ctx);
+  std::string desc = describe_node(raw);
   dom_mut::set_inner_html(st->doc, raw, s.view());
-  ++st->mutation_count;
+  note_dom_mutation(ctx, "innerHTML", desc, {}, {}, s.view());
   return JS_UNDEFINED;
 }
 
@@ -406,8 +454,10 @@ JSValue js_node_set_attr(JSContext *ctx, JSValueConst this_val, int argc,
   if (!name || !val) {
     return JS_EXCEPTION;
   }
+  std::string old_v = Node(raw).Attribute(name.view()).value_or(std::string{});
+  std::string desc = describe_node(raw);
   dom_mut::set_attribute(raw, name.view(), val.view());
-  ++get_state(ctx)->mutation_count;
+  note_dom_mutation(ctx, "setAttribute", desc, name.view(), old_v, val.view());
   return JS_UNDEFINED;
 }
 
@@ -424,8 +474,10 @@ JSValue js_node_remove_attr(JSContext *ctx, JSValueConst this_val, int argc,
   if (!name) {
     return JS_EXCEPTION;
   }
+  std::string old_v = Node(raw).Attribute(name.view()).value_or(std::string{});
+  std::string desc = describe_node(raw);
   dom_mut::remove_attribute(raw, name.view());
-  ++get_state(ctx)->mutation_count;
+  note_dom_mutation(ctx, "removeAttribute", desc, name.view(), old_v, {});
   return JS_UNDEFINED;
 }
 
@@ -439,13 +491,15 @@ JSValue js_node_append_child(JSContext *ctx, JSValueConst this_val, int argc,
   if (!parent || !child) {
     return JS_EXCEPTION;
   }
+  std::string parent_desc = describe_node(parent);
+  std::string child_desc = describe_node(child);
   if (dom_mut::append_child(parent, child)) {
     auto *st = get_state(ctx);
-    ++st->mutation_count;
 #if !defined(LXQ_BACKEND_LEXBOR)
     auto &un = st->unattached_nodes;
     un.erase(std::remove(un.begin(), un.end(), child), un.end());
 #endif
+    note_dom_mutation(ctx, "appendChild", parent_desc, {}, {}, child_desc);
   }
   return JS_DupValue(ctx, argv[0]);
 }
@@ -460,9 +514,11 @@ JSValue js_node_remove_child(JSContext *ctx, JSValueConst this_val, int argc,
   if (!parent || !child) {
     return JS_EXCEPTION;
   }
+  std::string parent_desc = describe_node(parent);
+  std::string child_desc = describe_node(child);
   if (dom_mut::remove_child(parent, child)) {
     JS_SetOpaque(argv[0], nullptr);
-    ++get_state(ctx)->mutation_count;
+    note_dom_mutation(ctx, "removeChild", parent_desc, {}, child_desc, {});
   }
   return JS_UNDEFINED;
 }
@@ -473,9 +529,10 @@ JSValue js_node_remove(JSContext *ctx, JSValueConst this_val, int,
   if (!raw) {
     return JS_EXCEPTION;
   }
+  std::string desc = describe_node(raw);
   if (dom_mut::remove_node(raw)) {
     JS_SetOpaque(this_val, nullptr);
-    ++get_state(ctx)->mutation_count;
+    note_dom_mutation(ctx, "remove", desc);
   }
   return JS_UNDEFINED;
 }
@@ -733,6 +790,8 @@ public:
   QuickJsSession(lxq::NativeDocPtr doc, const JsConfig &config)
       : config_(config) {
     state_.doc = doc;
+    state_.debug_store.set_config(config_.debug);
+    state_.debug_store.set_sink(config_.trace_sink);
     if (config_.limits.memory_limit_bytes > 0) {
       JS_SetMemoryLimit(rt_.rt, config_.limits.memory_limit_bytes);
     }
@@ -778,6 +837,8 @@ public:
         throw std::runtime_error(detail::format_js_exception(ctx_.ctx));
       }
     }
+
+    qjs_debug::install_debug_runtime(ctx_.ctx, state_.debug_store);
   }
 
   ~QuickJsSession() override {
@@ -827,11 +888,41 @@ public:
     (void)eval("if (typeof globalThis.__xsel_flush_events === 'function') "
                "globalThis.__xsel_flush_events();",
                {}, "<flush_events>");
+    set_deadline();
+    struct DeadlineReset {
+      std::chrono::steady_clock::time_point &d;
+      ~DeadlineReset() { d = std::chrono::steady_clock::time_point::max(); }
+    } reset{deadline_};
+    JSContext *job_ctx = nullptr;
+    for (int i = 0; i < 1024 && JS_IsJobPending(rt_.rt); ++i) {
+      int rc = JS_ExecutePendingJob(rt_.rt, &job_ctx);
+      if (rc < 0) {
+        throw std::runtime_error(
+            detail::format_js_exception(job_ctx ? job_ctx : ctx_.ctx));
+      }
+      if (rc == 0) {
+        break;
+      }
+    }
   }
 
   size_t dom_mutation_count() const noexcept override {
     return state_.mutation_count;
   }
+
+  void apply_mock(const JsMockSpec &spec) override {
+    qjs_debug::apply_mock_spec(ctx_.ctx, state_.debug_store, spec);
+  }
+
+  void spy(std::string_view path) override {
+    qjs_debug::install_spy(ctx_.ctx, state_.debug_store, path);
+  }
+
+  JsDebugReport debug_report() const override {
+    return state_.debug_store.report();
+  }
+
+  void clear_debug_report() override { state_.debug_store.clear(); }
 
 private:
   void set_deadline() noexcept {

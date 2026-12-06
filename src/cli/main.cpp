@@ -56,6 +56,11 @@ struct CliOptions {
   size_t js_timeout_ms = 0;
   size_t js_memory_mb = 0;
   std::string js_url;
+  bool js_debug = false;
+  bool js_strict_missing = false;
+  bool js_auto_stub_missing = false;
+  std::string js_trace_file;
+  std::vector<std::pair<std::string, jsoncons::json>> js_mocks;
 };
 
 struct BatchResult {
@@ -88,6 +93,11 @@ void print_usage() {
       << "      --strict-js        Fail visibly on js_block/parse_js degradation\n"
       << "      --max-scan-bytes <N>    Cap bytes scanned by js_block (0 = unlimited)\n"
       << "      --max-digger-tokens <N> Cap tokens parsed by parse_js (0 = unlimited)\n"
+      << "      --js-debug         Enable JS debug tracing (calls, DOM mutations, missing access, console)\n"
+      << "      --js-trace-file <p> Write JSON JS debug trace report to file\n"
+      << "      --js-strict-missing Throw on missing JS property/method access\n"
+      << "      --js-auto-stub-missing Auto-stub missing JS property/method access\n"
+      << "      --js-mock <path=json> Mock a JS dotted path before script execution (repeatable)\n"
       << "  -h, --help             Print this help message\n";
 }
 
@@ -206,6 +216,33 @@ CliOptions parse_args(const std::vector<std::string_view> &args) {
           parse_non_negative_int(require_flag_value(args, i), arg));
     } else if (arg == "--js-url") {
       opts.js_url = require_flag_value(args, i);
+    } else if (arg == "--js-debug") {
+      opts.js_debug = true;
+    } else if (arg == "--js-trace-file") {
+      opts.js_trace_file = require_flag_value(args, i);
+      opts.js_debug = true;
+    } else if (arg == "--js-strict-missing") {
+      opts.js_strict_missing = true;
+      opts.js_debug = true;
+    } else if (arg == "--js-auto-stub-missing") {
+      opts.js_auto_stub_missing = true;
+      opts.js_debug = true;
+    } else if (arg == "--js-mock") {
+      std::string kv = require_flag_value(args, i);
+      size_t eq = kv.find('=');
+      if (eq == std::string::npos || eq == 0) {
+        throw std::runtime_error(
+            "--js-mock expects <path=json>, got: " + kv);
+      }
+      std::string path = kv.substr(0, eq);
+      std::string raw_val = kv.substr(eq + 1);
+      jsoncons::json jval = jsoncons::json::null();
+      try {
+        jval = jsoncons::json::parse(raw_val);
+      } catch (...) {
+        jval = jsoncons::json(raw_val);
+      }
+      opts.js_mocks.emplace_back(std::move(path), std::move(jval));
     } else {
       throw std::runtime_error("Unknown flag: " + std::string(arg));
     }
@@ -286,6 +323,66 @@ void configure_builder(scraper::ScraperBuilder &b, const CliOptions &opts) {
   }
   if (!opts.js_url.empty()) {
     b.set_js_url(opts.js_url);
+  }
+  if (opts.js_debug) {
+    auto mode = scraper::js::MissingAccessMode::LogOnly;
+    if (opts.js_strict_missing) {
+      mode = scraper::js::MissingAccessMode::StrictThrow;
+    } else if (opts.js_auto_stub_missing) {
+      mode = scraper::js::MissingAccessMode::AutoStub;
+    }
+    b.set_js_debug(scraper::js::JsDebugConfig::all(mode, /*echo_stderr=*/false));
+  }
+  for (const auto &[path, val] : opts.js_mocks) {
+    b.js_mock_value(path, val);
+  }
+}
+
+void emit_js_debug_if_requested(const CliOptions &opts,
+                                const ScraperTemplate &tpl) {
+  if (!opts.js_debug && opts.js_trace_file.empty()) {
+    return;
+  }
+  scraper::js::JsDebugReport merged;
+  auto append_rep = [&](const scraper::js::JsDebugReport &r) {
+    merged.calls.insert(merged.calls.end(), r.calls.begin(), r.calls.end());
+    merged.mutations.insert(merged.mutations.end(), r.mutations.begin(),
+                            r.mutations.end());
+    merged.missing_accesses.insert(merged.missing_accesses.end(),
+                                   r.missing_accesses.begin(),
+                                   r.missing_accesses.end());
+    merged.console_logs.insert(merged.console_logs.end(),
+                               r.console_logs.begin(), r.console_logs.end());
+    merged.mocked_paths.insert(merged.mocked_paths.end(),
+                               r.mocked_paths.begin(), r.mocked_paths.end());
+    merged.dropped_entries += r.dropped_entries;
+  };
+  if (tpl.use_selector) {
+    append_rep(tpl.selector_builder.js_debug_report());
+  } else if (!tpl.scraper_name.empty()) {
+    auto it = tpl.dsl_scrapers.find(tpl.scraper_name);
+    if (it != tpl.dsl_scrapers.end()) {
+      append_rep(it->second.js_debug_report());
+    }
+  } else {
+    for (const auto &[name, builder] : tpl.dsl_scrapers) {
+      (void)name;
+      append_rep(builder.js_debug_report());
+    }
+  }
+  const std::string json_str = merged.to_json().to_string();
+  if (!opts.js_trace_file.empty()) {
+    std::ofstream ofs{opts.js_trace_file};
+    if (!ofs.is_open()) {
+      throw std::runtime_error("Cannot write JS trace file: " +
+                               opts.js_trace_file);
+    }
+    ofs << json_str << '\n';
+  } else if (opts.js_debug) {
+    std::cerr << "[xsel2:js_debug] calls=" << merged.calls.size()
+              << " mutations=" << merged.mutations.size()
+              << " missing=" << merged.missing_accesses.size()
+              << " console=" << merged.console_logs.size() << '\n';
   }
 }
 
@@ -545,6 +642,7 @@ int main(int argc, char *argv[]) {
         opts.has_html ? read_arg_or_file(opts.html_input) : read_stream(std::cin);
     xsel::cli::print_json(tpl.run(html), opts.compact);
     emit_metrics_if_requested(opts, tpl.collect_metrics());
+    emit_js_debug_if_requested(opts, tpl);
     return 0;
   } catch (const std::exception &e) {
     std::cerr << "Error: " << e.what() << '\n';

@@ -112,6 +112,8 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
     local_opts.max_digger_tokens = max_digger_tokens_;
   }
   local_opts.js_config = js_config_;
+  local_opts.js_mocks = &js_mocks_;
+  local_opts.js_spies = &js_spies_;
   std::shared_ptr<js::JsSession> doc_js_session;
   if (local_opts.js_session == nullptr) {
     local_opts.js_session = &doc_js_session;
@@ -146,8 +148,14 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
     preprocess_key_value(data);
   }
 
-  if (doc_js_session != nullptr && local_opts.metrics != nullptr) {
-    local_opts.metrics->js_dom_mutations += doc_js_session->dom_mutation_count();
+  if (doc_js_session != nullptr) {
+    if (local_opts.metrics != nullptr) {
+      local_opts.metrics->js_dom_mutations +=
+          doc_js_session->dom_mutation_count();
+    }
+    last_js_debug_report_ = doc_js_session->debug_report();
+  } else {
+    last_js_debug_report_ = js::JsDebugReport{};
   }
 }
 

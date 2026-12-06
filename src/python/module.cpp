@@ -399,6 +399,90 @@ PYBIND11_MODULE(_scraperpy, m) {
              self.set_js_browser_shims(enabled);
            },
            py::arg("enabled") = true)
+      .def(
+          "set_js_debug",
+          [](ScraperPy &self, bool enabled, bool trace_calls,
+             bool trace_dom_mutations, bool trace_missing_access,
+             std::string_view missing_access_mode, bool capture_console,
+             bool echo_console_stderr, size_t max_trace_entries) {
+            scraper::js::JsDebugConfig cfg;
+            cfg.enabled = enabled;
+            cfg.trace_calls = enabled && trace_calls;
+            cfg.trace_dom_mutations = enabled && trace_dom_mutations;
+            cfg.trace_missing_access = enabled && trace_missing_access;
+            cfg.capture_console = enabled && capture_console;
+            cfg.echo_console_stderr = echo_console_stderr;
+            cfg.max_trace_entries = max_trace_entries;
+            if (missing_access_mode == "stub") {
+              cfg.missing_access_mode =
+                  scraper::js::MissingAccessMode::AutoStub;
+            } else if (missing_access_mode == "strict") {
+              cfg.missing_access_mode =
+                  scraper::js::MissingAccessMode::StrictThrow;
+            } else {
+              cfg.missing_access_mode =
+                  scraper::js::MissingAccessMode::LogOnly;
+            }
+            self.set_js_debug(cfg);
+          },
+          py::arg("enabled") = true, py::arg("trace_calls") = true,
+          py::arg("trace_dom_mutations") = true,
+          py::arg("trace_missing_access") = true,
+          py::arg("missing_access_mode") = "log",
+          py::arg("capture_console") = true,
+          py::arg("echo_console_stderr") = false,
+          py::arg("max_trace_entries") = 4096)
+      .def(
+          "js_mock_value",
+          [](ScraperPy &self, std::string_view path, const py::object &val) {
+            self.js_mock_value(path, xsel::python::python_to_json(val));
+          },
+          py::arg("path"), py::arg("value"))
+      .def(
+          "js_mock_fn",
+          [](ScraperPy &self, std::string_view path, std::string_view code) {
+            self.js_mock_fn(path, code);
+          },
+          py::arg("path"), py::arg("code"))
+      .def(
+          "js_mock_fetch",
+          [](ScraperPy &self, std::string_view pattern, int status,
+             std::string_view body, const py::object &headers) {
+            jsoncons::json hdrs = headers.is_none()
+                                      ? jsoncons::json::object()
+                                      : xsel::python::python_to_json(headers);
+            self.js_mock_fetch(pattern, status, body, hdrs);
+          },
+          py::arg("pattern"), py::arg("status") = 200, py::arg("body") = "",
+          py::arg("headers") = py::none())
+      .def(
+          "add_js_spy",
+          [](ScraperPy &self, std::string_view path) { self.add_js_spy(path); },
+          py::arg("path"))
+      .def(
+          "js_spy",
+          [](ScraperPy &self, std::string_view path) -> ScraperPy & {
+            return self.JsSpy(path);
+          },
+          py::arg("path"), py::return_value_policy::reference_internal)
+      .def("js_debug_report",
+           [](const ScraperPy &self) {
+             return xsel::python::json_to_python(
+                 self.js_debug_report().to_json());
+           })
+      .def(
+          "js_mock",
+          [](ScraperPy &self, std::string_view path,
+             const py::object &val) -> ScraperPy & {
+            return self.JsMockValue(path, xsel::python::python_to_json(val));
+          },
+          py::arg("path"), py::arg("value"),
+          py::return_value_policy::reference_internal)
+      .def("js_debug",
+           [](ScraperPy &self, std::string_view key) -> ScraperPy & {
+             return self.JsDebug(key);
+           },
+           py::arg("key") = "", py::return_value_policy::reference_internal)
       .def("exec_scripts", &ScraperPy::ExecScripts,
            py::arg("selector") = "script", py::arg("ignore_errors") = false,
            py::return_value_policy::reference_internal)

@@ -26,6 +26,8 @@ struct ExecutionContext {
   size_t max_scan_bytes = 0;
   size_t max_digger_tokens = 0;
   js::JsConfig js_config;
+  const std::vector<js::JsMockSpec> *js_mocks = nullptr;
+  const std::vector<std::string> *js_spies = nullptr;
   std::shared_ptr<js::JsSession> *js_session = nullptr;
   std::shared_ptr<js::JsSession> owned_js_session;
 
@@ -34,6 +36,16 @@ struct ExecutionContext {
         js_session != nullptr ? *js_session : owned_js_session;
     if (!slot) {
       slot = js::make_js_session(doc, js_config);
+      if (js_mocks != nullptr) {
+        for (const auto &m : *js_mocks) {
+          slot->apply_mock(m);
+        }
+      }
+      if (js_spies != nullptr) {
+        for (const auto &s : *js_spies) {
+          slot->spy(s);
+        }
+      }
     }
     return *slot;
   }

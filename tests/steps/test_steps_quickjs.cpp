@@ -106,3 +106,53 @@ TEST_CASE("DSL: exec_scripts and eval_js steps", "[quickjs][dsl]") {
   REQUIRE(out["data"]["name"].as<std::string>() == "Xsel");
   REQUIRE(out["data"]["ver"].as<int64_t>() == 2);
 }
+
+TEST_CASE("Scraper & DSL: js_mock, js_spy, and js_debug", "[quickjs][dsl]") {
+  const std::string html = R"(
+    <html><body>
+      <div id="app">init</div>
+      <script>
+        window.track = (ev) => "tracked:" + ev;
+      </script>
+      <script>
+        const u = navigator.userAgent;
+        const r = window.track("click");
+        document.getElementById("app").setAttribute("data-ua", u);
+        console.log("done", r);
+        const missing = window.chrome;
+      </script>
+    </body></html>
+  )";
+
+  SECTION("Scraper C++ API configures debug, mocks, spies, and captures report") {
+    scraper::ScraperBuilder s;
+    s.set_js_debug(scraper::js::JsDebugConfig::all());
+    s.js_mock_value("navigator.userAgent", "XselTestBot/2.0");
+    s.ExecScripts("script")
+        .EvalJs("document.getElementById('app').getAttribute('data-ua')", "ua");
+
+    auto out = s.scrape_from_string(html);
+    REQUIRE(out["ua"].as<std::string>() == "XselTestBot/2.0");
+    auto rep = s.js_debug_report();
+    REQUIRE(rep.mutations.size() == 1);
+    REQUIRE(rep.console_logs.size() == 1);
+    REQUIRE_FALSE(rep.missing_accesses.empty());
+  }
+
+  SECTION("DSL js_mock, js_spy, and js_debug steps") {
+    scraper::dsl::DslParser parser;
+    auto scrapers = parser.parse(R"DSL(
+      s = Scraper()
+        | js_mock("navigator.userAgent", "DslBot/1.0")
+        | exec_scripts("script")
+        | js_spy("window.track")
+        | eval_js("window.track('dsl')", "tracked")
+        | js_debug("debug_report")
+    )DSL");
+    auto out = scrapers.at("s").scrape_from_string(html);
+    REQUIRE(out["tracked"].as<std::string>() == "tracked:dsl");
+    REQUIRE(out["debug_report"]["calls"].size() == 1);
+    REQUIRE(out["debug_report"]["calls"][0]["path"].as<std::string>() ==
+            "window.track");
+  }
+}

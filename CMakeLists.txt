@@ -391,8 +391,11 @@ endif()
 if(XSEL_USE_AES)
   target_compile_definitions(scraper PUBLIC XSEL_USE_AES)
 endif()
+target_sources(scraper PRIVATE src/scraper/js/js_debug.cpp)
 if(XSEL_USE_QUICKJS)
-  target_sources(scraper PRIVATE src/scraper/js/quickjs_session.cpp)
+  target_sources(scraper PRIVATE
+    src/scraper/js/quickjs_session.cpp
+    src/scraper/js/quickjs_debug.cpp)
   target_compile_definitions(scraper PUBLIC XSEL_USE_QUICKJS)
   target_link_libraries(scraper PRIVATE qjs)
 endif()

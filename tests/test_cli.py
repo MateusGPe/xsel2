@@ -535,3 +535,41 @@ def test_cli_tdd_edge_cases(tmp_path):
     assert out_json.exists()
     assert "\n" in out_json.read_text(encoding="utf-8")
     assert json.loads(out_json.read_text(encoding="utf-8"))["matches"]["text"] == "Hello"
+
+
+def test_cli_js_debug_and_mock(tmp_path):
+    dsl_file = tmp_path / "js_debug.dsl"
+    dsl_file.write_text(
+        's = Scraper() | exec_scripts("script") | eval_js("navigator.userAgent", "ua")\n',
+        encoding="utf-8",
+    )
+    html = (
+        '<html><body><div id="a">x</div>'
+        '<script>document.getElementById("a").setAttribute("data-x", "1");'
+        'console.log("cli"); const c = window.chrome;</script>'
+        '</body></html>'
+    )
+    trace_file = tmp_path / "trace.json"
+    res = run_cli([
+        "-d", str(dsl_file),
+        "--html", html,
+        "--js-debug",
+        "--js-mock", 'navigator.userAgent="CliBot/1.0"',
+        "--js-trace-file", str(trace_file),
+    ])
+    assert res.returncode == 0
+    out = json.loads(res.stdout)
+    assert out["ua"] == "CliBot/1.0"
+    assert trace_file.exists()
+    trace = json.loads(trace_file.read_text(encoding="utf-8"))
+    assert len(trace["mutations"]) == 1
+    assert len(trace["console_logs"]) == 1
+    assert any(m["property"] == "chrome" for m in trace["missing_accesses"])
+
+    strict_res = run_cli([
+        "-d", str(dsl_file),
+        "--html", html,
+        "--js-strict-missing",
+        "--strict-js",
+    ])
+    assert strict_res.returncode != 0
