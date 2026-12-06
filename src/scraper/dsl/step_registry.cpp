@@ -776,11 +776,9 @@ get_method_registry() {
        }},
       {"truncate",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         (void)require_arg(args, 0, "max_len", name);
          const size_t max_len =
              opt_non_negative_size(args, 0, "max_len", name, 0);
-         if (!find_arg(args, 0, "max_len")) {
-           (void)require_arg(args, 0, "max_len", name);
-         }
          b.Truncate(max_len, opt_str(args, 1, "suffix", "..."));
        }},
       {"strip_control_chars",

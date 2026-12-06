@@ -151,8 +151,7 @@ private:
 class HeadingsStep final : public Step {
 public:
   HeadingsStep(std::string_view key = "", int min_level = 1, int max_level = 6,
-               InsertOptions opts = {})
-      : key_(key), min_level_(min_level), max_level_(max_level), opts_(opts) {}
+               InsertOptions opts = {});
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;

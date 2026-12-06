@@ -385,26 +385,32 @@ void RegexSplitStep::apply(Node, std::vector<std::string> &values,
     re2::StringPiece input(v);
     re2::StringPiece match;
     size_t last_end = 0;
-    while (regex_.Match(input, last_end, input.size(), re2::RE2::UNANCHORED,
+    size_t search_pos = 0;
+    while (search_pos <= input.size() &&
+           regex_.Match(input, search_pos, input.size(), re2::RE2::UNANCHORED,
                         &match, 1)) {
       const size_t start = static_cast<size_t>(match.data() - input.data());
       const size_t end = start + match.size();
-      std::string piece = v.substr(last_end, start - last_end);
-      if (keep_empty_ || !piece.empty()) {
-        result.push_back(std::move(piece));
-      }
       if (match.empty()) {
-        // Avoid infinite loop on zero-width match by advancing at least 1 byte.
-        if (last_end < v.size()) {
-          if (keep_empty_) {
-            result.push_back(v.substr(last_end, 1));
+        // Zero-width match: emit preceding slice without dropping bytes.
+        if (start > last_end || keep_empty_) {
+          std::string piece = v.substr(last_end, start - last_end);
+          if (keep_empty_ || !piece.empty()) {
+            result.push_back(std::move(piece));
           }
-          last_end += 1;
-        } else {
+          last_end = start;
+        }
+        if (start >= v.size()) {
           break;
         }
+        search_pos = start + 1;
       } else {
+        std::string piece = v.substr(last_end, start - last_end);
+        if (keep_empty_ || !piece.empty()) {
+          result.push_back(std::move(piece));
+        }
         last_end = end;
+        search_pos = end;
       }
     }
     std::string tail = v.substr(last_end);

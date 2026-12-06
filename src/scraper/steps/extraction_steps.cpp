@@ -1331,8 +1331,12 @@ void VisibleTextStep::apply(Node node, std::vector<std::string> &values,
 
 namespace {
 
-jsoncons::json extract_list_element(lxq::NativeNodePtr list_node, bool nested) {
+jsoncons::json extract_list_element(lxq::NativeNodePtr list_node, bool nested,
+                                    int depth = 0) {
   jsoncons::json items = jsoncons::json::array();
+  if (!list_node || depth > kMaxWalkDepth) {
+    return items;
+  }
   for (lxq::NativeNodePtr c = lxq::dom::firstChild(list_node); c != nullptr;
        c = lxq::dom::nextSibling(c)) {
     if (!xml_helpers::is_element(c) || !tag_equals_ci(c, "li")) {
@@ -1350,7 +1354,7 @@ jsoncons::json extract_list_element(lxq::NativeNodePtr list_node, bool nested) {
          lc = lxq::dom::nextSibling(lc)) {
       if (xml_helpers::is_element(lc) &&
           (tag_equals_ci(lc, "ul") || tag_equals_ci(lc, "ol"))) {
-        sub_lists.push_back(extract_list_element(lc, nested));
+        sub_lists.push_back(extract_list_element(lc, nested, depth + 1));
       } else {
         std::string chunk = lxq::dom::nodeContent(lc);
         if (!chunk.empty()) {
@@ -1376,16 +1380,19 @@ jsoncons::json extract_list_element(lxq::NativeNodePtr list_node, bool nested) {
 }
 
 void collect_lists_recursive(lxq::NativeNodePtr cur, bool nested,
-                             jsoncons::json &out) {
+                             jsoncons::json &out, int depth = 0) {
+  if (!cur || depth > kMaxWalkDepth) {
+    return;
+  }
   for (lxq::NativeNodePtr c = lxq::dom::firstChild(cur); c != nullptr;
        c = lxq::dom::nextSibling(c)) {
     if (!xml_helpers::is_element(c)) {
       continue;
     }
     if (tag_equals_ci(c, "ul") || tag_equals_ci(c, "ol")) {
-      out.push_back(extract_list_element(c, nested));
+      out.push_back(extract_list_element(c, nested, depth + 1));
     } else {
-      collect_lists_recursive(c, nested, out);
+      collect_lists_recursive(c, nested, out, depth + 1);
     }
   }
 }
@@ -1400,7 +1407,11 @@ int parse_heading_level(lxq::NativeNodePtr n) {
 }
 
 void collect_headings_recursive(lxq::NativeNodePtr cur, int min_lvl,
-                                int max_lvl, jsoncons::json &out) {
+                                int max_lvl, jsoncons::json &out,
+                                int depth = 0) {
+  if (!cur || depth > kMaxWalkDepth) {
+    return;
+  }
   for (lxq::NativeNodePtr c = lxq::dom::firstChild(cur); c != nullptr;
        c = lxq::dom::nextSibling(c)) {
     if (!xml_helpers::is_element(c)) {
@@ -1417,7 +1428,7 @@ void collect_headings_recursive(lxq::NativeNodePtr cur, int min_lvl,
       }
       out.push_back(std::move(obj));
     }
-    collect_headings_recursive(c, min_lvl, max_lvl, out);
+    collect_headings_recursive(c, min_lvl, max_lvl, out, depth + 1);
   }
 }
 
@@ -1436,6 +1447,15 @@ void ListsStep::apply(Node node, std::vector<std::string> &values,
     collect_lists_recursive(raw, nested_, result);
   }
   store_step_json(key_, std::move(result), opts_, values, dict);
+}
+
+HeadingsStep::HeadingsStep(std::string_view key, int min_level,
+                           int max_level, InsertOptions opts)
+    : key_(key), min_level_(min_level), max_level_(max_level), opts_(opts) {
+  if (min_level_ < 1 || max_level_ > 6 || min_level_ > max_level_) {
+    throw std::invalid_argument(
+        "headings: expected 1 <= min_level <= max_level <= 6");
+  }
 }
 
 void HeadingsStep::apply(Node node, std::vector<std::string> &values,

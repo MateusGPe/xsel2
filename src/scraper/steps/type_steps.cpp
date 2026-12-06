@@ -966,6 +966,95 @@ std::string detect_currency_in_text(std::string_view raw,
   return std::string(default_currency);
 }
 
+std::optional<double> parse_disambiguated_number(std::string_view span,
+                                                 bool negative) {
+  if (span.empty()) {
+    return std::nullopt;
+  }
+  const size_t last_dot = span.rfind('.');
+  const size_t last_comma = span.rfind(',');
+  std::string normalized;
+  normalized.reserve(span.size() + 1);
+  if (negative) {
+    normalized.push_back('-');
+  }
+
+  char decimal_char = '\0';
+  if (last_dot != std::string::npos && last_comma != std::string::npos) {
+    decimal_char = (last_dot > last_comma) ? '.' : ',';
+  } else if (last_comma != std::string::npos) {
+    const size_t after = span.size() - last_comma - 1;
+    const size_t comma_count = static_cast<size_t>(
+        std::count(span.begin(), span.end(), ','));
+    decimal_char =
+        (comma_count == 1 && (after != 3 || (span.size() <= 5 && span[0] == '0')))
+            ? ','
+            : '\0';
+  } else if (last_dot != std::string::npos) {
+    const size_t after = span.size() - last_dot - 1;
+    const size_t dot_count = static_cast<size_t>(
+        std::count(span.begin(), span.end(), '.'));
+    decimal_char =
+        (dot_count == 1 && (after != 3 || (span.size() <= 5 && span[0] == '0')))
+            ? '.'
+            : '\0';
+  }
+
+  for (size_t i = 0; i < span.size(); ++i) {
+    const char c = span[i];
+    if (std::isdigit(static_cast<unsigned char>(c))) {
+      normalized.push_back(c);
+    } else if (c == decimal_char &&
+               ((c == '.' && i == last_dot) || (c == ',' && i == last_comma))) {
+      normalized.push_back('.');
+    }
+  }
+
+  double val = 0.0;
+  if (!xsel::common::parse_double(normalized, val) || !std::isfinite(val)) {
+    return std::nullopt;
+  }
+  return val;
+}
+
+std::optional<double> byte_unit_multiplier(std::string_view unit_lower,
+                                           bool allow_short_binary) {
+  struct UnitEntry {
+    std::string_view name;
+    double mult;
+    bool short_only;
+  };
+  static constexpr double kKB = 1000.0;
+  static constexpr double kKiB = 1024.0;
+  static constexpr UnitEntry kUnits[] = {
+      {"", 1.0, true},
+      {"b", 1.0, false},
+      {"byte", 1.0, true},
+      {"bytes", 1.0, false},
+      {"kb", kKB, false},
+      {"k", kKiB, true},
+      {"kib", kKiB, false},
+      {"mb", kKB * kKB, false},
+      {"m", kKiB * kKiB, true},
+      {"mib", kKiB * kKiB, false},
+      {"gb", kKB * kKB * kKB, false},
+      {"g", kKiB * kKiB * kKiB, true},
+      {"gib", kKiB * kKiB * kKiB, false},
+      {"tb", kKB * kKB * kKB * kKB, false},
+      {"t", kKiB * kKiB * kKiB * kKiB, true},
+      {"tib", kKiB * kKiB * kKiB * kKiB, false},
+      {"pb", kKB * kKB * kKB * kKB * kKB, false},
+      {"p", kKiB * kKiB * kKiB * kKiB * kKiB, true},
+      {"pib", kKiB * kKiB * kKiB * kKiB * kKiB, false},
+  };
+  for (const auto &entry : kUnits) {
+    if (entry.name == unit_lower && (allow_short_binary || !entry.short_only)) {
+      return entry.mult;
+    }
+  }
+  return std::nullopt;
+}
+
 std::optional<double> parse_price_amount(std::string_view raw) {
   // Find contiguous numeric span (digits, ',', '.', ' ', ''', '-')
   size_t start = 0;
@@ -1001,67 +1090,25 @@ std::optional<double> parse_price_amount(std::string_view raw) {
   while (!span.empty() && (span.back() == '.' || span.back() == ',')) {
     span.pop_back();
   }
-  if (span.empty()) {
-    return std::nullopt;
-  }
-
-  const size_t last_dot = span.rfind('.');
-  const size_t last_comma = span.rfind(',');
-  std::string normalized;
-  normalized.reserve(span.size() + 1);
-  if (negative) {
-    normalized.push_back('-');
-  }
-
-  char decimal_char = '\0';
-  if (last_dot != std::string::npos && last_comma != std::string::npos) {
-    decimal_char = (last_dot > last_comma) ? '.' : ',';
-  } else if (last_comma != std::string::npos) {
-    const size_t after = span.size() - last_comma - 1;
-    const size_t comma_count = static_cast<size_t>(
-        std::count(span.begin(), span.end(), ','));
-    decimal_char = (comma_count == 1 && after != 3) ? ',' : '\0';
-  } else if (last_dot != std::string::npos) {
-    const size_t after = span.size() - last_dot - 1;
-    const size_t dot_count = static_cast<size_t>(
-        std::count(span.begin(), span.end(), '.'));
-    decimal_char = (dot_count == 1 && after != 3) ? '.' : '\0';
-    if (dot_count == 1 && after == 3 && span.size() <= 5) {
-      // e.g. "1.250" vs "0.500" -> if starts with 0., definitely decimal
-      if (span[0] == '0') {
-        decimal_char = '.';
-      }
-    }
-  }
-
-  for (size_t i = 0; i < span.size(); ++i) {
-    const char c = span[i];
-    if (std::isdigit(static_cast<unsigned char>(c))) {
-      normalized.push_back(c);
-    } else if (c == decimal_char &&
-               ((c == '.' && i == last_dot) || (c == ',' && i == last_comma))) {
-      normalized.push_back('.');
-    }
-  }
-
-  double val = 0.0;
-  if (!xsel::common::parse_double(normalized, val)) {
-    return std::nullopt;
-  }
-  return val;
+  return parse_disambiguated_number(span, negative);
 }
 
 } // namespace
 
-void FormatDateStep::apply(Node, std::vector<std::string> &values,
-                           jsoncons::json &dict) {
-  absl::TimeZone tz = absl::UTCTimeZone();
+FormatDateStep::FormatDateStep(std::string_view fmt, std::string_view tz,
+                               std::string_view input_fmt,
+                               std::string_view key, InsertOptions opts)
+    : fmt_(fmt), tz_(tz), input_fmt_(input_fmt), key_(key), opts_(opts) {
   if (!tz_.empty() && tz_ != "UTC") {
-    if (!absl::LoadTimeZone(tz_, &tz)) {
+    if (!absl::LoadTimeZone(tz_, &tz_val_)) {
       throw std::invalid_argument("format_date: unknown timezone '" + tz_ +
                                   "'");
     }
   }
+}
+
+void FormatDateStep::apply(Node, std::vector<std::string> &values,
+                           jsoncons::json &dict) {
   const std::string_view out_fmt =
       fmt_.empty() ? std::string_view("%Y-%m-%dT%H:%M:%SZ")
                    : std::string_view(fmt_);
@@ -1074,7 +1121,7 @@ void FormatDateStep::apply(Node, std::vector<std::string> &values,
       continue;
     }
     absl::Time parsed;
-    if (!parse_with_auto_formats(trimmed, tz, input_fmt_, &parsed)) {
+    if (!parse_with_auto_formats(trimmed, tz_val_, input_fmt_, &parsed)) {
       int64_t epoch = 0;
       const auto fc = std::from_chars(trimmed.data(),
                                       trimmed.data() + trimmed.size(), epoch);
@@ -1087,7 +1134,7 @@ void FormatDateStep::apply(Node, std::vector<std::string> &values,
         continue;
       }
     }
-    std::string formatted = absl::FormatTime(out_fmt, parsed, tz);
+    std::string formatted = absl::FormatTime(out_fmt, parsed, tz_val_);
     out_values.push_back(formatted);
     out_json.emplace_back(std::move(formatted));
   }
@@ -1127,11 +1174,18 @@ void ParsePriceStep::apply(Node, std::vector<std::string> &values,
 
   if (!prefix_.empty()) {
     if (!out_json.empty()) {
-      const auto &first = out_json.front();
-      insert_into_json(dict, prefix_ + "amount",
-                       jsoncons::json(first["amount"]), opts_);
-      insert_into_json(dict, prefix_ + "currency",
-                       jsoncons::json(first["currency"]), opts_);
+      std::vector<jsoncons::json> amounts;
+      std::vector<jsoncons::json> currencies;
+      amounts.reserve(out_json.size());
+      currencies.reserve(out_json.size());
+      for (const auto &item : out_json) {
+        amounts.push_back(item["amount"]);
+        currencies.push_back(item["currency"]);
+      }
+      write_typed_values_to_dict(dict, prefix_ + "amount", std::move(amounts),
+                                 opts_);
+      write_typed_values_to_dict(dict, prefix_ + "currency",
+                                 std::move(currencies), opts_);
     }
     values.clear();
   } else if (!key_.empty()) {
@@ -1144,33 +1198,20 @@ void ParsePriceStep::apply(Node, std::vector<std::string> &values,
   }
 }
 
-void ParseBytesStep::apply(Node, std::vector<std::string> &values,
-                           jsoncons::json &dict) {
+ParseBytesStep::ParseBytesStep(std::string_view unit, std::string_view key,
+                               InsertOptions opts)
+    : unit_(unit), key_(key), opts_(opts) {
   const std::string unit_lower = absl::AsciiStrToLower(unit_);
-  double divisor = 1.0;
-  if (unit_lower == "bytes" || unit_lower == "b") {
-    divisor = 1.0;
-  } else if (unit_lower == "kb") {
-    divisor = 1000.0;
-  } else if (unit_lower == "kib") {
-    divisor = 1024.0;
-  } else if (unit_lower == "mb") {
-    divisor = 1000.0 * 1000.0;
-  } else if (unit_lower == "mib") {
-    divisor = 1024.0 * 1024.0;
-  } else if (unit_lower == "gb") {
-    divisor = 1000.0 * 1000.0 * 1000.0;
-  } else if (unit_lower == "gib") {
-    divisor = 1024.0 * 1024.0 * 1024.0;
-  } else if (unit_lower == "tb") {
-    divisor = 1000.0 * 1000.0 * 1000.0 * 1000.0;
-  } else if (unit_lower == "tib") {
-    divisor = 1024.0 * 1024.0 * 1024.0 * 1024.0;
-  } else {
+  auto mult = byte_unit_multiplier(unit_lower, /*allow_short_binary=*/false);
+  if (!mult.has_value()) {
     throw std::invalid_argument("parse_bytes: unknown output unit '" + unit_ +
                                 "'");
   }
+  divisor_ = *mult;
+}
 
+void ParseBytesStep::apply(Node, std::vector<std::string> &values,
+                           jsoncons::json &dict) {
   std::vector<std::string> out_str;
   std::vector<jsoncons::json> out_json;
   for (const auto &raw : values) {
@@ -1178,59 +1219,52 @@ void ParseBytesStep::apply(Node, std::vector<std::string> &values,
     if (s.empty()) {
       continue;
     }
-    size_t num_end = 0;
+    size_t pos = 0;
+    bool negative = false;
+    if (s[pos] == '-' || s[pos] == '+') {
+      negative = (s[pos] == '-');
+      ++pos;
+    }
+    std::string span;
+    size_t num_end = pos;
     while (num_end < s.size()) {
       const unsigned char c = static_cast<unsigned char>(s[num_end]);
-      if (std::isdigit(c) || c == '.' || c == ',' || c == '-' || c == '+') {
+      if (std::isdigit(c) || c == '.' || c == ',') {
+        span.push_back(static_cast<char>(c));
         ++num_end;
       } else {
         break;
       }
     }
-    if (num_end == 0) {
-      continue;
+    while (!span.empty() && (span.back() == '.' || span.back() == ',')) {
+      span.pop_back();
     }
-    std::string num_str(s.substr(0, num_end));
-    std::replace(num_str.begin(), num_str.end(), ',', '.');
-    double num = 0.0;
-    if (!xsel::common::parse_double(num_str, num)) {
+    auto num = parse_disambiguated_number(span, negative);
+    if (!num.has_value()) {
       continue;
     }
     std::string suffix =
         absl::AsciiStrToLower(absl::StripAsciiWhitespace(s.substr(num_end)));
-    double mult = 1.0;
-    if (suffix.empty() || suffix == "b" || suffix == "byte" ||
-        suffix == "bytes") {
-      mult = 1.0;
-    } else if (suffix == "kb") {
-      mult = 1000.0;
-    } else if (suffix == "k" || suffix == "kib") {
-      mult = 1024.0;
-    } else if (suffix == "mb") {
-      mult = 1000.0 * 1000.0;
-    } else if (suffix == "m" || suffix == "mib") {
-      mult = 1024.0 * 1024.0;
-    } else if (suffix == "gb") {
-      mult = 1000.0 * 1000.0 * 1000.0;
-    } else if (suffix == "g" || suffix == "gib") {
-      mult = 1024.0 * 1024.0 * 1024.0;
-    } else if (suffix == "tb") {
-      mult = 1000.0 * 1000.0 * 1000.0 * 1000.0;
-    } else if (suffix == "t" || suffix == "tib") {
-      mult = 1024.0 * 1024.0 * 1024.0 * 1024.0;
-    } else if (suffix == "pb") {
-      mult = 1000.0 * 1000.0 * 1000.0 * 1000.0 * 1000.0;
-    } else if (suffix == "p" || suffix == "pib") {
-      mult = 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0;
-    } else {
+    auto mult = byte_unit_multiplier(suffix, /*allow_short_binary=*/true);
+    if (!mult.has_value()) {
       continue;
     }
 
-    const double scaled = (num * mult) / divisor;
-    if (divisor == 1.0) {
-      const auto bytes_int = static_cast<int64_t>(std::llround(scaled));
-      out_str.push_back(std::to_string(bytes_int));
-      out_json.emplace_back(bytes_int);
+    const double scaled = (*num * *mult) / divisor_;
+    if (!std::isfinite(scaled)) {
+      continue;
+    }
+    if (divisor_ == 1.0) {
+      constexpr double kMinInt64 = -9223372036854775808.0;
+      constexpr double kMaxInt64Plus1 = 9223372036854775808.0;
+      if (scaled >= kMinInt64 && scaled < kMaxInt64Plus1) {
+        const auto bytes_int = static_cast<int64_t>(std::llround(scaled));
+        out_str.push_back(std::to_string(bytes_int));
+        out_json.emplace_back(bytes_int);
+      } else {
+        out_str.push_back(xsel::common::json_to_string(jsoncons::json(scaled)));
+        out_json.emplace_back(scaled);
+      }
     } else {
       out_str.push_back(xsel::common::json_to_string(jsoncons::json(scaled)));
       out_json.emplace_back(scaled);

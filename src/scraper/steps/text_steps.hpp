@@ -2,6 +2,8 @@
 
 #include "scraper/step.hpp"
 #include <absl/container/flat_hash_map.h>
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -378,13 +380,15 @@ private:
 /// Computes lowercase hex HMAC-SHA256 for each string in `values`.
 class HmacSha256Step final : public Step {
 public:
-  explicit HmacSha256Step(std::string_view secret) : secret_(secret) {}
+  explicit HmacSha256Step(std::string_view secret);
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
 
 private:
-  std::string secret_;
+  static constexpr size_t kBlockSize = 64;
+  std::array<uint8_t, kBlockSize> ipad_{};
+  std::array<uint8_t, kBlockSize> opad_{};
 };
 
 } // namespace scraper

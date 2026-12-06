@@ -489,4 +489,29 @@ s = Scraper()
     CHECK(out.at("lists")[0][1].at("text").as<std::string>() == "Two");
     CHECK(out.at("lists")[0][1].at("items")[0].size() == 2);
   }
+
+  SECTION("Hardening: HeadingsStep level validation and deep HTML safety") {
+    CHECK_THROWS_AS(scraper::HeadingsStep("toc", 0, 6), std::invalid_argument);
+    CHECK_THROWS_AS(scraper::HeadingsStep("toc", 4, 2), std::invalid_argument);
+    CHECK_THROWS_AS(scraper::HeadingsStep("toc", 1, 7), std::invalid_argument);
+
+    std::string deep_html = "<div>";
+    for (int i = 0; i < 300; ++i) {
+      deep_html += "<div>";
+    }
+    deep_html += "<h1>Deep</h1>";
+    for (int i = 0; i < 300; ++i) {
+      deep_html += "</div>";
+    }
+    deep_html += "</div>";
+
+    scraper::dsl::DslParser parser;
+    CHECK_NOTHROW(parser
+                      .parse(R"(
+s = Scraper()
+  .select('body').headings(key='h').lists(key='l')
+)")
+                      .at("s")
+                      .scrape_from_string(deep_html));
+  }
 }

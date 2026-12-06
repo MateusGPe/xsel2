@@ -212,8 +212,7 @@ private:
 
 class JsonPointerStep final : public JsonTransformStep {
 public:
-  JsonPointerStep(std::string_view pointer, std::string_view key = "")
-      : pointer_(pointer), key_(key) {}
+  JsonPointerStep(std::string_view pointer, std::string_view key = "");
 
 protected:
   [[nodiscard]] jsoncons::json

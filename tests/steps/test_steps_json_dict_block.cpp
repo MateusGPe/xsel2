@@ -541,4 +541,75 @@ s = Scraper()
     CHECK((out.at("mb").as<double>() == Catch::Approx(100.0)));
     CHECK((out.at("override").as<double>() == Catch::Approx(2000000.0)));
   }
+
+  SECTION("Hardening: UnflattenDictStep depth and empty segments, JsonPointer, FormatDate, ParseBytes, ParsePrice") {
+    // 1. UnflattenDictStep: empty segments stay literal, excessive depth throws
+    jsoncons::json empty_seg = jsoncons::json::object();
+    empty_seg.insert_or_assign(".a", 1);
+    empty_seg.insert_or_assign("a..b", 2);
+    empty_seg.insert_or_assign("a.", 3);
+    empty_seg.insert_or_assign("ok.key", 4);
+    std::vector<std::string> empty_vals;
+    scraper::UnflattenDictStep(".").apply(dummy_node(), empty_vals, empty_seg);
+    CHECK(empty_seg.at(".a").as<int>() == 1);
+    CHECK(empty_seg.at("a..b").as<int>() == 2);
+    CHECK(empty_seg.at("a.").as<int>() == 3);
+    CHECK(empty_seg.at("ok").at("key").as<int>() == 4);
+
+    std::string deep_key = "k";
+    for (int i = 0; i < xsel::common::MAX_JSON_DEPTH + 10; ++i) {
+      deep_key += ".k";
+    }
+    jsoncons::json deep_in = jsoncons::json::object();
+    deep_in.insert_or_assign(deep_key, 1);
+    CHECK_THROWS_AS(
+        scraper::UnflattenDictStep(".").apply(dummy_node(), empty_vals, deep_in),
+        std::runtime_error);
+
+    // 2. JsonPointerStep: invalid RFC 6901 syntax throws at construction
+    CHECK_THROWS_AS(scraper::JsonPointerStep("no_leading_slash"),
+                    std::invalid_argument);
+    CHECK_THROWS_AS(scraper::JsonPointerStep("/bad~2escape"),
+                    std::invalid_argument);
+    CHECK_NOTHROW(scraper::JsonPointerStep(""));
+    CHECK_NOTHROW(scraper::JsonPointerStep("/a~0b/c~1d"));
+
+    // 3. FormatDateStep: invalid timezone throws at construction
+    CHECK_THROWS_AS(
+        scraper::FormatDateStep("%Y-%m-%d", "Invalid/Zone_Name"),
+        std::invalid_argument);
+
+    // 4. ParseBytesStep: invalid unit throws at construction, commas & overflow
+    CHECK_THROWS_AS(scraper::ParseBytesStep("invalid_unit"),
+                    std::invalid_argument);
+    {
+      jsoncons::json dict = jsoncons::json::object();
+      std::vector<std::string> vals = {"1,024 KB", "1,5 MB", "1,500,000 B"};
+      scraper::ParseBytesStep("bytes", "b").apply(dummy_node(), vals, dict);
+      REQUIRE(dict.at("b").size() == 3);
+      CHECK(dict.at("b")[0].as<int64_t>() == 1024000);
+      CHECK(dict.at("b")[1].as<int64_t>() == 1500000);
+      CHECK(dict.at("b")[2].as<int64_t>() == 1500000);
+    }
+    {
+      jsoncons::json dict = jsoncons::json::object();
+      std::vector<std::string> huge = {"99999999999999999999 PB"};
+      CHECK_NOTHROW(
+          scraper::ParseBytesStep("bytes", "b").apply(dummy_node(), huge, dict));
+      CHECK(dict.at("b").is_double());
+    }
+
+    // 5. ParsePriceStep: prefix with multiple values writes arrays
+    {
+      jsoncons::json dict = jsoncons::json::object();
+      std::vector<std::string> prices = {"$10.50", "€20,00"};
+      scraper::ParsePriceStep("", "price_").apply(dummy_node(), prices, dict);
+      REQUIRE(dict.at("price_amount").is_array());
+      REQUIRE(dict.at("price_currency").is_array());
+      CHECK((dict.at("price_amount")[0].as<double>() == Catch::Approx(10.5)));
+      CHECK((dict.at("price_amount")[1].as<double>() == Catch::Approx(20.0)));
+      CHECK(dict.at("price_currency")[0].as<std::string>() == "USD");
+      CHECK(dict.at("price_currency")[1].as<std::string>() == "EUR");
+    }
+  }
 }

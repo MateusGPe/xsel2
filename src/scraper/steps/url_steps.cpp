@@ -458,10 +458,17 @@ std::string update_query_params_in_uri(
 
   for (const auto &[k, v] : updates) {
     bool replaced = false;
-    for (auto &existing : pairs) {
-      if (existing.first == k) {
-        existing.second = v;
-        replaced = true;
+    for (auto it = pairs.begin(); it != pairs.end();) {
+      if (it->first == k) {
+        if (!replaced) {
+          it->second = v;
+          replaced = true;
+          ++it;
+        } else {
+          it = pairs.erase(it);
+        }
+      } else {
+        ++it;
       }
     }
     if (!replaced) {
@@ -524,10 +531,20 @@ void NormalizeUrlStep::apply(Node, std::vector<std::string> &values,
     }
     uri->scheme = absl::AsciiStrToLower(uri->scheme);
     uri->host = absl::AsciiStrToLower(uri->host);
-    if (strip_default_port_) {
-      if ((uri->scheme == "http" && uri->port == "80") ||
-          (uri->scheme == "https" && uri->port == "443")) {
-        uri->port.clear();
+    if (strip_default_port_ && !uri->port.empty()) {
+      struct DefaultPort {
+        std::string_view scheme;
+        std::string_view port;
+      };
+      static constexpr DefaultPort kDefaultPorts[] = {
+          {"http", "80"},   {"https", "443"}, {"ws", "80"},
+          {"wss", "443"},   {"ftp", "21"},
+      };
+      for (const auto &entry : kDefaultPorts) {
+        if (uri->scheme == entry.scheme && uri->port == entry.port) {
+          uri->port.clear();
+          break;
+        }
       }
     }
     if (!uri->path.empty()) {

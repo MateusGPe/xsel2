@@ -550,3 +550,19 @@ def test_new_wave_steps_python_bindings():
     assert abs(si_out["a"] - 1500.0) < 1e-9
     assert abs(si_out["b"] - 0.45) < 1e-9
     assert abs(si_out["c"] - 1e-5) < 1e-12
+
+    hardened = (
+        sp.ScraperPy()
+        .select("div.prices").text().split("|").parse_price(prefix="p_")
+        .select("span.sz").text().parse_bytes(unit="bytes", key="sz")
+        .select("a.u").attr("href").set_query_param("a", "3").set("u")
+        .from_string(
+            '<div class="prices">$10.50|€20,00</div>'
+            '<span class="sz">1,024 KB</span>'
+            '<a class="u" href="https://example.com/x?a=1&b=2&a=9">link</a>'
+        )
+    )
+    assert hardened["p_amount"] == [10.5, 20.0]
+    assert hardened["p_currency"] == ["USD", "EUR"]
+    assert hardened["sz"] == 1024000
+    assert hardened["u"] == "https://example.com/x?a=3&b=2"

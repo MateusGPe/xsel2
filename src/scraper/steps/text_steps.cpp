@@ -1067,34 +1067,35 @@ void HexDecodeStep::apply(Node, std::vector<std::string> &values,
   }
 }
 
-void HmacSha256Step::apply(Node, std::vector<std::string> &values,
-                           jsoncons::json &) {
-  constexpr size_t kBlockSize = 64;
+HmacSha256Step::HmacSha256Step(std::string_view secret) {
   std::array<uint8_t, kBlockSize> key_block{};
-  if (secret_.size() > kBlockSize) {
-    const auto hashed = sha256_bytes(secret_);
+  if (secret.size() > kBlockSize) {
+    const auto hashed = sha256_bytes(secret);
     std::copy(hashed.begin(), hashed.end(), key_block.begin());
   } else {
-    std::copy(secret_.begin(), secret_.end(), key_block.begin());
+    std::copy(secret.begin(), secret.end(), key_block.begin());
   }
 
-  std::array<uint8_t, kBlockSize> ipad{};
-  std::array<uint8_t, kBlockSize> opad{};
   for (size_t i = 0; i < kBlockSize; ++i) {
-    ipad[i] = static_cast<uint8_t>(key_block[i] ^ 0x36);
-    opad[i] = static_cast<uint8_t>(key_block[i] ^ 0x5c);
+    ipad_[i] = static_cast<uint8_t>(key_block[i] ^ 0x36);
+    opad_[i] = static_cast<uint8_t>(key_block[i] ^ 0x5c);
   }
+}
 
+void HmacSha256Step::apply(Node, std::vector<std::string> &values,
+                           jsoncons::json &) {
   for (auto &v : values) {
     std::string inner_input;
     inner_input.reserve(kBlockSize + v.size());
-    inner_input.append(reinterpret_cast<const char *>(ipad.data()), kBlockSize);
+    inner_input.append(reinterpret_cast<const char *>(ipad_.data()),
+                       kBlockSize);
     inner_input.append(v);
     const auto inner_hash = sha256_bytes(inner_input);
 
     std::string outer_input;
     outer_input.reserve(kBlockSize + inner_hash.size());
-    outer_input.append(reinterpret_cast<const char *>(opad.data()), kBlockSize);
+    outer_input.append(reinterpret_cast<const char *>(opad_.data()),
+                       kBlockSize);
     outer_input.append(reinterpret_cast<const char *>(inner_hash.data()),
                        inner_hash.size());
     const auto mac = sha256_bytes(outer_input);

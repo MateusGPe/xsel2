@@ -433,10 +433,14 @@ jsoncons::json UnflattenDictStep::transform(const jsoncons::json &input) const {
   for (const auto &kv : input.object_range()) {
     const std::vector<std::string_view> parts =
         absl::StrSplit(kv.key(), separator_);
-    if (parts.size() <= 1) {
+    if (parts.size() <= 1 ||
+        std::any_of(parts.begin(), parts.end(),
+                    [](std::string_view s) { return s.empty(); })) {
       out.insert_or_assign(kv.key(), kv.value());
       continue;
     }
+    xsel::common::check_json_depth(static_cast<int>(parts.size()),
+                                   "UnflattenDictStep");
     jsoncons::json *cur = &out;
     for (size_t i = 0; i + 1 < parts.size(); ++i) {
       const std::string seg(parts[i]);
@@ -454,6 +458,26 @@ jsoncons::json UnflattenDictStep::transform(const jsoncons::json &input) const {
     cur->insert_or_assign(parts.back(), kv.value());
   }
   return out;
+}
+
+JsonPointerStep::JsonPointerStep(std::string_view pointer, std::string_view key)
+    : pointer_(pointer), key_(key) {
+  if (!pointer_.empty()) {
+    if (pointer_[0] != '/') {
+      throw std::invalid_argument(
+          "json_pointer: RFC 6901 pointer must be empty or start with '/'");
+    }
+    for (size_t i = 1; i < pointer_.size(); ++i) {
+      if (pointer_[i] == '~') {
+        if (i + 1 >= pointer_.size() ||
+            (pointer_[i + 1] != '0' && pointer_[i + 1] != '1')) {
+          throw std::invalid_argument(
+              "json_pointer: invalid '~' escape in RFC 6901 pointer");
+        }
+        ++i;
+      }
+    }
+  }
 }
 
 jsoncons::json JsonPointerStep::transform(const jsoncons::json &input) const {
@@ -520,10 +544,9 @@ jsoncons::json GroupByStep::transform(const jsoncons::json &input) const {
       continue;
     }
     const std::string group_key = xsel::common::json_to_string(item[by_key_]);
-    if (!grouped.contains(group_key)) {
-      grouped.insert_or_assign(group_key, jsoncons::json::array());
-    }
-    grouped[group_key].push_back(item);
+    auto [it, inserted] =
+        grouped.try_emplace(group_key, jsoncons::json::array());
+    it->value().push_back(item);
   }
   jsoncons::json out = input;
   const std::string target = out_key_.empty() ? array_key_ : out_key_;

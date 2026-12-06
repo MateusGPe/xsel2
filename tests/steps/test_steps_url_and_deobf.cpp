@@ -381,4 +381,25 @@ TEST_CASE("Wave 1 new steps: URLs, Regex/AC, Text/Crypto", "[steps][wave1]") {
     CHECK(mac == std::vector<std::string>{
                      "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"});
   }
+
+  SECTION("Hardening: Query param dedup, default ports, RegexSplit zero-width") {
+    std::vector<std::string> urls = {"https://example.com/p?a=1&b=2&a=9"};
+    scraper::SetQueryParamStep("a", "3").apply(dummy_node(), urls, dict);
+    CHECK(urls == std::vector<std::string>{"https://example.com/p?a=3&b=2"});
+
+    std::vector<std::string> norm_urls = {
+        "ws://example.com:80/chat", "wss://example.com:443/chat",
+        "ftp://example.com:21/files"};
+    scraper::NormalizeUrlStep(true, true, true)
+        .apply(dummy_node(), norm_urls, dict);
+    CHECK(norm_urls == std::vector<std::string>{
+                           "ws://example.com/chat",
+                           "wss://example.com/chat",
+                           "ftp://example.com/files"});
+
+    // Zero-width match (\b) must not drop characters when keep_empty=false
+    std::vector<std::string> zw = {"ab"};
+    scraper::RegexSplitStep(R"(\b)", false).apply(dummy_node(), zw, dict);
+    CHECK(zw == std::vector<std::string>{"ab"});
+  }
 }

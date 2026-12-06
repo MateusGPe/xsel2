@@ -3,6 +3,7 @@
 #include "scraper/merge.hpp"
 #include "scraper/step.hpp"
 #include <absl/container/flat_hash_map.h>
+#include <absl/time/time.h>
 #include <jsoncons/json.hpp>
 #include <optional>
 #include <string>
@@ -124,8 +125,7 @@ class FormatDateStep final : public Step {
 public:
   FormatDateStep(std::string_view fmt = "%Y-%m-%dT%H:%M:%SZ",
                  std::string_view tz = "UTC", std::string_view input_fmt = "",
-                 std::string_view key = "", InsertOptions opts = {})
-      : fmt_(fmt), tz_(tz), input_fmt_(input_fmt), key_(key), opts_(opts) {}
+                 std::string_view key = "", InsertOptions opts = {});
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
@@ -133,6 +133,7 @@ public:
 private:
   std::string fmt_;
   std::string tz_;
+  absl::TimeZone tz_val_ = absl::UTCTimeZone();
   std::string input_fmt_;
   std::string key_;
   InsertOptions opts_;
@@ -159,14 +160,14 @@ private:
 class ParseBytesStep final : public Step {
 public:
   ParseBytesStep(std::string_view unit = "bytes", std::string_view key = "",
-                 InsertOptions opts = {})
-      : unit_(unit), key_(key), opts_(opts) {}
+                 InsertOptions opts = {});
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;
 
 private:
   std::string unit_;
+  double divisor_ = 1.0;
   std::string key_;
   InsertOptions opts_;
 };
