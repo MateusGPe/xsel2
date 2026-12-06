@@ -1,0 +1,57 @@
+"""QuickJS execution, mocking, spying, and debugging examples."""
+
+import json
+import scraperpy as sp
+from _helpers import load_topic
+
+html, scrapers = load_topic(
+    "js_execution_and_mocking",
+    ["js_execution_and_mocking", "js_spying_and_debugging"],
+)
+
+# 1. Verify js_execution_and_mocking.dsl
+d_exec = scrapers["js_execution_and_mocking"].from_string(html)
+assert d_exec["title"] == "Widget ([PRO])", d_exec
+assert d_exec["price"] == "49.99", d_exec
+assert d_exec["status"] == "hydrated", d_exec
+assert d_exec["items"] == ["alpha", "beta"], d_exec
+assert d_exec["summary"] == "Widget ([PRO]):49.99", d_exec
+
+# 2. Verify js_spying_and_debugging.dsl
+d_dbg = scrapers["js_spying_and_debugging"].from_string(html)
+assert d_dbg["title"] == "Widget (PRO)", d_dbg
+trace = json.loads(d_dbg["trace"]) if isinstance(d_dbg["trace"], str) else d_dbg["trace"]
+assert len(trace.get("calls", [])) >= 2, trace
+assert "window.cfg.tier" in trace.get("mocked_paths", []), trace
+
+# 3. Verify fluent ScraperPy parity for all 7 QuickJS steps + set_js_debug(True)
+py_scraper = sp.ScraperPy()
+py_scraper.set_js_timeout_ms(1000)
+py_scraper.set_js_memory_limit(16 * 1024 * 1024)
+py_scraper.set_js_url("https://example.test/product")
+py_scraper.set_js_browser_shims(True)
+py_scraper.set_js_debug(True)
+py_scraper.js_mock_fn("window.formatTag", "function(t) { return '[' + t.toUpperCase() + ']'; }")
+py_scraper.js_mock_fetch("/api/price", 200, '{"price": 49.99, "currency": "USD"}')
+py_res = (
+    py_scraper
+    .select("html")
+    .js_mock("window.cfg", {"tier": "pro", "discount": 0.15})
+    .js_spy("window.formatTag")
+    .js_spy("fetch")
+    .exec_scripts("script.app", ignore_errors=False)
+    .exec_scripts("script.telemetry", ignore_errors=False)
+    .exec_scripts("script.broken", ignore_errors=True)
+    .eval_js("document.querySelector('.title')?.textContent", "title")
+    .eval_js("document.querySelector('.price')?.textContent", "price")
+    .js_debug("trace")
+    .from_string(html)
+)
+assert py_res["title"] == "Widget ([PRO])", py_res
+assert py_res["price"] == "49.99", py_res
+py_trace = json.loads(py_res["trace"]) if isinstance(py_res["trace"], str) else py_res["trace"]
+assert len(py_trace.get("calls", [])) >= 2, py_trace
+assert len(py_trace.get("mutations", [])) >= 1, py_trace
+assert any("telemetry:start" in str(c) for c in py_trace.get("console_logs", [])), py_trace
+
+print("js_execution_and_mocking: ALL ASSERTIONS PASSED")

@@ -23,6 +23,7 @@ TOPIC_SCRIPTS = [
     "structured_extraction.py",
     "deobfuscation_and_hydration.py",
     "open_metadata_standards.py",
+    "js_execution_and_mocking.py",
     "cli_all_modes.py",
 ]
 

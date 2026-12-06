@@ -38,11 +38,11 @@ def _parse_playground_meta(dsl_text: str) -> dict[str, str]:
     if not match:
         return {}
     raw = match.group(1).strip()
-    if raw == "skip":
-        return {"skip": "true"}
     meta: dict[str, str] = {}
     for token in shlex.split(raw):
-        if "=" in token:
+        if token == "skip":
+            meta["skip"] = "true"
+        elif "=" in token:
             k, v = token.split("=", 1)
             meta[k.strip()] = v.strip()
     return meta

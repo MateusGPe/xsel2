@@ -25,6 +25,7 @@ EXPECTED_MODULES = [
     "structured_extraction.py",
     "deobfuscation_and_hydration.py",
     "open_metadata_standards.py",
+    "js_execution_and_mocking.py",
     "cli_all_modes.py",
 ]
 
@@ -57,6 +58,7 @@ SPLIT_DSL_FILES = [
     "deobfuscation_text_and_aes.dsl",
     "hydration_devalue_rsc_m3u8.dsl",
     "js_execution_and_mocking.dsl",
+    "js_spying_and_debugging.dsl",
     "metadata_rdfa_mf2_coins.dsl",
     "metadata_spec_and_profiles.dsl",
 ]

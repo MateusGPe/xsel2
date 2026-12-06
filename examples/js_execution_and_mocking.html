@@ -1,15 +1,37 @@
 <!doctype html>
 <html>
   <body>
-    <h1 class="title">Pending</h1>
+    <h1 class="title" data-status="pending">Pending</h1>
     <div class="price">0</div>
-    <script>
+    <ul id="dynamic-list"></ul>
+
+    <script class="app">
       window.cfg = window.cfg || {};
       const label = window.formatTag ? window.formatTag(window.cfg.tier || "base") : "none";
-      document.querySelector(".title").textContent = "Widget (" + label + ")";
-      fetch("/api/price").then(function (r) { return r.json(); }).then(function (d) {
-        document.querySelector(".price").textContent = String(d.price);
+      const titleEl = document.querySelector(".title");
+      titleEl.textContent = "Widget (" + label + ")";
+      titleEl.setAttribute("data-status", "hydrated");
+
+      const listEl = document.getElementById("dynamic-list");
+      ["alpha", "beta"].forEach(function (name) {
+        const li = document.createElement("li");
+        li.textContent = name;
+        listEl.appendChild(li);
       });
+
+      fetch("/api/price")
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          document.querySelector(".price").textContent = String(d.price);
+        });
+    </script>
+
+    <script class="telemetry">
+      console.log("telemetry:start", window.missingConfig?.flag);
+    </script>
+
+    <script class="broken">
+      throw new Error("simulated optional widget failure");
     </script>
   </body>
 </html>
