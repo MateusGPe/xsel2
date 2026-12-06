@@ -62,6 +62,12 @@ sdist.exclude = [
     ".cache",
 ]
 
+[tool.scikit-build.cmake.define]
+LXML2_QUERY_BACKEND = "LEXBOR"
+XSEL_USE_QUICKJS = "ON"
+LXML2_QUERY_HTML5 = "OFF"
+LXML2_QUERY_CSS_RE2 = "ON"
+
 [tool.cibuildwheel]
 build = "cp310-* cp311-* cp312-* cp313-* cp314-*"
 skip = "*-musllinux_* *-win32 pp*"
@@ -71,10 +77,6 @@ test-command = "pytest {project}/tests/python -v"
 
 [tool.cibuildwheel.config-settings]
 "cmake.define.XSEL_FETCH_LIBXML2" = "ON"
-"cmake.define.LXML2_QUERY_BACKEND" = "LIBXML2"
-"cmake.define.XSEL_USE_QUICKJS" = "ON"
-"cmake.define.LXML2_QUERY_HTML5" = "ON"
-"cmake.define.LXML2_QUERY_CSS_RE2" = "ON"
 
 [tool.cibuildwheel.linux]
 archs = ["auto"]

@@ -18,35 +18,54 @@ on:
         options:
           - all
           - xsel2
-          - xsel2-lexbor
-          - xsel2-lite
+          - xsel2-xml
 
 concurrency:
   group: python-package-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  prepare_matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      variants: ${{ steps.set-matrix.outputs.variants }}
+    steps:
+      - name: Compute variant matrix
+        id: set-matrix
+        env:
+          PACKAGE_VARIANT: ${{ inputs.package_variant }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          all_variants = [
+              {
+                  "name": "xsel2",
+                  "backend": "LEXBOR",
+              },
+              {
+                  "name": "xsel2-xml",
+                  "backend": "LIBXML2",
+              },
+          ]
+
+          selected = os.environ["PACKAGE_VARIANT"]
+          if selected != "all":
+              variants = [v for v in all_variants if v["name"] == selected]
+          else:
+              variants = all_variants
+
+          assert variants, f"No matching variants for package_variant={selected!r}"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"variants={json.dumps(variants)}\n")
+          PY
+
   build_sdist:
+    needs: prepare_matrix
     strategy:
       fail-fast: false
       matrix:
-        variant:
-          - name: xsel2
-            backend: LIBXML2
-            quickjs: "ON"
-            html5: "ON"
-            css_re2: "ON"
-          - name: xsel2-lexbor
-            backend: LEXBOR
-            quickjs: "ON"
-            html5: "OFF"
-            css_re2: "ON"
-          - name: xsel2-lite
-            backend: LIBXML2
-            quickjs: "OFF"
-            html5: "OFF"
-            css_re2: "OFF"
-    if: inputs.package_variant == 'all' || inputs.package_variant == matrix.variant.name
+        variant: ${{ fromJSON(needs.prepare_matrix.outputs.variants) }}
     runs-on: ubuntu-latest
 
     steps:
@@ -57,13 +76,16 @@ jobs:
         run: |
           python3 - <<'PY'
           import pathlib, re
+
           p = pathlib.Path("pyproject.toml")
           text = p.read_text(encoding="utf-8")
-          text = re.sub(r'^name = "xsel2"$', 'name = "${{ matrix.variant.name }}"', text, count=1, flags=re.M)
-          text = text.replace('"cmake.define.LXML2_QUERY_BACKEND" = "LIBXML2"', '"cmake.define.LXML2_QUERY_BACKEND" = "${{ matrix.variant.backend }}"')
-          text = text.replace('"cmake.define.XSEL_USE_QUICKJS" = "ON"', '"cmake.define.XSEL_USE_QUICKJS" = "${{ matrix.variant.quickjs }}"')
-          text = text.replace('"cmake.define.LXML2_QUERY_HTML5" = "ON"', '"cmake.define.LXML2_QUERY_HTML5" = "${{ matrix.variant.html5 }}"')
-          text = text.replace('"cmake.define.LXML2_QUERY_CSS_RE2" = "ON"', '"cmake.define.LXML2_QUERY_CSS_RE2" = "${{ matrix.variant.css_re2 }}"')
+          replacements = [
+              (r'^name = "xsel2"$', 'name = "${{ matrix.variant.name }}"'),
+              (r'^LXML2_QUERY_BACKEND = "LEXBOR"$', 'LXML2_QUERY_BACKEND = "${{ matrix.variant.backend }}"'),
+          ]
+          for pattern, repl in replacements:
+              text, count = re.subn(pattern, repl, text, count=1, flags=re.M)
+              assert count == 1, f"Expected 1 match for {pattern!r}, got {count}"
           p.write_text(text, encoding="utf-8")
           PY
 
@@ -86,7 +108,7 @@ jobs:
           path: dist/*.tar.gz
 
   build_wheels:
-    needs: build_sdist
+    needs: prepare_matrix
     strategy:
       fail-fast: false
       matrix:
@@ -96,23 +118,7 @@ jobs:
           - macos-15
           - macos-15-intel
           - windows-latest
-        variant:
-          - name: xsel2
-            backend: LIBXML2
-            quickjs: "ON"
-            html5: "ON"
-            css_re2: "ON"
-          - name: xsel2-lexbor
-            backend: LEXBOR
-            quickjs: "ON"
-            html5: "OFF"
-            css_re2: "ON"
-          - name: xsel2-lite
-            backend: LIBXML2
-            quickjs: "OFF"
-            html5: "OFF"
-            css_re2: "OFF"
-    if: inputs.package_variant == 'all' || inputs.package_variant == matrix.variant.name
+        variant: ${{ fromJSON(needs.prepare_matrix.outputs.variants) }}
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -123,13 +129,16 @@ jobs:
         shell: python
         run: |
           import pathlib, re
+
           p = pathlib.Path("pyproject.toml")
           text = p.read_text(encoding="utf-8")
-          text = re.sub(r'^name = "xsel2"$', 'name = "${{ matrix.variant.name }}"', text, count=1, flags=re.M)
-          text = text.replace('"cmake.define.LXML2_QUERY_BACKEND" = "LIBXML2"', '"cmake.define.LXML2_QUERY_BACKEND" = "${{ matrix.variant.backend }}"')
-          text = text.replace('"cmake.define.XSEL_USE_QUICKJS" = "ON"', '"cmake.define.XSEL_USE_QUICKJS" = "${{ matrix.variant.quickjs }}"')
-          text = text.replace('"cmake.define.LXML2_QUERY_HTML5" = "ON"', '"cmake.define.LXML2_QUERY_HTML5" = "${{ matrix.variant.html5 }}"')
-          text = text.replace('"cmake.define.LXML2_QUERY_CSS_RE2" = "ON"', '"cmake.define.LXML2_QUERY_CSS_RE2" = "${{ matrix.variant.css_re2 }}"')
+          replacements = [
+              (r'^name = "xsel2"$', 'name = "${{ matrix.variant.name }}"'),
+              (r'^LXML2_QUERY_BACKEND = "LEXBOR"$', 'LXML2_QUERY_BACKEND = "${{ matrix.variant.backend }}"'),
+          ]
+          for pattern, repl in replacements:
+              text, count = re.subn(pattern, repl, text, count=1, flags=re.M)
+              assert count == 1, f"Expected 1 match for {pattern!r}, got {count}"
           p.write_text(text, encoding="utf-8")
 
       - name: Build and test wheels with cibuildwheel
@@ -145,64 +154,62 @@ jobs:
 
   # Ready for PyPI Trusted Publishing (OIDC):
   # 1. Configure Trusted Publishing on test.pypi.org / pypi.org for MateusGPe/xsel2 (workflow: python-package.yml)
-  #    for each project: xsel2, xsel2-lexbor, xsel2-lite.
+  #    for each project: xsel2, xsel2-xml.
   # 2. Set repository variable ENABLE_PYPI_PUBLISH=true in GitHub Settings -> Secrets and variables -> Actions -> Variables.
   publish_testpypi:
-    needs: [build_sdist, build_wheels]
+    needs: [prepare_matrix, build_sdist, build_wheels]
     strategy:
       fail-fast: false
       matrix:
-        variant: [xsel2, xsel2-lexbor, xsel2-lite]
+        variant: ${{ fromJSON(needs.prepare_matrix.outputs.variants) }}
     if: >-
       vars.ENABLE_PYPI_PUBLISH == 'true' &&
       github.event_name == 'workflow_dispatch' &&
-      github.event.inputs.publish_target == 'testpypi' &&
-      (github.event.inputs.package_variant == 'all' || github.event.inputs.package_variant == matrix.variant)
+      github.event.inputs.publish_target == 'testpypi'
     runs-on: ubuntu-latest
     environment:
       name: testpypi
-      url: https://test.pypi.org/project/${{ matrix.variant }}
+      url: https://test.pypi.org/project/${{ matrix.variant.name }}
     permissions:
       id-token: write
 
     steps:
-      - name: Download all artifacts for ${{ matrix.variant }}
+      - name: Download all artifacts for ${{ matrix.variant.name }}
         uses: actions/download-artifact@v4
         with:
-          pattern: scraperpy-${{ matrix.variant }}-*
+          pattern: scraperpy-${{ matrix.variant.name }}-*
           path: dist
           merge-multiple: true
 
-      - name: Publish ${{ matrix.variant }} to TestPyPI
+      - name: Publish ${{ matrix.variant.name }} to TestPyPI
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           repository-url: https://test.pypi.org/legacy/
 
   publish_pypi:
-    needs: [build_sdist, build_wheels]
+    needs: [prepare_matrix, build_sdist, build_wheels]
     strategy:
       fail-fast: false
       matrix:
-        variant: [xsel2, xsel2-lexbor, xsel2-lite]
+        variant: ${{ fromJSON(needs.prepare_matrix.outputs.variants) }}
     if: >-
       vars.ENABLE_PYPI_PUBLISH == 'true' &&
       github.event_name == 'workflow_dispatch' &&
-      github.event.inputs.publish_target == 'pypi' &&
-      (github.event.inputs.package_variant == 'all' || github.event.inputs.package_variant == matrix.variant)
+      github.event.inputs.publish_target == 'pypi'
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/project/${{ matrix.variant }}
+      url: https://pypi.org/project/${{ matrix.variant.name }}
     permissions:
       id-token: write
 
     steps:
-      - name: Download all artifacts for ${{ matrix.variant }}
+      - name: Download all artifacts for ${{ matrix.variant.name }}
         uses: actions/download-artifact@v4
         with:
-          pattern: scraperpy-${{ matrix.variant }}-*
+          pattern: scraperpy-${{ matrix.variant.name }}-*
           path: dist
           merge-multiple: true
 
-      - name: Publish ${{ matrix.variant }} to PyPI
+      - name: Publish ${{ matrix.variant.name }} to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
