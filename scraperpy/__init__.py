@@ -1,6 +1,7 @@
 try:
     from _scraperpy import (
         AhoCorasick,
+        DOM_BACKEND,
         Document,
         ErrorPolicy,
         HAS_QUICKJS,
@@ -21,6 +22,7 @@ try:
 except ModuleNotFoundError:
     from ._scraperpy import (
         AhoCorasick,
+        DOM_BACKEND,
         Document,
         ErrorPolicy,
         HAS_QUICKJS,
@@ -41,6 +43,7 @@ except ModuleNotFoundError:
 
 __all__ = [
     "AhoCorasick",
+    "DOM_BACKEND",
     "Document",
     "ErrorPolicy",
     "HAS_QUICKJS",

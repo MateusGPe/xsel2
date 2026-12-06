@@ -206,6 +206,10 @@ int main() {
   `Document` wraps a parsed DOM tree—do not mutate a `Document` concurrently across threads; parse once and run read-only `scrape_document` calls, or give each worker thread its own `Scraper` and `Document`.
 </Aside>
 
+<Aside type="note" title="0.8.0 C++ Header Migration">
+  Low-level DOM helpers migrated from raw `libxml2` types (`xmlNodePtr`, `XmlCharDeleter`, `xml_char_to_string`, `Document::getRoot()`) to backend-agnostic `lxq::NativeNodePtr`, `lxq::NodeType`, `lxq::dom::*`, and `Document::getNativeRoot()`. Additionally, `split_ws_tokens()` and `trim_ws_sv()` in `common/string_utils.hpp` reject rvalue `std::string` temporaries at compile time to prevent dangling `std::string_view`s. High-level `ScraperBuilder` and `DslParser` APIs are unchanged.
+</Aside>
+
 ---
 
 ## Degradation Detection

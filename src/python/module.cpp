@@ -291,12 +291,17 @@ PYBIND11_MODULE(_scraperpy, m) {
 #ifdef SCRAPERPY_VERSION_INFO
   m.attr("__version__") = SCRAPERPY_VERSION_INFO;
 #else
-  m.attr("__version__") = "0.7.1";
+  m.attr("__version__") = "0.8.0";
 #endif
 #ifdef XSEL_USE_QUICKJS
   m.attr("HAS_QUICKJS") = true;
 #else
   m.attr("HAS_QUICKJS") = false;
+#endif
+#ifdef LXQ_BACKEND_LEXBOR
+  m.attr("DOM_BACKEND") = "lexbor";
+#else
+  m.attr("DOM_BACKEND") = "libxml2";
 #endif
 
   py::enum_<scraper::QueryAllStep::Type>(m, "Value")

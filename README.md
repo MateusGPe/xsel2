@@ -15,12 +15,12 @@
 
 **Extract clean, typed JSON from messy HTML and embedded `<script>` JS states at C++20 speed—without a headless browser.**
 
-`xsel2` combines `libxml2` DOM selection (CSS & XPath 1.0/3.1), heuristic JavaScript/JSON object digging, and declarative transformation pipelines into Python bindings (`scraperpy`), a multi-threaded CLI (`xsel2`), and a compiled `.dsl` language.
+`xsel2` combines `Lexbor` / `libxml2` DOM selection (CSS & XPath 1.0/3.1), heuristic JavaScript/JSON object digging, optional sandboxed QuickJS execution, and declarative transformation pipelines into Python bindings (`scraperpy`), a multi-threaded CLI (`xsel2`), and a compiled `.dsl` language.
 
 [![Live WASM Playground](https://img.shields.io/badge/Try_It_Live-WASM_Playground-blue?style=for-the-badge)](https://mateusgpe.github.io/xsel2/playground/)
 [![Full Documentation](https://img.shields.io/badge/Read_the_Docs-xsel2_Manual-green?style=for-the-badge)](https://mateusgpe.github.io/xsel2/)
 
-**[Try the Live WASM Playground](https://mateusgpe.github.io/xsel2/playground/) · [Read the Full Documentation](https://mateusgpe.github.io/xsel2/) · [Browse Examples](https://github.com/MateusGPe/xsel2/tree/main/examples)**
+**[Try the Live WASM Playground](https://mateusgpe.github.io/xsel2/playground/) · [Read the Full Documentation](https://mateusgpe.github.io/xsel2/) · [Browse Examples](https://github.com/MateusGPe/xsel2/tree/main/examples) · [Changelog](https://github.com/MateusGPe/xsel2/blob/main/CHANGELOG.md)**
 
 ---
 
@@ -28,8 +28,12 @@
 
 ### Python (`scraperpy`)
 
+Requires **Python 3.10+**.
+
 ```bash
-pip install xsel2
+pip install xsel2        # Lexbor HTML5 DOM backend + QuickJS (default)
+# Or for libxml2 XML/HTML + XPath 1.0:
+pip install xsel2-xml
 ```
 
 ```python
@@ -59,7 +63,7 @@ xsel2 -d examples/product.dsl -n summary --batch examples/*.html -j 0
 
 | Feature | `xsel2` (`scraperpy`) | `BeautifulSoup4` | `lxml` / `parsel` |
 | --- | --- | --- | --- |
-| **Core Engine** | **C++20** (`libxml2` + `re2` + `jsoncons`) | Python (+ optional C parser) | C (`libxml2`) + Python |
+| **Core Engine** | **C++20** (`Lexbor`/`libxml2` + `re2` + `jsoncons`) | Python (+ optional C parser) | C (`libxml2`) + Python |
 | **CSS & XPath Support** | **CSS + XPath 1.0 & 3.1** | CSS (`soupsieve`), no XPath | CSS + XPath 1.0 |
 | **Native JS `window.__STATE__` Parsing** | **Built-in JS/JSON digger** (no JS runtime) | None (manual regex + `json`) | None (manual regex + `json`) |
 | **Cleaning & Transform Pipelines** | **Built-in fluent steps & `.dsl`** | Manual Python loops | Limited (`.re()` / chaining) |

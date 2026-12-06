@@ -39,6 +39,16 @@ xsel2 (-d <file> [-n <scraper>] | -s <css>) --batch <file1> [<file2> ...] [--ndj
 
 Run `xsel2 --help` (or `-h`) to print usage.
 
+### Pre-built Release Variants
+
+GitHub release archives ship three `xsel2` CLI variants (renamed in `0.8.0` from `default` / `lexbor-html5`):
+
+| Variant | DOM Backend | QuickJS | Extra Features |
+| --- | --- | --- | --- |
+| `lite` | `libxml2` | Off | XPath 3.1, minimal dependencies |
+| `lexbor` | `Lexbor` (HTML5) | On | XPath 3.1, RE2 CSS |
+| `full` | `libxml2` | On | HTML5, RE2 CSS, XPath 3.1, AES-128, `libphonenumber` |
+
 ### Options
 
 | Flag | Required | Description |

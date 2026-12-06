@@ -22,11 +22,21 @@ PYTHONPATH=build:. python3 examples/scrape_example.py
 
 ## Installing from PyPI
 
+`scraperpy` requires **Python 3.10+** and is published in two PyPI distributions (both import as `scraperpy`):
+
 ```bash
+# Default: Lexbor HTML5 DOM backend + QuickJS + RE2 CSS
 pip install xsel2
 # Or with uv:
 uv pip install xsel2
+
+# Alternative: libxml2 DOM backend + QuickJS + RE2 CSS (for strict XML / XPath 1.0)
+pip install xsel2-xml
 ```
+
+> [!NOTE]
+> **0.8.0 Backend Change: xsel2 vs. xsel2-xml**
+> Starting in `0.8.0`, `xsel2` uses the native `Lexbor` HTML5 backend (`DOM_BACKEND == "lexbor"`), where `xpath()` routes through the XPath 3.1 engine. If you rely on `libxml2` XML parsing, `namespace::*` axes, or XPath 1.0 semantics, install `xsel2-xml` (`DOM_BACKEND == "libxml2"`). Python 3.9 is no longer supported.
 
 ## Building from Source (`pip` / `uv` / Wheel Packaging)
 
@@ -51,6 +61,8 @@ See `./scripts/pack_python.sh --help` for options (`--wheel-only`, `--sdist-only
 | Symbol | Kind | Purpose |
 | --- | --- | --- |
 | `__version__` | String | Installed `scraperpy` / `_scraperpy` package version |
+| `DOM_BACKEND` | String | Active DOM parser backend (`"lexbor"` or `"libxml2"`) |
+| `HAS_QUICKJS` | Bool | `True` when built with embedded QuickJS (`exec_scripts`, `eval_js`) |
 | `ScraperPy` | Class | Fluent HTML/XML scraping & transformation pipeline |
 | `Document` | Class | Parsed HTML/XML DOM (`Document.from_string`, `Document.from_file`) for single-parse reuse |
 | `scrape_many(scrapers, html)` | Function | Parses `html` once and executes every `ScraperPy` in `scrapers` on the shared `Document` |
@@ -100,7 +112,7 @@ data = s.from_file("examples/sample.html")
 
 > [!TIP]
 > **Parse once, scrape many**
-> When running multiple scrapers against the same HTML document, use <code>Document.from_string(html)</code> or <code>scrape_many(scrapers, html)</code> so <code>libxml2</code> parses the DOM only once.
+> When running multiple scrapers against the same HTML document, use <code>Document.from_string(html)</code> or <code>scrape_many(scrapers, html)</code> so the DOM backend parses the document only once.
 
 For the full list of pipeline steps and their parameters, see the [Pipeline Steps Reference](dsl/steps-reference.md). Keep these Python-specific notes in mind:
 

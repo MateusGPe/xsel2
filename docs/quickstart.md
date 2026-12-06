@@ -24,12 +24,12 @@ Get `xsel2` built, tested, and running in a few minutes—or try it immediately 
 - **C++20 compiler**: GCC 11+, Clang 14+, or MSVC
 - **CMake**: 3.24 or newer
 - **libxml2 development headers (optional)**: e.g. `libxml2-dev` (Debian/Ubuntu) or `libxml2-devel` (Fedora/RHEL). If not installed on the system, CMake automatically falls back to fetching and building `GNOME/libxml2` via CPM (controlled by `-DXSEL_FETCH_LIBXML2=AUTO|ON|OFF`, default `AUTO`).
-- **DOM backend (optional)**: `-DLXML2_QUERY_BACKEND=LIBXML2|LEXBOR` (default `LIBXML2`). `LEXBOR` builds against the Lexbor DOM backend directly.
+- **DOM backend (optional)**: `-DLXML2_QUERY_BACKEND=LIBXML2|LEXBOR` (CMake default `LIBXML2`). `LEXBOR` builds against the Lexbor HTML5 DOM backend directly (the default for the `xsel2` PyPI wheel; `xsel2-xml` uses `LIBXML2`).
 - **Embedded QuickJS runtime (optional)**: Enabled by default (`-DXSEL_USE_QUICKJS=ON|OFF`, default `ON`) for `exec_scripts`, `eval_js`, `js_mock*`, `js_spy`, and `js_debug`.
 - **XPath 3.1 support (optional)**: Enabled by default (`-DXSEL_USE_XPATH3=ON|OFF`, default `ON`) for `xpath3` / `XPath3` via `lxml2-query`.
 - **AES-128-CBC decryption (optional)**: Enabled by default (`-DXSEL_USE_AES=ON|OFF`, default `ON`) for `decrypt_aes128` / `DecryptAes128`.
 - **Phone extraction & formatting (optional)**: Enabled by default (`-DXSEL_USE_PHONE=ON|OFF`, default `ON`) for `format_phone` and `extract_phones` using the built-in RE2 engine, or Google `libphonenumber` when `-DXSEL_USE_LIBPHONENUMBER=ON` (default `OFF`, fetch controlled by `-DXSEL_FETCH_LIBPHONENUMBER=AUTO|ON|OFF`).
-- **Python 3 development headers**: e.g. `python3-dev` (Debian/Ubuntu) or `python3-devel` (Fedora/RHEL), for `_scraperpy` / `scraperpy`
+- **Python 3.10+ development headers**: e.g. `python3-dev` (Debian/Ubuntu) or `python3-devel` (Fedora/RHEL), for `_scraperpy` / `scraperpy` (Python 3.10+)
 - **Internet access on first configure**: `cmake/CPM.cmake` automatically fetches `jsoncons`, `pybind11`, `lxml2-query`, `abseil-cpp`, `re2`, `utf8proc`, `quickjs` (when `XSEL_USE_QUICKJS=ON`), `Catch2` (when `BUILD_TESTING=ON`), and `libxml2` (when not found on the system).
 
 ## Build & Test

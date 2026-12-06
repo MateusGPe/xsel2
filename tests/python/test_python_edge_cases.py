@@ -238,8 +238,10 @@ def test_python_outer_html_rename_and_merge_keys():
 
 
 def test_python_kwargs_value_enum_control_flow_and_untested_steps(tmp_path):
-    # __version__
+    # __version__, HAS_QUICKJS, DOM_BACKEND
     assert isinstance(sp.__version__, str) and len(sp.__version__) > 0
+    assert isinstance(sp.HAS_QUICKJS, bool)
+    assert sp.DOM_BACKEND in ("lexbor", "libxml2")
 
     # Kwargs on AhoCorasick & free functions
     ac = sp.AhoCorasick()

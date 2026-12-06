@@ -2,6 +2,8 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 __version__: str
+HAS_QUICKJS: bool
+DOM_BACKEND: str
 
 class Value(Enum):
     Text = ...
