@@ -78,7 +78,7 @@ TEST_CASE("CoinsStep parses OpenURL Z39.88 KEV in spec and common formats",
 
   Document doc;
   doc.parseMemory(html);
-  QueryResult root(doc.getRoot());
+  QueryResult root(doc.getNativeRoot());
   auto body = root.front().value();
 
   // Spec format (Z39.88 ContextObject)
@@ -161,7 +161,7 @@ TEST_CASE("MicroformatsStep parses mf2json spec and common formats",
 
   Document doc;
   doc.parseMemory(html);
-  QueryResult root(doc.getRoot());
+  QueryResult root(doc.getNativeRoot());
   auto html_node = root.front().value();
 
   // Canonical mf2json spec format
@@ -245,7 +245,7 @@ TEST_CASE("RdfaStep parses W3C RDFa 1.1 Core and Lite in spec and common formats
 
   Document doc;
   doc.parseMemory(html);
-  QueryResult root(doc.getRoot());
+  QueryResult root(doc.getNativeRoot());
   auto body = root.front().value();
 
   // Spec format (JSON-LD-compatible RDFa graph nodes)
@@ -370,7 +370,7 @@ TEST_CASE("ExtractMetaStep, MicrodataStep, ExtractLinksStep spec and common form
 
   Document doc;
   doc.parseMemory(html);
-  QueryResult root(doc.getRoot());
+  QueryResult root(doc.getNativeRoot());
   auto html_node = root.front().value();
 
   // 1. ExtractMetaStep format="spec"

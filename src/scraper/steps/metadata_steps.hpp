@@ -136,7 +136,7 @@ struct RawMetaInput {
 [[nodiscard]] jsoncons::json spec_meta_to_common(const jsoncons::json &spec);
 
 [[nodiscard]] jsoncons::json
-build_link_discovery(xmlNodePtr root, std::string_view base_url);
+build_link_discovery(lxq::NativeNodePtr root, std::string_view base_url);
 
 } // namespace metadata_detail
 

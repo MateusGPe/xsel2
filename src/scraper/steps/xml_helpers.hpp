@@ -1,14 +1,13 @@
 #pragma once
 
 #include "common/string_utils.hpp"
+#include "common/uri_utils.hpp"
 #include "scraper/merge.hpp"
 #include <absl/strings/match.h>
 #include <algorithm>
 #include <cctype>
 #include <concepts>
 #include <jsoncons/json.hpp>
-#include <libxml/tree.h>
-#include <libxml/uri.h>
 #include <lxml2-query.h>
 #include <memory>
 #include <string>
@@ -18,13 +17,26 @@
 
 namespace scraper::xml_helpers {
 
-struct XmlCharDeleter {
-  void operator()(xmlChar *ptr) const noexcept {
-    if (ptr) {
-      xmlFree(ptr);
-    }
+[[nodiscard]] inline bool is_element(lxq::NativeNodePtr n) noexcept {
+  return n != nullptr && lxq::dom::nodeType(n) == lxq::NodeType::Element;
+}
+
+[[nodiscard]] inline bool is_text_or_cdata(lxq::NativeNodePtr n) noexcept {
+  if (!n) {
+    return false;
   }
-};
+  const lxq::NodeType t = lxq::dom::nodeType(n);
+  return t == lxq::NodeType::Text || t == lxq::NodeType::CData;
+}
+
+[[nodiscard]] inline bool is_document_or_element(lxq::NativeNodePtr n) noexcept {
+  if (!n) {
+    return false;
+  }
+  const lxq::NodeType t = lxq::dom::nodeType(n);
+  return t == lxq::NodeType::Element || t == lxq::NodeType::Document ||
+         t == lxq::NodeType::HtmlDocument;
+}
 
 inline bool has_non_whitespace(std::string_view s) noexcept {
   return std::any_of(s.begin(), s.end(), [](unsigned char c) {
@@ -32,51 +44,28 @@ inline bool has_non_whitespace(std::string_view s) noexcept {
   });
 }
 
-inline std::string xml_char_to_string(xmlChar *ptr) {
-  if (!ptr) {
-    return {};
-  }
-  std::unique_ptr<xmlChar, XmlCharDeleter> guard(ptr);
-  return std::string(reinterpret_cast<const char *>(guard.get()));
-}
-
-inline bool tag_equals_ci(xmlNodePtr n, std::string_view target) {
-  if (!n || n->type != XML_ELEMENT_NODE || !n->name) {
+inline bool tag_equals_ci(lxq::NativeNodePtr n, std::string_view target) {
+  if (!is_element(n)) {
     return false;
   }
-  return absl::EqualsIgnoreCase(reinterpret_cast<const char *>(n->name),
-                                target);
+  const std::string_view name = lxq::dom::localName(n);
+  return !name.empty() && absl::EqualsIgnoreCase(name, target);
 }
 
-inline std::string get_attr_str(xmlNodePtr n, const char *name) {
-  if (!n || n->type != XML_ELEMENT_NODE) {
+inline std::string get_attr_str(lxq::NativeNodePtr n, std::string_view name) {
+  if (!is_element(n)) {
     return {};
   }
-  return xml_char_to_string(
-      xmlGetProp(n, reinterpret_cast<const xmlChar *>(name)));
+  return lxq::dom::getAttribute(n, name).value_or(std::string{});
 }
 
-inline bool has_attr(xmlNodePtr n, const char *name) {
-  if (!n || n->type != XML_ELEMENT_NODE) {
-    return false;
-  }
-  return xmlHasProp(n, reinterpret_cast<const xmlChar *>(name)) != nullptr;
+inline bool has_attr(lxq::NativeNodePtr n, std::string_view name) {
+  return is_element(n) && lxq::dom::hasAttribute(n, name);
 }
 
 inline std::string resolve_url_against(std::string_view url,
                                        std::string_view base_url) {
-  if (url.empty() || base_url.empty()) {
-    return std::string(url);
-  }
-  std::string url_s(url);
-  std::string base_s(base_url);
-  xmlChar *resolved = xmlBuildURI(
-      reinterpret_cast<const xmlChar *>(url_s.c_str()),
-      reinterpret_cast<const xmlChar *>(base_s.c_str()));
-  if (!resolved) {
-    return url_s;
-  }
-  return xml_char_to_string(resolved);
+  return xsel::common::resolve_uri(url, base_url);
 }
 
 inline std::string normalize_header_key(std::string_view raw) {
@@ -117,13 +106,14 @@ inline void store_step_json(std::string_view key, jsoncons::json &&result,
   }
 }
 
-inline void push_element_children_reverse(xmlNodePtr cur,
-                                          std::vector<xmlNodePtr> &stack) {
+inline void push_element_children_reverse(lxq::NativeNodePtr cur,
+                                          std::vector<lxq::NativeNodePtr> &stack) {
   if (!cur) {
     return;
   }
-  for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-    if (c->type == XML_ELEMENT_NODE) {
+  for (lxq::NativeNodePtr c = lxq::dom::lastChild(cur); c != nullptr;
+       c = lxq::dom::prevSibling(c)) {
+    if (is_element(c)) {
       stack.push_back(c);
     }
   }

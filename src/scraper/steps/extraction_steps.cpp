@@ -12,7 +12,6 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
-#include <libxml/HTMLtree.h>
 #include <vector>
 
 namespace scraper {
@@ -29,7 +28,9 @@ using xml_helpers::set_if_non_empty;
 using xml_helpers::split_ws_tokens;
 using xml_helpers::store_step_json;
 using xml_helpers::tag_equals_ci;
-using xml_helpers::xml_char_to_string;
+using xml_helpers::is_element;
+using xml_helpers::is_text_or_cdata;
+using xml_helpers::push_element_children_reverse;
 using xsel::common::trim_ws;
 using xsel::common::trim_ws_sv;
 
@@ -44,15 +45,16 @@ struct DlEntry {
   std::vector<std::string> defs;
 };
 
-void collect_dl_entries(xmlNodePtr parent, std::vector<DlEntry> &entries,
+void collect_dl_entries(lxq::NativeNodePtr parent, std::vector<DlEntry> &entries,
                         std::vector<size_t> &active_indices,
                         bool &saw_dd_in_group, bool normalize_keys,
                         bool trim_values, int depth = 0) {
   if (!parent || depth > kMaxWalkDepth) {
     return;
   }
-  for (xmlNodePtr cur = parent->children; cur != nullptr; cur = cur->next) {
-    if (cur->type != XML_ELEMENT_NODE) {
+  for (lxq::NativeNodePtr cur = lxq::dom::firstChild(parent); cur != nullptr;
+       cur = lxq::dom::nextSibling(cur)) {
+    if (!is_element(cur)) {
       continue;
     }
     if (tag_equals_ci(cur, "dt")) {
@@ -60,7 +62,7 @@ void collect_dl_entries(xmlNodePtr parent, std::vector<DlEntry> &entries,
         active_indices.clear();
         saw_dd_in_group = false;
       }
-      std::string term = xml_char_to_string(xmlNodeGetContent(cur));
+      std::string term = lxq::dom::nodeContent(cur);
       if (trim_values) {
         term = trim_ws(term);
       }
@@ -72,7 +74,7 @@ void collect_dl_entries(xmlNodePtr parent, std::vector<DlEntry> &entries,
         entries.push_back(DlEntry{std::move(term), {}});
       }
     } else if (tag_equals_ci(cur, "dd")) {
-      std::string def = xml_char_to_string(xmlNodeGetContent(cur));
+      std::string def = lxq::dom::nodeContent(cur);
       if (trim_values) {
         def = trim_ws(def);
       }
@@ -89,7 +91,7 @@ void collect_dl_entries(xmlNodePtr parent, std::vector<DlEntry> &entries,
 
 // ── FormsStep helpers ───────────────────────────────────────────────────────
 
-void set_common_field_attrs(jsoncons::json &f, xmlNodePtr cur) {
+void set_common_field_attrs(jsoncons::json &f, lxq::NativeNodePtr cur) {
   set_if_non_empty(f, "name", get_attr_str(cur, "name"));
   set_if_non_empty(f, "id", get_attr_str(cur, "id"));
   if (has_attr(cur, "required")) {
@@ -100,7 +102,7 @@ void set_common_field_attrs(jsoncons::json &f, xmlNodePtr cur) {
   }
 }
 
-jsoncons::json extract_select_field(xmlNodePtr cur, bool include_options) {
+jsoncons::json extract_select_field(lxq::NativeNodePtr cur, bool include_options) {
   jsoncons::json f = jsoncons::json::object();
   f.insert_or_assign("tag", "select");
   set_common_field_attrs(f, cur);
@@ -114,18 +116,14 @@ jsoncons::json extract_select_field(xmlNodePtr cur, bool include_options) {
   std::string first_val;
   bool has_first = false;
 
-  std::vector<xmlNodePtr> stack;
-  for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-    if (c->type == XML_ELEMENT_NODE) {
-      stack.push_back(c);
-    }
-  }
+  std::vector<lxq::NativeNodePtr> stack;
+  push_element_children_reverse(cur, stack);
   while (!stack.empty()) {
-    xmlNodePtr opt_node = stack.back();
+    lxq::NativeNodePtr opt_node = stack.back();
     stack.pop_back();
     if (tag_equals_ci(opt_node, "option")) {
       std::string opt_text =
-          trim_ws(xml_char_to_string(xmlNodeGetContent(opt_node)));
+          trim_ws(lxq::dom::nodeContent(opt_node));
       std::string opt_val = has_attr(opt_node, "value")
                                 ? get_attr_str(opt_node, "value")
                                 : opt_text;
@@ -145,11 +143,7 @@ jsoncons::json extract_select_field(xmlNodePtr cur, bool include_options) {
         opts.push_back(std::move(o));
       }
     } else {
-      for (xmlNodePtr c = opt_node->last; c != nullptr; c = c->prev) {
-        if (c->type == XML_ELEMENT_NODE) {
-          stack.push_back(c);
-        }
-      }
+      push_element_children_reverse(opt_node, stack);
     }
   }
 
@@ -170,14 +164,15 @@ jsoncons::json extract_select_field(xmlNodePtr cur, bool include_options) {
   return f;
 }
 
-void collect_form_fields(xmlNodePtr root, jsoncons::json &fields,
+void collect_form_fields(lxq::NativeNodePtr root, jsoncons::json &fields,
                          bool include_hidden, bool include_options,
                          int depth = 0) {
   if (!root || depth > kMaxWalkDepth) {
     return;
   }
-  for (xmlNodePtr cur = root->children; cur != nullptr; cur = cur->next) {
-    if (cur->type != XML_ELEMENT_NODE || tag_equals_ci(cur, "form")) {
+  for (lxq::NativeNodePtr cur = lxq::dom::firstChild(root); cur != nullptr;
+       cur = lxq::dom::nextSibling(cur)) {
+    if (!is_element(cur) || tag_equals_ci(cur, "form")) {
       continue;
     }
     if (tag_equals_ci(cur, "input")) {
@@ -206,7 +201,7 @@ void collect_form_fields(xmlNodePtr root, jsoncons::json &fields,
       f.insert_or_assign("tag", "textarea");
       set_common_field_attrs(f, cur);
       f.insert_or_assign("value",
-                         trim_ws(xml_char_to_string(xmlNodeGetContent(cur))));
+                         trim_ws(lxq::dom::nodeContent(cur)));
       set_if_non_empty(f, "placeholder", get_attr_str(cur, "placeholder"));
       fields.push_back(std::move(f));
     } else if (tag_equals_ci(cur, "select")) {
@@ -222,7 +217,7 @@ void collect_form_fields(xmlNodePtr root, jsoncons::json &fields,
         f.insert_or_assign("value", get_attr_str(cur, "value"));
       }
       set_if_non_empty(f, "text",
-                       trim_ws(xml_char_to_string(xmlNodeGetContent(cur))));
+                       trim_ws(lxq::dom::nodeContent(cur)));
       if (has_attr(cur, "disabled")) {
         f.insert_or_assign("disabled", true);
       }
@@ -236,39 +231,38 @@ void collect_form_fields(xmlNodePtr root, jsoncons::json &fields,
 
 // ── MicrodataStep helpers ───────────────────────────────────────────────────
 
-xmlNodePtr find_element_by_id(xmlNodePtr root, std::string_view target_id) {
+lxq::NativeNodePtr find_element_by_id(lxq::NativeNodePtr root, std::string_view target_id) {
   if (!root || target_id.empty()) {
     return nullptr;
   }
-  std::vector<xmlNodePtr> stack{root};
+  std::vector<lxq::NativeNodePtr> stack{root};
   while (!stack.empty()) {
-    xmlNodePtr cur = stack.back();
+    lxq::NativeNodePtr cur = stack.back();
     stack.pop_back();
-    if (cur->type == XML_ELEMENT_NODE &&
+    if (is_element(cur) &&
         get_attr_str(cur, "id") == target_id) {
       return cur;
     }
-    for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-      if (c->type == XML_ELEMENT_NODE) {
-        stack.push_back(c);
-      }
-    }
+    push_element_children_reverse(cur, stack);
   }
   return nullptr;
 }
 
-xmlNodePtr doc_root_element(xmlNodePtr n) {
+lxq::NativeNodePtr doc_root_element(lxq::NativeNodePtr n) {
   if (!n) {
     return nullptr;
   }
-  if (n->doc) {
-    if (xmlNodePtr root = xmlDocGetRootElement(n->doc)) {
+  if (auto doc = lxq::dom::ownerDoc(n)) {
+    if (lxq::NativeNodePtr root = lxq::dom::docRoot(doc)) {
       return root;
     }
   }
-  xmlNodePtr cur = n;
-  while (cur->parent && cur->parent->type == XML_ELEMENT_NODE) {
-    cur = cur->parent;
+  lxq::NativeNodePtr cur = n;
+  while (lxq::NativeNodePtr p = lxq::dom::parent(cur)) {
+    if (!is_element(p)) {
+      break;
+    }
+    cur = p;
   }
   return cur;
 }
@@ -286,10 +280,10 @@ void add_microdata_prop(jsoncons::json &obj, std::string_view prop,
   add_or_append_json(obj, prop, std::move(val));
 }
 
-jsoncons::json extract_microdata_item(xmlNodePtr item_node, xmlNodePtr doc_root,
+jsoncons::json extract_microdata_item(lxq::NativeNodePtr item_node, lxq::NativeNodePtr doc_root,
                                       bool resolve_urls,
                                       std::string_view base_url,
-                                      absl::flat_hash_set<xmlNodePtr> &active,
+                                      absl::flat_hash_set<lxq::NativeNodePtr> &active,
                                       int depth = 0) {
   jsoncons::json item = jsoncons::json::object();
   if (!item_node || depth > kMaxWalkDepth || active.contains(item_node)) {
@@ -315,7 +309,7 @@ jsoncons::json extract_microdata_item(xmlNodePtr item_node, xmlNodePtr doc_root,
                           maybe_resolve(itemid, resolve_urls, base_url));
   }
 
-  auto extract_prop_value = [&](xmlNodePtr el) -> jsoncons::json {
+  auto extract_prop_value = [&](lxq::NativeNodePtr el) -> jsoncons::json {
     if (has_attr(el, "itemscope")) {
       return extract_microdata_item(el, doc_root, resolve_urls, base_url,
                                     active, depth + 1);
@@ -345,22 +339,18 @@ jsoncons::json extract_microdata_item(xmlNodePtr item_node, xmlNodePtr doc_root,
     if (tag_equals_ci(el, "time") && has_attr(el, "datetime")) {
       return jsoncons::json(trim_ws(get_attr_str(el, "datetime")));
     }
-    return jsoncons::json(trim_ws(xml_char_to_string(xmlNodeGetContent(el))));
+    return jsoncons::json(trim_ws(lxq::dom::nodeContent(el)));
   };
 
-  auto walk_subtree = [&](xmlNodePtr root, bool include_root) {
-    std::vector<xmlNodePtr> stack;
+  auto walk_subtree = [&](lxq::NativeNodePtr root, bool include_root) {
+    std::vector<lxq::NativeNodePtr> stack;
     if (include_root) {
       stack.push_back(root);
     } else {
-      for (xmlNodePtr c = root->last; c != nullptr; c = c->prev) {
-        if (c->type == XML_ELEMENT_NODE) {
-          stack.push_back(c);
-        }
-      }
+      push_element_children_reverse(root, stack);
     }
     while (!stack.empty()) {
-      xmlNodePtr cur = stack.back();
+      lxq::NativeNodePtr cur = stack.back();
       stack.pop_back();
       if (has_attr(cur, "itemprop")) {
         const std::string itemprop_attr = get_attr_str(cur, "itemprop");
@@ -371,11 +361,7 @@ jsoncons::json extract_microdata_item(xmlNodePtr item_node, xmlNodePtr doc_root,
         }
       }
       if (!has_attr(cur, "itemscope") || cur == root) {
-        for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-          if (c->type == XML_ELEMENT_NODE) {
-            stack.push_back(c);
-          }
-        }
+        push_element_children_reverse(cur, stack);
       }
     }
   };
@@ -384,7 +370,7 @@ jsoncons::json extract_microdata_item(xmlNodePtr item_node, xmlNodePtr doc_root,
 
   const std::string itemref_attr = get_attr_str(item_node, "itemref");
   for (const auto &ref_id : split_ws_tokens(itemref_attr)) {
-    if (xmlNodePtr ref_el = find_element_by_id(doc_root, ref_id)) {
+    if (lxq::NativeNodePtr ref_el = find_element_by_id(doc_root, ref_id)) {
       walk_subtree(ref_el, true);
     }
   }
@@ -393,28 +379,24 @@ jsoncons::json extract_microdata_item(xmlNodePtr item_node, xmlNodePtr doc_root,
   return item;
 }
 
-void collect_top_microdata(xmlNodePtr root, xmlNodePtr doc_root,
+void collect_top_microdata(lxq::NativeNodePtr root, lxq::NativeNodePtr doc_root,
                            bool resolve_urls, std::string_view base_url,
                            jsoncons::json &out) {
   if (!root) {
     return;
   }
-  std::vector<xmlNodePtr> stack{root};
-  absl::flat_hash_set<xmlNodePtr> active;
+  std::vector<lxq::NativeNodePtr> stack{root};
+  absl::flat_hash_set<lxq::NativeNodePtr> active;
   while (!stack.empty()) {
-    xmlNodePtr cur = stack.back();
+    lxq::NativeNodePtr cur = stack.back();
     stack.pop_back();
-    if (cur->type == XML_ELEMENT_NODE && has_attr(cur, "itemscope") &&
+    if (is_element(cur) && has_attr(cur, "itemscope") &&
         !has_attr(cur, "itemprop")) {
       out.push_back(extract_microdata_item(cur, doc_root, resolve_urls,
                                            base_url, active));
       continue;
     }
-    for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-      if (c->type == XML_ELEMENT_NODE) {
-        stack.push_back(c);
-      }
-    }
+    push_element_children_reverse(cur, stack);
   }
 }
 
@@ -432,7 +414,7 @@ jsoncons::json build_srcset_array(std::string_view srcset_raw,
   return arr;
 }
 
-void set_srcset_field(jsoncons::json &obj, xmlNodePtr cur,
+void set_srcset_field(jsoncons::json &obj, lxq::NativeNodePtr cur,
                       std::string_view base_url, bool parse_srcset) {
   std::string srcset = trim_ws(get_attr_str(cur, "srcset"));
   if (srcset.empty()) {
@@ -461,8 +443,8 @@ void collect_pagination_rels(jsoncons::json &pagination,
 
 // ── ReadabilityStep helpers ─────────────────────────────────────────────────
 
-bool is_boilerplate_node(xmlNodePtr n) {
-  if (!n || n->type != XML_ELEMENT_NODE) {
+bool is_boilerplate_node(lxq::NativeNodePtr n) {
+  if (!is_element(n)) {
     return false;
   }
   if (tag_equals_ci(n, "script") || tag_equals_ci(n, "style") ||
@@ -487,7 +469,7 @@ bool is_boilerplate_node(xmlNodePtr n) {
   return false;
 }
 
-bool is_positive_container(xmlNodePtr n) {
+bool is_positive_container(lxq::NativeNodePtr n) {
   if (tag_equals_ci(n, "article") || tag_equals_ci(n, "main")) {
     return true;
   }
@@ -505,68 +487,56 @@ bool is_positive_container(xmlNodePtr n) {
   return false;
 }
 
-size_t link_text_length(xmlNodePtr n) {
+size_t link_text_length(lxq::NativeNodePtr n) {
   size_t len = 0;
-  std::vector<xmlNodePtr> stack{n};
+  std::vector<lxq::NativeNodePtr> stack{n};
   while (!stack.empty()) {
-    xmlNodePtr cur = stack.back();
+    lxq::NativeNodePtr cur = stack.back();
     stack.pop_back();
-    if (cur->type == XML_ELEMENT_NODE && tag_equals_ci(cur, "a")) {
-      len += trim_ws(xml_char_to_string(xmlNodeGetContent(cur))).size();
+    if (is_element(cur) && tag_equals_ci(cur, "a")) {
+      len += trim_ws(lxq::dom::nodeContent(cur)).size();
       continue;
     }
-    for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-      if (c->type == XML_ELEMENT_NODE) {
-        stack.push_back(c);
-      }
-    }
+    push_element_children_reverse(cur, stack);
   }
   return len;
 }
 
-double score_readability_container(xmlNodePtr root, size_t min_text_len) {
+double score_readability_container(lxq::NativeNodePtr root, size_t min_text_len) {
   double score = is_positive_container(root) ? 50.0 : 0.0;
   if (tag_equals_ci(root, "article")) {
     score += 40.0;
   } else if (tag_equals_ci(root, "main")) {
     score += 20.0;
   }
-  std::vector<xmlNodePtr> stack;
-  for (xmlNodePtr c = root->last; c != nullptr; c = c->prev) {
-    if (c->type == XML_ELEMENT_NODE) {
-      stack.push_back(c);
-    }
-  }
+  std::vector<lxq::NativeNodePtr> stack;
+  push_element_children_reverse(root, stack);
   while (!stack.empty()) {
-    xmlNodePtr cur = stack.back();
+    lxq::NativeNodePtr cur = stack.back();
     stack.pop_back();
     if (is_boilerplate_node(cur)) {
       continue;
     }
     if (tag_equals_ci(cur, "p")) {
       const std::string txt =
-          normalizeHtmlText(xml_char_to_string(xmlNodeGetContent(cur)));
+          normalizeHtmlText(lxq::dom::nodeContent(cur));
       if (txt.size() >= min_text_len && link_text_length(cur) * 2 <= txt.size()) {
         score += static_cast<double>(txt.size());
       }
       continue;
     }
-    for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-      if (c->type == XML_ELEMENT_NODE) {
-        stack.push_back(c);
-      }
-    }
+    push_element_children_reverse(cur, stack);
   }
   return score;
 }
 
-int heading_level(xmlNodePtr n) {
-  if (!n || n->type != XML_ELEMENT_NODE || !n->name) {
+int heading_level(lxq::NativeNodePtr n) {
+  if (!is_element(n)) {
     return 0;
   }
-  const char *name = reinterpret_cast<const char *>(n->name);
-  if ((name[0] == 'h' || name[0] == 'H') && name[1] >= '1' && name[1] <= '6' &&
-      name[2] == '\0') {
+  const std::string_view name = lxq::dom::localName(n);
+  if (name.size() == 2 && (name[0] == 'h' || name[0] == 'H') &&
+      name[1] >= '1' && name[1] <= '6') {
     return name[1] - '0';
   }
   return 0;
@@ -586,29 +556,17 @@ size_t count_words(std::string_view s) {
   return count;
 }
 
-std::string serialize_inner_html_clean(xmlNodePtr root) {
+std::string serialize_inner_html_clean(lxq::NativeNodePtr root) {
   if (!root) {
     return {};
   }
   std::string out;
-  std::unique_ptr<xmlBuffer, decltype(&xmlBufferFree)> buf(xmlBufferCreate(),
-                                                           &xmlBufferFree);
-  if (!buf) {
-    return {};
-  }
-  for (xmlNodePtr c = root->children; c != nullptr; c = c->next) {
-    if (c->type == XML_ELEMENT_NODE && is_boilerplate_node(c)) {
+  for (lxq::NativeNodePtr c = lxq::dom::firstChild(root); c != nullptr;
+       c = lxq::dom::nextSibling(c)) {
+    if (is_element(c) && is_boilerplate_node(c)) {
       continue;
     }
-    xmlBufferEmpty(buf.get());
-    if (root->doc) {
-      htmlNodeDump(buf.get(), root->doc, c);
-    } else {
-      xmlNodeDump(buf.get(), nullptr, c, 0, 0);
-    }
-    if (const xmlChar *content = xmlBufferContent(buf.get())) {
-      out.append(reinterpret_cast<const char *>(content));
-    }
+    out.append(lxq::dom::outerHtml(c));
   }
   return trim_ws(out);
 }
@@ -707,24 +665,25 @@ void parse_css_pseudo_rules(std::string_view css,
   }
 }
 
-void collect_style_pseudo_rules(xmlNodePtr root,
+void collect_style_pseudo_rules(lxq::NativeNodePtr root,
                                 std::vector<PseudoRule> &rules) {
   if (!root) {
     return;
   }
   if (tag_equals_ci(root, "style")) {
-    const std::string css = xml_char_to_string(xmlNodeGetContent(root));
+    const std::string css = lxq::dom::nodeContent(root);
     if (!css.empty()) {
       parse_css_pseudo_rules(css, rules);
     }
   }
-  for (xmlNodePtr c = root->children; c != nullptr; c = c->next) {
+  for (lxq::NativeNodePtr c = lxq::dom::firstChild(root); c != nullptr;
+       c = lxq::dom::nextSibling(c)) {
     collect_style_pseudo_rules(c, rules);
   }
 }
 
-bool matches_simple_selector(xmlNodePtr node, const std::string &sel) {
-  if (!node || node->type != XML_ELEMENT_NODE || sel.empty()) {
+bool matches_simple_selector(lxq::NativeNodePtr node, const std::string &sel) {
+  if (!is_element(node) || sel.empty()) {
     return false;
   }
   if (sel[0] == '#') {
@@ -743,7 +702,7 @@ bool matches_simple_selector(xmlNodePtr node, const std::string &sel) {
   return tag_equals_ci(node, sel);
 }
 
-std::string eval_content_expr(xmlNodePtr node, const std::string &expr) {
+std::string eval_content_expr(lxq::NativeNodePtr node, const std::string &expr) {
   std::string out;
   size_t i = 0;
   while (i < expr.size()) {
@@ -793,7 +752,7 @@ struct InlineStyle {
   int order = 0;
 };
 
-InlineStyle parse_inline_style(xmlNodePtr node) {
+InlineStyle parse_inline_style(lxq::NativeNodePtr node) {
   InlineStyle st;
   if (has_attr(node, "hidden")) {
     st.hidden = true;
@@ -847,16 +806,15 @@ InlineStyle parse_inline_style(xmlNodePtr node) {
   return st;
 }
 
-std::string extract_visible_node(xmlNodePtr node,
+std::string extract_visible_node(lxq::NativeNodePtr node,
                                  const std::vector<PseudoRule> &rules) {
   if (!node) {
     return {};
   }
-  if (node->type == XML_TEXT_NODE || node->type == XML_CDATA_SECTION_NODE) {
-    return node->content ? reinterpret_cast<const char *>(node->content)
-                         : std::string{};
+  if (is_text_or_cdata(node)) {
+    return std::string(lxq::dom::textData(node));
   }
-  if (node->type != XML_ELEMENT_NODE || tag_equals_ci(node, "script") ||
+  if (!is_element(node) || tag_equals_ci(node, "script") ||
       tag_equals_ci(node, "style") || tag_equals_ci(node, "noscript") ||
       tag_equals_ci(node, "template")) {
     return {};
@@ -888,15 +846,15 @@ std::string extract_visible_node(xmlNodePtr node,
     };
     std::vector<FlexChild> children;
     size_t idx = 0;
-    for (xmlNodePtr c = node->children; c != nullptr; c = c->next) {
-      if (c->type == XML_ELEMENT_NODE) {
+    for (lxq::NativeNodePtr c = lxq::dom::firstChild(node); c != nullptr;
+         c = lxq::dom::nextSibling(c)) {
+      if (is_element(c)) {
         const InlineStyle cst = parse_inline_style(c);
         if (!cst.hidden) {
           children.push_back(
               FlexChild{cst.order, idx++, extract_visible_node(c, rules)});
         }
-      } else if (c->type == XML_TEXT_NODE ||
-                 c->type == XML_CDATA_SECTION_NODE) {
+      } else if (is_text_or_cdata(c)) {
         std::string t = extract_visible_node(c, rules);
         if (has_non_whitespace(t)) {
           children.push_back(FlexChild{0, idx++, std::move(t)});
@@ -911,7 +869,8 @@ std::string extract_visible_node(xmlNodePtr node,
       body += ch.text;
     }
   } else {
-    for (xmlNodePtr c = node->children; c != nullptr; c = c->next) {
+    for (lxq::NativeNodePtr c = lxq::dom::firstChild(node); c != nullptr;
+         c = lxq::dom::nextSibling(c)) {
       body += extract_visible_node(c, rules);
     }
   }
@@ -936,7 +895,7 @@ void DlStep::apply(Node node, std::vector<std::string> &values,
     return;
   }
 
-  xmlNodePtr dl_raw = node.getRaw();
+  lxq::NativeNodePtr dl_raw = node.getRaw();
   if (!tag_equals_ci(dl_raw, "dl")) {
     auto found = select_css(node, "dl");
     if (found.empty() || !found.front()) {
@@ -994,8 +953,8 @@ void FormsStep::apply(Node node, std::vector<std::string> &values,
     return;
   }
 
-  std::vector<xmlNodePtr> form_nodes;
-  xmlNodePtr raw = node.getRaw();
+  std::vector<lxq::NativeNodePtr> form_nodes;
+  lxq::NativeNodePtr raw = node.getRaw();
   if (tag_equals_ci(raw, "form")) {
     form_nodes.push_back(raw);
   } else {
@@ -1007,7 +966,7 @@ void FormsStep::apply(Node node, std::vector<std::string> &values,
   }
 
   jsoncons::json result = jsoncons::json::array();
-  for (xmlNodePtr form_raw : form_nodes) {
+  for (lxq::NativeNodePtr form_raw : form_nodes) {
     jsoncons::json form_obj = jsoncons::json::object();
     set_if_non_empty(form_obj, "id", get_attr_str(form_raw, "id"));
     set_if_non_empty(form_obj, "name", get_attr_str(form_raw, "name"));
@@ -1043,7 +1002,7 @@ void MicrodataStep::apply(Node node, std::vector<std::string> &values,
     return;
   }
   jsoncons::json result = jsoncons::json::array();
-  xmlNodePtr raw = node.getRaw();
+  lxq::NativeNodePtr raw = node.getRaw();
   collect_top_microdata(raw, doc_root_element(raw), resolve_urls_, base_url_,
                         result);
   if (absl::EqualsIgnoreCase(format_, "spec") ||
@@ -1131,11 +1090,11 @@ void ExtractLinksStep::apply(Node node, std::vector<std::string> &values,
   jsoncons::json pagination = jsoncons::json::object();
   absl::flat_hash_set<std::string> seen_hrefs;
 
-  std::vector<xmlNodePtr> stack{node.getRaw()};
+  std::vector<lxq::NativeNodePtr> stack{node.getRaw()};
   while (!stack.empty()) {
-    xmlNodePtr cur = stack.back();
+    lxq::NativeNodePtr cur = stack.back();
     stack.pop_back();
-    if (cur->type == XML_ELEMENT_NODE) {
+    if (is_element(cur)) {
       if (tag_equals_ci(cur, "a") && has_attr(cur, "href")) {
         const std::string href = trim_ws(get_attr_str(cur, "href"));
         if (!href.empty()) {
@@ -1150,7 +1109,7 @@ void ExtractLinksStep::apply(Node node, std::vector<std::string> &values,
             jsoncons::json obj = jsoncons::json::object();
             obj.insert_or_assign("href", std::move(resolved));
             obj.insert_or_assign(
-                "text", trim_ws(xml_char_to_string(xmlNodeGetContent(cur))));
+                "text", trim_ws(lxq::dom::nodeContent(cur)));
             set_if_non_empty(obj, "rel", rel);
             set_if_non_empty(obj, "title",
                              trim_ws(get_attr_str(cur, "title")));
@@ -1171,11 +1130,7 @@ void ExtractLinksStep::apply(Node node, std::vector<std::string> &values,
         }
       }
     }
-    for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-      if (c->type == XML_ELEMENT_NODE) {
-        stack.push_back(c);
-      }
-    }
+    push_element_children_reverse(cur, stack);
   }
 
   jsoncons::json result = jsoncons::json::object();
@@ -1208,11 +1163,11 @@ void ExtractMediaStep::apply(Node node, std::vector<std::string> &values,
   }
 
   jsoncons::json result = jsoncons::json::array();
-  std::vector<xmlNodePtr> stack{node.getRaw()};
+  std::vector<lxq::NativeNodePtr> stack{node.getRaw()};
   while (!stack.empty()) {
-    xmlNodePtr cur = stack.back();
+    lxq::NativeNodePtr cur = stack.back();
     stack.pop_back();
-    if (cur->type == XML_ELEMENT_NODE) {
+    if (is_element(cur)) {
       if (tag_equals_ci(cur, "img") || tag_equals_ci(cur, "source")) {
         const bool is_img = tag_equals_ci(cur, "img");
         jsoncons::json obj = jsoncons::json::object();
@@ -1250,11 +1205,7 @@ void ExtractMediaStep::apply(Node node, std::vector<std::string> &values,
         result.push_back(std::move(obj));
       }
     }
-    for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-      if (c->type == XML_ELEMENT_NODE) {
-        stack.push_back(c);
-      }
-    }
+    push_element_children_reverse(cur, stack);
   }
 
   store_step_json(key_, std::move(result), opts_, values, dict);
@@ -1269,15 +1220,15 @@ void ReadabilityStep::apply(Node node, std::vector<std::string> &values,
     return;
   }
 
-  xmlNodePtr root = node.getRaw();
-  xmlNodePtr best = root;
+  lxq::NativeNodePtr root = node.getRaw();
+  lxq::NativeNodePtr best = root;
   double best_score = 0.0;
 
-  std::vector<xmlNodePtr> stack{root};
+  std::vector<lxq::NativeNodePtr> stack{root};
   while (!stack.empty()) {
-    xmlNodePtr cur = stack.back();
+    lxq::NativeNodePtr cur = stack.back();
     stack.pop_back();
-    if (cur->type != XML_ELEMENT_NODE || is_boilerplate_node(cur)) {
+    if (!is_element(cur) || is_boilerplate_node(cur)) {
       continue;
     }
     if (tag_equals_ci(cur, "article") || tag_equals_ci(cur, "main") ||
@@ -1288,11 +1239,7 @@ void ReadabilityStep::apply(Node node, std::vector<std::string> &values,
         best = cur;
       }
     }
-    for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-      if (c->type == XML_ELEMENT_NODE) {
-        stack.push_back(c);
-      }
-    }
+    push_element_children_reverse(cur, stack);
   }
 
   std::vector<std::string> blocks;
@@ -1300,16 +1247,16 @@ void ReadabilityStep::apply(Node node, std::vector<std::string> &values,
   std::string excerpt;
   jsoncons::json headings = jsoncons::json::array();
 
-  std::vector<xmlNodePtr> walk{best};
+  std::vector<lxq::NativeNodePtr> walk{best};
   while (!walk.empty()) {
-    xmlNodePtr cur = walk.back();
+    lxq::NativeNodePtr cur = walk.back();
     walk.pop_back();
-    if (cur->type != XML_ELEMENT_NODE || is_boilerplate_node(cur)) {
+    if (!is_element(cur) || is_boilerplate_node(cur)) {
       continue;
     }
     if (const int h_lvl = heading_level(cur); h_lvl > 0) {
       std::string txt =
-          normalizeHtmlText(xml_char_to_string(xmlNodeGetContent(cur)));
+          normalizeHtmlText(lxq::dom::nodeContent(cur));
       if (!txt.empty()) {
         if (h_lvl == 1 && first_h1.empty()) {
           first_h1 = txt;
@@ -1327,7 +1274,7 @@ void ReadabilityStep::apply(Node node, std::vector<std::string> &values,
     if (tag_equals_ci(cur, "p") || tag_equals_ci(cur, "blockquote") ||
         tag_equals_ci(cur, "li") || tag_equals_ci(cur, "pre")) {
       std::string txt =
-          normalizeHtmlText(xml_char_to_string(xmlNodeGetContent(cur)));
+          normalizeHtmlText(lxq::dom::nodeContent(cur));
       if (!txt.empty() &&
           (txt.size() >= min_text_len_ || tag_equals_ci(cur, "p"))) {
         if (excerpt.empty() && tag_equals_ci(cur, "p")) {
@@ -1337,11 +1284,7 @@ void ReadabilityStep::apply(Node node, std::vector<std::string> &values,
       }
       continue;
     }
-    for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-      if (c->type == XML_ELEMENT_NODE) {
-        walk.push_back(c);
-      }
-    }
+    push_element_children_reverse(cur, walk);
   }
 
   std::string title = first_h1;
@@ -1376,8 +1319,8 @@ void VisibleTextStep::apply(Node node, std::vector<std::string> &values,
     return;
   }
   std::vector<PseudoRule> rules;
-  if (node.getRaw()->doc) {
-    collect_style_pseudo_rules(xmlDocGetRootElement(node.getRaw()->doc), rules);
+  if (auto doc = lxq::dom::ownerDoc(node.getRaw())) {
+    collect_style_pseudo_rules(lxq::dom::docRoot(doc), rules);
   }
   values.push_back(extract_visible_node(node.getRaw(), rules));
 }

@@ -55,12 +55,19 @@ jobs:
         variant:
           - name: libxml2-only
             cmake_flags: >-
+              -DLXML2_QUERY_BACKEND=LIBXML2
               -DXSEL_FETCH_LIBXML2=ON
               -DXSEL_USE_XPATH3=ON
               -DLXML2_QUERY_HTML5=OFF
               -DLXML2_QUERY_CSS_RE2=OFF
+          - name: lexbor
+            cmake_flags: >-
+              -DLXML2_QUERY_BACKEND=LEXBOR
+              -DXSEL_USE_XPATH3=ON
+              -DLXML2_QUERY_CSS_RE2=OFF
           - name: full
             cmake_flags: >-
+              -DLXML2_QUERY_BACKEND=LIBXML2
               -DXSEL_FETCH_LIBXML2=ON
               -DXSEL_USE_XPATH3=ON
               -DXSEL_USE_AES=ON

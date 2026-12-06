@@ -14,11 +14,11 @@
 #include <cmath>
 #include <cstdint>
 #include <iomanip>
-#include <libxml/HTMLtree.h>
-#include <libxml/uri.h>
+#ifdef LXQ_BACKEND_LIBXML2
 #include <libxml/xmlversion.h>
 #include <libxml/xpath.h>
 #include <libxml/xpathInternals.h>
+#endif
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -28,12 +28,12 @@ namespace scraper {
 namespace {
 
 using xml_helpers::has_non_whitespace;
+using xml_helpers::is_document_or_element;
+using xml_helpers::is_element;
 using xml_helpers::normalize_header_key;
 using xml_helpers::push_element_children_reverse;
 using xml_helpers::select_css;
 using xml_helpers::tag_equals_ci;
-using xml_helpers::xml_char_to_string;
-using xml_helpers::XmlCharDeleter;
 using xsel::common::trim_ws;
 
 std::string extract_first_attr(const Node &n,
@@ -78,21 +78,21 @@ std::string extract_node_value_opts(const Node &n, QueryAllStep::Type type,
 
 namespace detail {
 
-xmlNodePtr find_first_match(xmlNodePtr root, const Selector &sel) {
+lxq::NativeNodePtr find_first_match(lxq::NativeNodePtr root,
+                                    const Selector &sel) {
   if (!root) {
     return nullptr;
   }
-  std::vector<xmlNodePtr> stack;
+  std::vector<lxq::NativeNodePtr> stack;
   stack.reserve(64);
   stack.push_back(root);
   while (!stack.empty()) {
-    xmlNodePtr cur = stack.back();
+    lxq::NativeNodePtr cur = stack.back();
     stack.pop_back();
     if (sel.matches(cur)) {
       return cur;
     }
-    if (cur->type == XML_ELEMENT_NODE || cur->type == XML_HTML_DOCUMENT_NODE ||
-        cur->type == XML_DOCUMENT_NODE) {
+    if (xml_helpers::is_document_or_element(cur)) {
       push_element_children_reverse(cur, stack);
     }
   }
@@ -266,11 +266,11 @@ void FindFirstStep::apply(Node node, std::vector<std::string> &values,
 
   // Zero-alloc pre-order traversal stopping on the first match yielding a
   // value (or matching attribute for Attribute/AttributeExists).
-  std::vector<xmlNodePtr> stack;
+  std::vector<lxq::NativeNodePtr> stack;
   stack.reserve(64);
   stack.push_back(node.getRaw());
   while (!stack.empty()) {
-    xmlNodePtr cur = stack.back();
+    lxq::NativeNodePtr cur = stack.back();
     stack.pop_back();
     if (selector_->matches(cur)) {
       Node n(cur);
@@ -290,8 +290,7 @@ void FindFirstStep::apply(Node node, std::vector<std::string> &values,
         }
       }
     }
-    if (cur->type == XML_ELEMENT_NODE || cur->type == XML_HTML_DOCUMENT_NODE ||
-        cur->type == XML_DOCUMENT_NODE) {
+    if (is_document_or_element(cur)) {
       push_element_children_reverse(cur, stack);
     }
   }
@@ -350,12 +349,12 @@ void ExtractFieldsStep::apply(Node node, std::vector<std::string> &,
   }
 
   if (!active_tree_fields.empty()) {
-    std::vector<xmlNodePtr> stack;
+    std::vector<lxq::NativeNodePtr> stack;
     stack.reserve(64);
     stack.push_back(node.getRaw());
 
     while (!stack.empty() && !active_tree_fields.empty()) {
-      xmlNodePtr cur = stack.back();
+      lxq::NativeNodePtr cur = stack.back();
       stack.pop_back();
 
       for (size_t pos = 0; pos < active_tree_fields.size();) {
@@ -396,9 +395,7 @@ void ExtractFieldsStep::apply(Node node, std::vector<std::string> &,
         }
       }
 
-      if (cur->type == XML_ELEMENT_NODE ||
-          cur->type == XML_HTML_DOCUMENT_NODE ||
-          cur->type == XML_DOCUMENT_NODE) {
+      if (is_document_or_element(cur)) {
         push_element_children_reverse(cur, stack);
       }
     }
@@ -533,27 +530,8 @@ void HtmlStep::apply(Node node, std::vector<std::string> &values,
   if (!node.valid()) {
     return;
   }
-  xmlNodePtr raw = node.getRaw();
-  std::unique_ptr<xmlBuffer, decltype(&xmlBufferFree)> buf(xmlBufferCreate(),
-                                                           xmlBufferFree);
-  if (!buf) {
-    return;
-  }
-  if (outer_) {
-    htmlNodeDump(buf.get(), raw->doc, raw);
-  } else {
-    for (xmlNodePtr child = raw->children; child != nullptr;
-         child = child->next) {
-      htmlNodeDump(buf.get(), raw->doc, child);
-    }
-  }
-  const xmlChar *content = xmlBufferContent(buf.get());
-  const int len = xmlBufferLength(buf.get());
-  values.emplace_back(
-      (content && len > 0)
-          ? std::string(reinterpret_cast<const char *>(content),
-                        static_cast<size_t>(len))
-          : std::string{});
+  values.push_back(
+      (outer_ ? node.OuterHtml() : node.InnerHtml()).value_or(std::string{}));
 }
 
 void TagNameStep::apply(Node node, std::vector<std::string> &values,
@@ -733,20 +711,21 @@ void DebugPrintStep::apply(Node node, std::vector<std::string> &values,
 
 namespace {
 
+#ifdef LXQ_BACKEND_LIBXML2
 #if LIBXML_VERSION >= 21200
 void silent_xpath_error(void *, const xmlError *) noexcept {}
 #else
 void silent_xpath_error(void *, xmlErrorPtr) noexcept {}
 #endif
+#endif
 
-int parse_colspan(xmlNodePtr cell) {
-  xmlChar *attr = xmlGetProp(cell, reinterpret_cast<const xmlChar *>("colspan"));
-  if (!attr) {
+int parse_colspan(lxq::NativeNodePtr cell) {
+  auto attr = lxq::dom::getAttribute(cell, "colspan");
+  if (!attr || attr->empty()) {
     return 1;
   }
-  std::string s = xml_char_to_string(attr);
   int val = 1;
-  auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), val);
+  auto [ptr, ec] = std::from_chars(attr->data(), attr->data() + attr->size(), val);
   if (ec != std::errc() || val < 1) {
     return 1;
   }
@@ -755,14 +734,15 @@ int parse_colspan(xmlNodePtr cell) {
 
 constexpr int kMaxTableDepth = 64;
 
-void collect_table_rows(xmlNodePtr root,
+void collect_table_rows(lxq::NativeNodePtr root,
                         std::vector<std::vector<std::string>> &rows,
                         bool trim_cells, int depth = 0) {
   if (!root || depth > kMaxTableDepth) {
     return;
   }
-  for (xmlNodePtr cur = root->children; cur; cur = cur->next) {
-    if (cur->type != XML_ELEMENT_NODE) {
+  for (lxq::NativeNodePtr cur = lxq::dom::firstChild(root); cur;
+       cur = lxq::dom::nextSibling(cur)) {
+    if (!is_element(cur)) {
       continue;
     }
     if (tag_equals_ci(cur, "thead") || tag_equals_ci(cur, "tbody") ||
@@ -770,9 +750,10 @@ void collect_table_rows(xmlNodePtr root,
       collect_table_rows(cur, rows, trim_cells, depth + 1);
     } else if (tag_equals_ci(cur, "tr")) {
       std::vector<std::string> row;
-      for (xmlNodePtr cell = cur->children; cell; cell = cell->next) {
+      for (lxq::NativeNodePtr cell = lxq::dom::firstChild(cur); cell;
+           cell = lxq::dom::nextSibling(cell)) {
         if (tag_equals_ci(cell, "th") || tag_equals_ci(cell, "td")) {
-          std::string text = xml_char_to_string(xmlNodeGetContent(cell));
+          std::string text = lxq::dom::nodeContent(cell);
           if (trim_cells) {
             text = trim_ws(text);
           }
@@ -824,6 +805,31 @@ void append_xdm_item(const lxml2::xpath::XdmItem &item,
       "xpath: cannot extract string value from map or function item",
       "FOTY0014");
 }
+
+void eval_xpath3_into(Node node, const lxml2::xpath::XPathExprPtr &compiled,
+                      std::string_view attr_name,
+                      std::vector<std::string> &values, ExecutionContext &ctx) {
+  if (!compiled) {
+    return;
+  }
+  if (!node.valid()) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
+    return;
+  }
+  const size_t before_size = values.size();
+  try {
+    const lxml2::xpath::XdmValue result = node.EvaluateXPath(compiled);
+    for (const auto &item : result.items()) {
+      append_xdm_item(item, attr_name, values);
+    }
+  } catch (...) {
+    ctx.inc(&ExtractionMetrics::xpath_errors);
+    throw;
+  }
+  if (values.size() == before_size) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
+  }
+}
 #endif
 
 } // namespace
@@ -840,6 +846,7 @@ void XPathStep::apply(Node node, std::vector<std::string> &values,
     return;
   }
   ctx.inc(&ExtractionMetrics::xpath_attempts);
+#ifdef LXQ_BACKEND_LIBXML2
   if (!node.valid()) {
     ctx.inc(&ExtractionMetrics::xpath_misses);
     return;
@@ -886,15 +893,13 @@ void XPathStep::apply(Node node, std::vector<std::string> &values,
           continue;
         }
         if (!attr_name_.empty()) {
-          if (n->type == XML_ELEMENT_NODE) {
-            xmlChar *prop = xmlGetProp(
-                n, reinterpret_cast<const xmlChar *>(attr_name_.c_str()));
-            if (prop) {
-              values.push_back(xml_char_to_string(prop));
+          if (is_element(n)) {
+            if (auto prop = lxq::dom::getAttribute(n, attr_name_)) {
+              values.push_back(std::move(*prop));
             }
           }
         } else {
-          values.push_back(xml_char_to_string(xmlNodeGetContent(n)));
+          values.push_back(lxq::dom::nodeContent(n));
         }
       }
     }
@@ -919,6 +924,21 @@ void XPathStep::apply(Node node, std::vector<std::string> &values,
   if (values.size() == before_size) {
     ctx.inc(&ExtractionMetrics::xpath_misses);
   }
+#else
+#ifdef XSEL_USE_XPATH3
+  try {
+    auto compiled = lxml2::xpath::XPathParser::Create(expr_);
+    eval_xpath3_into(node, compiled, attr_name_, values, ctx);
+  } catch (...) {
+    ctx.inc(&ExtractionMetrics::xpath_errors);
+    throw;
+  }
+#else
+  ctx.inc(&ExtractionMetrics::xpath_errors);
+  throw std::runtime_error(
+      "xpath: XPathStep on LEXBOR backend requires XSEL_USE_XPATH3=ON");
+#endif
+#endif
 }
 
 #ifdef XSEL_USE_XPATH3
@@ -941,23 +961,7 @@ void XPath3Step::apply(Node node, std::vector<std::string> &values,
     return;
   }
   ctx.inc(&ExtractionMetrics::xpath_attempts);
-  if (!node.valid()) {
-    ctx.inc(&ExtractionMetrics::xpath_misses);
-    return;
-  }
-  const size_t before_size = values.size();
-  try {
-    const lxml2::xpath::XdmValue result = node.EvaluateXPath(compiled_expr_);
-    for (const auto &item : result.items()) {
-      append_xdm_item(item, attr_name_, values);
-    }
-  } catch (...) {
-    ctx.inc(&ExtractionMetrics::xpath_errors);
-    throw;
-  }
-  if (values.size() == before_size) {
-    ctx.inc(&ExtractionMetrics::xpath_misses);
-  }
+  eval_xpath3_into(node, compiled_expr_, attr_name_, values, ctx);
 }
 #endif
 
@@ -970,7 +974,7 @@ void TableStep::apply(Node node, std::vector<std::string> &values,
     return;
   }
 
-  xmlNodePtr table_raw = node.getRaw();
+  lxq::NativeNodePtr table_raw = node.getRaw();
   if (!tag_equals_ci(table_raw, "table")) {
     auto found = select_css(node, "table");
     if (found.empty() || !found.front()) {

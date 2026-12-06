@@ -32,7 +32,7 @@ TEST_CASE("dom_steps cover Query, QueryAll, Slice, Unique, Default, Set, Count",
   )";
   Document doc;
   doc.parseMemory(html);
-  QueryResult root(doc.getRoot());
+  QueryResult root(doc.getNativeRoot());
   REQUIRE(root[0].has_value());
   Node root_node = *root[0];
 
@@ -197,34 +197,34 @@ TEST_CASE("XPath3Step uses XPath 3.1 features when XSEL_USE_XPATH3 is enabled",
   std::vector<std::string> vals;
   jsoncons::json dict = jsoncons::json::object();
   CHECK_THROWS_AS(
-      scraper::XPath3Step("map { 'k': 'v' }").apply(Node(doc.getRoot()), vals, dict),
+      scraper::XPath3Step("map { 'k': 'v' }").apply(Node(doc.getNativeRoot()), vals, dict),
       lxml2::XPathTypeException);
   CHECK_THROWS_AS(
-      scraper::XPath3Step("function($x) { $x }").apply(Node(doc.getRoot()), vals, dict),
+      scraper::XPath3Step("function($x) { $x }").apply(Node(doc.getNativeRoot()), vals, dict),
       lxml2::XPathTypeException);
 
   // Empty expression and invalid node are safe no-ops.
   vals = {"existing"};
-  scraper::XPath3Step("").apply(Node(doc.getRoot()), vals, dict);
+  scraper::XPath3Step("").apply(Node(doc.getNativeRoot()), vals, dict);
   CHECK(vals == std::vector<std::string>{"existing"});
   scraper::XPath3Step(".//li").apply(Node(nullptr), vals, dict);
   CHECK(vals == std::vector<std::string>{"existing"});
 
   // Empty match appends nothing and preserves existing values.
-  scraper::XPath3Step(".//nonexistent").apply(Node(doc.getRoot()), vals, dict);
+  scraper::XPath3Step(".//nonexistent").apply(Node(doc.getNativeRoot()), vals, dict);
   CHECK(vals == std::vector<std::string>{"existing"});
 
   // Non-element nodes and missing attributes are skipped when attr is set.
   vals.clear();
   scraper::XPath3Step(".//li/text()", "data-id")
-      .apply(Node(doc.getRoot()), vals, dict);
+      .apply(Node(doc.getNativeRoot()), vals, dict);
   CHECK(vals.empty());
 
   Document partial_doc;
   REQUIRE(partial_doc.parseMemory(
       "<ul><li data-id='10'>A</li><li>B</li><li data-id=''>C</li></ul>"));
   scraper::XPath3Step(".//li", "data-id")
-      .apply(Node(partial_doc.getRoot()), vals, dict);
+      .apply(Node(partial_doc.getNativeRoot()), vals, dict);
   CHECK(vals == std::vector<std::string>{"10", ""});
 }
 #endif
@@ -336,4 +336,29 @@ TEST_CASE("DOM selection edge cases: squish defaults, attribute fallback, exists
     CHECK(r2["price"].as<double>() == Catch::Approx(19.5));
     CHECK(r2["has_span"].as<bool>() == true);
   }
+}
+
+TEST_CASE("XPathStep and lxq::NodeType work across DOM backends") {
+  Document doc;
+  REQUIRE(doc.parseMemory(
+      R"(<html><body><div class="card"><a href="/a">Alpha</a><span>Beta</span></div></body></html>)"));
+  auto root = doc.root();
+  REQUIRE(root.has_value());
+  CHECK(root->GetNodeType() == lxq::NodeType::Element);
+
+  auto link = root->FindFirst("a");
+  REQUIRE(link.has_value());
+  CHECK(link->GetNodeType() == lxq::NodeType::Element);
+  auto text = link->FirstChild();
+  REQUIRE(text.has_value());
+  CHECK(text->GetNodeType() == lxq::NodeType::Text);
+
+  jsoncons::json dict = jsoncons::json::object();
+  std::vector<std::string> vals;
+  scraper::XPathStep("//a").apply(*root, vals, dict);
+  CHECK(vals == std::vector<std::string>{"Alpha"});
+
+  vals.clear();
+  scraper::XPathStep("//a", "href").apply(*root, vals, dict);
+  CHECK(vals == std::vector<std::string>{"/a"});
 }

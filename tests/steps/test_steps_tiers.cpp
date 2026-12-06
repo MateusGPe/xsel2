@@ -346,7 +346,13 @@ TEST_CASE("Tier 2 steps: xpath, table, extract_meta, parse_date, unicode, fuzzy"
     const auto adv_res = adv_sb.scrape_from_string(adv_form_html);
     REQUIRE(adv_res["adv"].size() == 1);
     CHECK(adv_res["adv"][0]["method"].as<std::string>() == "GET");
+#ifdef LXQ_BACKEND_LIBXML2
     REQUIRE(adv_res["adv"][0]["fields"].size() == 2);
+#else
+    // HTML5 tree builder (lexbor) ignores nested <form> start tags, so the
+    // inner <input> becomes a field of #outer.
+    REQUIRE(adv_res["adv"][0]["fields"].size() == 3);
+#endif
     CHECK(adv_res["adv"][0]["fields"][0]["multiple"].as<bool>() == true);
     REQUIRE(adv_res["adv"][0]["fields"][0]["value"].is_array());
     CHECK(adv_res["adv"][0]["fields"][0]["value"].size() == 2);
@@ -601,6 +607,7 @@ TEST_CASE("Hardening: SortValuesStep NaN/prefix, StripQuery UAF, XPath namespace
   scraper::StripQueryStep({"b"}).apply(dummy_node(), urls, dict);
   CHECK(urls == std::vector<std::string>{"https://example.com/search?b=2"});
 
+#ifdef LXQ_BACKEND_LIBXML2
   // 3. XPathStep with XML_NAMESPACE_DECL nodes must not crash or trigger type confusion
   Document ns_doc;
   ns_doc.parseXmlMemory(R"(<root xmlns:ns="https://example.com/ns"><ns:item x="1">hi</ns:item></root>)");
@@ -612,6 +619,7 @@ TEST_CASE("Hardening: SortValuesStep NaN/prefix, StripQuery UAF, XPath namespace
   std::vector<std::string> ns_attr_vals;
   scraper::XPathStep("//namespace::*", "x").apply(*ns_root[0], ns_attr_vals, dict);
   CHECK(ns_attr_vals.empty());
+#endif
 
   // 4. UnescapeStep handles \b and \f
   std::vector<std::string> esc_vals = {R"(a\bb\fc)"};

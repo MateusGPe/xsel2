@@ -1,32 +1,18 @@
 #include "common/string_utils.hpp"
+#include "common/uri_utils.hpp"
 #include "scraper/steps/url_steps.hpp"
-#include "scraper/steps/xml_helpers.hpp"
 #include <absl/container/flat_hash_map.h>
 #include <absl/strings/ascii.h>
 #include <absl/strings/match.h>
 #include <absl/strings/str_join.h>
 #include <absl/strings/str_split.h>
 #include <array>
-#include <libxml/uri.h>
-#include <libxml/xmlmemory.h>
 #include <limits>
-#include <memory>
 #include <stdexcept>
 
 namespace scraper {
 
 namespace {
-
-struct XmlUriDeleter {
-  void operator()(xmlURI *p) const noexcept {
-    if (p) {
-      xmlFreeURI(p);
-    }
-  }
-};
-
-using XmlStringPtr = std::unique_ptr<xmlChar, xml_helpers::XmlCharDeleter>;
-using XmlUriPtr = std::unique_ptr<xmlURI, XmlUriDeleter>;
 
 std::string decode_uri_component(std::string_view encoded) {
   if (encoded.empty()) {
@@ -38,23 +24,18 @@ std::string decode_uri_component(std::string_view encoded) {
   return xsel::common::percent_decode(encoded, true);
 }
 
-// Extracts raw query string tolerating unencoded '[' / ']' that libxml2's
-// RFC 3986 xmlParseURI rejects.
-std::string_view extract_raw_query(std::string_view url, XmlUriPtr &uri_holder) {
-  uri_holder.reset(xmlParseURI(std::string(url).c_str()));
-  if (uri_holder) {
-    const char *raw_q =
-        uri_holder->query_raw ? uri_holder->query_raw : uri_holder->query;
-    return raw_q ? std::string_view(raw_q) : std::string_view{};
+std::string extract_raw_query(std::string_view url) {
+  if (auto uri = xsel::common::parse_uri(url)) {
+    return std::move(uri->query);
   }
   const size_t q = url.find('?');
   if (q == std::string_view::npos) {
     return {};
   }
   const size_t hash = url.find('#', q + 1);
-  return (hash == std::string_view::npos)
-             ? url.substr(q + 1)
-             : url.substr(q + 1, hash - (q + 1));
+  return std::string((hash == std::string_view::npos)
+                         ? url.substr(q + 1)
+                         : url.substr(q + 1, hash - (q + 1)));
 }
 
 bool glob_match(std::string_view pattern, std::string_view text) {
@@ -111,59 +92,24 @@ struct ParsedOrigin {
 
 ParsedOrigin parse_url_origin(std::string_view url) {
   ParsedOrigin out;
-  XmlUriPtr uri(xmlParseURI(std::string(url).c_str()));
-  if (uri && uri->scheme && uri->server) {
-    out.scheme = absl::AsciiStrToLower(uri->scheme);
-    out.host = absl::AsciiStrToLower(uri->server);
-    out.port = uri->port > 0 ? uri->port : 0;
-    out.valid = true;
+  auto uri = xsel::common::parse_uri(url);
+  if (!uri) {
     return out;
   }
-  // Fallback for URLs with unencoded '['/']' in query
-  const size_t scheme_sep = url.find("://");
-  if (scheme_sep != std::string_view::npos && scheme_sep > 0) {
-    out.scheme = absl::AsciiStrToLower(url.substr(0, scheme_sep));
-    const size_t auth_start = scheme_sep + 3;
-    const size_t auth_end = url.find_first_of("/?#", auth_start);
-    std::string_view auth =
-        (auth_end == std::string_view::npos)
-            ? url.substr(auth_start)
-            : url.substr(auth_start, auth_end - auth_start);
-    if (const size_t at = auth.rfind('@'); at != std::string_view::npos) {
-      auth = auth.substr(at + 1);
-    }
-    if (!auth.empty() && auth.front() == '[') {
-      const size_t rb = auth.find(']');
-      if (rb != std::string_view::npos) {
-        out.host = absl::AsciiStrToLower(auth.substr(0, rb + 1));
-        if (rb + 2 <= auth.size() && auth[rb + 1] == ':') {
-          int p = 0;
-          for (char c : auth.substr(rb + 2)) {
-            if (c >= '0' && c <= '9') {
-              p = p * 10 + (c - '0');
-            }
-          }
-          out.port = p;
-        }
-        out.valid = true;
-      }
-    } else if (!auth.empty()) {
-      const size_t colon = auth.find(':');
-      out.host = absl::AsciiStrToLower(
-          colon == std::string_view::npos ? auth : auth.substr(0, colon));
-      if (colon != std::string_view::npos) {
+  if (!uri->scheme.empty()) {
+    out.scheme = absl::AsciiStrToLower(uri->scheme);
+    if (!uri->host.empty()) {
+      out.host = absl::AsciiStrToLower(uri->host);
+      if (!uri->port.empty()) {
         int p = 0;
-        for (char c : auth.substr(colon + 1)) {
+        for (char c : uri->port) {
           if (c >= '0' && c <= '9') {
             p = p * 10 + (c - '0');
           }
         }
         out.port = p;
       }
-      out.valid = !out.host.empty();
     }
-  } else if (uri && uri->scheme) {
-    out.scheme = absl::AsciiStrToLower(uri->scheme);
     out.valid = true;
   }
   return out;
@@ -180,11 +126,7 @@ void ResolveUrlStep::apply(Node, std::vector<std::string> &values,
     if (v.empty()) {
       continue;
     }
-    XmlStringPtr resolved(
-        xmlBuildURI(BAD_CAST v.c_str(), BAD_CAST base_url_.c_str()));
-    if (resolved) {
-      v = reinterpret_cast<const char *>(resolved.get());
-    }
+    v = xsel::common::resolve_uri(v, base_url_);
   }
 }
 
@@ -209,29 +151,29 @@ UrlPartStep::UrlPartStep(std::string_view part) {
 void UrlPartStep::apply(Node, std::vector<std::string> &values,
                         jsoncons::json &) {
   for (auto &v : values) {
-    XmlUriPtr uri(xmlParseURI(v.c_str()));
+    auto uri = xsel::common::parse_uri(v);
     if (!uri) {
       v.clear();
       continue;
     }
     switch (part_) {
     case Part::Scheme:
-      v = uri->scheme ? uri->scheme : "";
+      v = std::move(uri->scheme);
       break;
     case Part::Host:
-      v = uri->server ? uri->server : "";
+      v = std::move(uri->host);
       break;
     case Part::Port:
-      v = uri->port > 0 ? std::to_string(uri->port) : "";
+      v = std::move(uri->port);
       break;
     case Part::Path:
-      v = uri->path ? uri->path : "";
+      v = std::move(uri->path);
       break;
     case Part::Query:
-      v = uri->query_raw ? uri->query_raw : (uri->query ? uri->query : "");
+      v = std::move(uri->query);
       break;
     case Part::Fragment:
-      v = uri->fragment ? uri->fragment : "";
+      v = std::move(uri->fragment);
       break;
     }
   }
@@ -240,8 +182,7 @@ void UrlPartStep::apply(Node, std::vector<std::string> &values,
 void QueryParamStep::apply(Node, std::vector<std::string> &values,
                            jsoncons::json &) {
   for (auto &v : values) {
-    XmlUriPtr uri;
-    const std::string_view raw_q = extract_raw_query(v, uri);
+    const std::string raw_q = extract_raw_query(v);
     if (raw_q.empty()) {
       v = default_val_;
       continue;
@@ -276,8 +217,7 @@ void QueryParamsStep::apply(Node, std::vector<std::string> &values,
     if (v.empty()) {
       continue;
     }
-    XmlUriPtr uri;
-    const std::string_view raw_q = extract_raw_query(v, uri);
+    const std::string raw_q = extract_raw_query(v);
     absl::flat_hash_map<std::string, std::string> parsed;
     if (!raw_q.empty()) {
       for (std::string_view pair :
@@ -348,49 +288,16 @@ void StripQueryStep::apply(Node, std::vector<std::string> &values,
       return kept.empty() ? std::string{} : absl::StrJoin(kept, "&");
     };
 
-    XmlUriPtr uri(xmlParseURI(v.c_str()));
+    auto uri = xsel::common::parse_uri(v);
     if (!uri) {
-      const size_t q_pos = v.find('?');
-      if (q_pos == std::string::npos) {
-        continue;
-      }
-      const size_t hash_pos = v.find('#', q_pos + 1);
-      const std::string_view raw_q =
-          (hash_pos == std::string::npos)
-              ? std::string_view(v).substr(q_pos + 1)
-              : std::string_view(v).substr(q_pos + 1, hash_pos - (q_pos + 1));
-      const std::string joined = filter_query(raw_q);
-      std::string out = v.substr(0, q_pos);
-      if (!joined.empty()) {
-        out.push_back('?');
-        out.append(joined);
-      }
-      if (hash_pos != std::string::npos) {
-        out.append(v, hash_pos, std::string::npos);
-      }
-      v = std::move(out);
       continue;
     }
 
-    const char *raw_q = uri->query_raw ? uri->query_raw : uri->query;
-    const std::string joined = raw_q ? filter_query(raw_q) : std::string{};
-    if (uri->query) {
-      xmlFree(uri->query);
-      uri->query = nullptr;
-    }
-    if (uri->query_raw) {
-      xmlFree(uri->query_raw);
-      uri->query_raw = nullptr;
-    }
-    if (!joined.empty()) {
-      uri->query_raw =
-          reinterpret_cast<char *>(xmlCharStrdup(joined.c_str()));
-    }
-
-    XmlStringPtr saved(xmlSaveUri(uri.get()));
-    if (saved) {
-      v = reinterpret_cast<const char *>(saved.get());
-    }
+    const std::string joined =
+        uri->query.empty() ? std::string{} : filter_query(uri->query);
+    uri->query = joined;
+    uri->has_query = !joined.empty();
+    v = xsel::common::save_uri(*uri);
   }
 }
 

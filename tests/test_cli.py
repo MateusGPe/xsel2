@@ -370,7 +370,15 @@ def test_batch_mixed_corrupt_and_valid_files_threaded(tmp_path):
     empty = tmp_path / "empty.html"
     empty.write_bytes(b"")
     files = [str(good), str(binary), str(empty), str(good)]
-    res = run_cli(["-s", "h1", "--batch", *files, "-j", "3", "--json-array", "-c"])
+    res = subprocess.run(
+        [str(XSEL_BIN), "-s", "h1", "--batch", *files, "-j", "3", "--json-array", "-c"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+        check=False,
+    )
     assert res.returncode == 0, res.stderr
     arr = json.loads(res.stdout)
     assert [item["file"] for item in arr] == files

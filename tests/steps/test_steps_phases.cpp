@@ -116,7 +116,7 @@ TEST_CASE("Phase 1 steps: MapValues, QueryParams, Save/Restore, Tee, CoalesceKey
         </div>
       </body></html>
     )");
-    Node root(doc.getRoot());
+    Node root(doc.getNativeRoot());
 
     std::vector<std::string> vals;
     jsoncons::json dict = jsoncons::json::object();
@@ -404,7 +404,7 @@ TEST_CASE("Phase 3 steps: regex_find_all, regex_groups, compact numbers, parse_d
     jsoncons::json mdict = jsoncons::json::object();
     std::vector<std::string> empty;
     scraper::ExtractMetaStep("ld", true, {}, true)
-        .apply(Node(doc.getRoot()), empty, mdict);
+        .apply(Node(doc.getNativeRoot()), empty, mdict);
     CHECK(mdict["ld"]["json_ld_by_type"]["VideoObject"]["name"]
               .as<std::string>() == "Clip 1");
     CHECK(mdict["ld"]["json_ld_by_type"]["BreadcrumbList"].is_object());

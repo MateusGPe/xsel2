@@ -29,7 +29,7 @@ std::vector<std::string> split_ws(std::string_view s) {
   return out;
 }
 
-bool has_class_token_exact(xmlNodePtr el, std::string_view token) {
+bool has_class_token_exact(lxq::NativeNodePtr el, std::string_view token) {
   const std::string cls_attr = get_attr_str(el, "class");
   for (std::string_view cls : split_ws_tokens(cls_attr)) {
     if (cls == token) {
@@ -220,11 +220,11 @@ void CoinsStep::apply(Node node, std::vector<std::string> &values,
   }
 
   jsoncons::json result = jsoncons::json::array();
-  std::vector<xmlNodePtr> stack{node.getRaw()};
+  std::vector<lxq::NativeNodePtr> stack{node.getRaw()};
   while (!stack.empty()) {
-    xmlNodePtr cur = stack.back();
+    lxq::NativeNodePtr cur = stack.back();
     stack.pop_back();
-    if (cur->type == XML_ELEMENT_NODE && tag_equals_ci(cur, "span") &&
+    if (is_element(cur) && tag_equals_ci(cur, "span") &&
         has_class_token_exact(cur, "Z3988") && has_attr(cur, "title")) {
       std::string title = trim_ws(get_attr_str(cur, "title"));
       if (!title.empty()) {
@@ -236,11 +236,7 @@ void CoinsStep::apply(Node node, std::vector<std::string> &values,
         }
       }
     }
-    for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-      if (c->type == XML_ELEMENT_NODE) {
-        stack.push_back(c);
-      }
-    }
+    push_element_children_reverse(cur, stack);
   }
 
   store_step_json(key_, std::move(result), opts_, values, dict);
@@ -254,25 +250,11 @@ bool is_mf2_prefix(std::string_view cls, std::string_view prefix) {
   return cls.size() > prefix.size() && absl::StartsWith(cls, prefix);
 }
 
-std::string serialize_inner_html(xmlNodePtr el) {
+std::string serialize_inner_html(lxq::NativeNodePtr el) {
   if (!el) {
     return {};
   }
-  std::string out;
-  std::unique_ptr<xmlBuffer, decltype(&xmlBufferFree)> buf(xmlBufferCreate(),
-                                                           &xmlBufferFree);
-  if (!buf) {
-    return {};
-  }
-  for (xmlNodePtr c = el->children; c != nullptr; c = c->next) {
-    xmlBufferEmpty(buf.get());
-    int len = xmlNodeDump(buf.get(), el->doc, c, 0, 0);
-    if (len > 0 && xmlBufferContent(buf.get())) {
-      out.append(reinterpret_cast<const char *>(xmlBufferContent(buf.get())),
-                 static_cast<size_t>(len));
-    }
-  }
-  return trim_ws(out);
+  return trim_ws(lxq::dom::innerHtml(el));
 }
 
 std::string normalize_ws_text(std::string_view s) {
@@ -296,17 +278,13 @@ std::string normalize_ws_text(std::string_view s) {
   return out;
 }
 
-std::optional<std::string> extract_value_class_pattern(xmlNodePtr el) {
+std::optional<std::string> extract_value_class_pattern(lxq::NativeNodePtr el) {
   std::string acc;
   bool found = false;
-  std::vector<xmlNodePtr> stack;
-  for (xmlNodePtr c = el->last; c != nullptr; c = c->prev) {
-    if (c->type == XML_ELEMENT_NODE) {
-      stack.push_back(c);
-    }
-  }
+  std::vector<lxq::NativeNodePtr> stack;
+  push_element_children_reverse(el, stack);
   while (!stack.empty()) {
-    xmlNodePtr cur = stack.back();
+    lxq::NativeNodePtr cur = stack.back();
     stack.pop_back();
     auto classes = split_ws(get_attr_str(cur, "class"));
     bool is_val_title = false;
@@ -333,16 +311,12 @@ std::optional<std::string> extract_value_class_pattern(xmlNodePtr el) {
       } else if (tag_equals_ci(cur, "time") && has_attr(cur, "datetime")) {
         acc += trim_ws(get_attr_str(cur, "datetime"));
       } else {
-        acc += trim_ws(xml_char_to_string(xmlNodeGetContent(cur)));
+        acc += trim_ws(lxq::dom::nodeContent(cur));
       }
       found = true;
       continue;
     }
-    for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-      if (c->type == XML_ELEMENT_NODE) {
-        stack.push_back(c);
-      }
-    }
+    push_element_children_reverse(cur, stack);
   }
   if (!found) {
     return std::nullopt;
@@ -350,7 +324,7 @@ std::optional<std::string> extract_value_class_pattern(xmlNodePtr el) {
   return acc;
 }
 
-std::string extract_mf2_p_value(xmlNodePtr el) {
+std::string extract_mf2_p_value(lxq::NativeNodePtr el) {
   if (auto vcp = extract_value_class_pattern(el)) {
     return *vcp;
   }
@@ -366,10 +340,10 @@ std::string extract_mf2_p_value(xmlNodePtr el) {
       has_attr(el, "alt")) {
     return trim_ws(get_attr_str(el, "alt"));
   }
-  return normalize_ws_text(xml_char_to_string(xmlNodeGetContent(el)));
+  return normalize_ws_text(lxq::dom::nodeContent(el));
 }
 
-std::string extract_mf2_u_value(xmlNodePtr el, std::string_view base_url) {
+std::string extract_mf2_u_value(lxq::NativeNodePtr el, std::string_view base_url) {
   std::string raw;
   if ((tag_equals_ci(el, "a") || tag_equals_ci(el, "area") ||
        tag_equals_ci(el, "link")) &&
@@ -391,7 +365,7 @@ std::string extract_mf2_u_value(xmlNodePtr el, std::string_view base_url) {
              has_attr(el, "value")) {
     raw = trim_ws(get_attr_str(el, "value"));
   } else {
-    raw = normalize_ws_text(xml_char_to_string(xmlNodeGetContent(el)));
+    raw = normalize_ws_text(lxq::dom::nodeContent(el));
   }
   if (raw.empty()) {
     return {};
@@ -399,7 +373,7 @@ std::string extract_mf2_u_value(xmlNodePtr el, std::string_view base_url) {
   return resolve_url_against(raw, base_url);
 }
 
-std::string extract_mf2_dt_value(xmlNodePtr el) {
+std::string extract_mf2_dt_value(lxq::NativeNodePtr el) {
   if (auto vcp = extract_value_class_pattern(el)) {
     return *vcp;
   }
@@ -415,7 +389,7 @@ std::string extract_mf2_dt_value(xmlNodePtr el) {
       has_attr(el, "value")) {
     return trim_ws(get_attr_str(el, "value"));
   }
-  return normalize_ws_text(xml_char_to_string(xmlNodeGetContent(el)));
+  return normalize_ws_text(lxq::dom::nodeContent(el));
 }
 
 void add_mf2_prop(jsoncons::json &props, std::string_view name,
@@ -429,7 +403,7 @@ void add_mf2_prop(jsoncons::json &props, std::string_view name,
   }
 }
 
-jsoncons::json parse_mf2_item(xmlNodePtr root,
+jsoncons::json parse_mf2_item(lxq::NativeNodePtr root,
                               const std::vector<std::string> &root_types,
                               std::string_view base_url, int depth) {
   jsoncons::json item = jsoncons::json::object();
@@ -443,9 +417,10 @@ jsoncons::json parse_mf2_item(xmlNodePtr root,
   jsoncons::json children = jsoncons::json::array();
 
   if (depth < kMaxMf2Depth) {
-    auto walk = [&](auto &self, xmlNodePtr el) -> void {
-      for (xmlNodePtr c = el->children; c != nullptr; c = c->next) {
-        if (c->type != XML_ELEMENT_NODE) {
+    auto walk = [&](auto &self, lxq::NativeNodePtr el) -> void {
+      for (lxq::NativeNodePtr c = lxq::dom::firstChild(el); c != nullptr;
+           c = lxq::dom::nextSibling(c)) {
+        if (!is_element(c)) {
           continue;
         }
         auto classes = split_ws(get_attr_str(c, "class"));
@@ -494,7 +469,7 @@ jsoncons::json parse_mf2_item(xmlNodePtr root,
             eobj.insert_or_assign("html", serialize_inner_html(c));
             eobj.insert_or_assign(
                 "value",
-                normalize_ws_text(xml_char_to_string(xmlNodeGetContent(c))));
+                normalize_ws_text(lxq::dom::nodeContent(c)));
             add_mf2_prop(props, pname, std::move(eobj));
           }
         }
@@ -571,7 +546,7 @@ void MicroformatsStep::apply(Node node, std::vector<std::string> &values,
   jsoncons::json rels = jsoncons::json::object();
   jsoncons::json rel_urls = jsoncons::json::object();
 
-  auto collect_rels = [&](xmlNodePtr el) {
+  auto collect_rels = [&](lxq::NativeNodePtr el) {
     if (!(tag_equals_ci(el, "a") || tag_equals_ci(el, "link") ||
           tag_equals_ci(el, "area")) ||
         !has_attr(el, "rel") || !has_attr(el, "href")) {
@@ -630,8 +605,8 @@ void MicroformatsStep::apply(Node node, std::vector<std::string> &values,
     rel_urls.insert_or_assign(resolved, std::move(url_info));
   };
 
-  auto walk_top = [&](auto &self, xmlNodePtr el) -> void {
-    if (!el || el->type != XML_ELEMENT_NODE) {
+  auto walk_top = [&](auto &self, lxq::NativeNodePtr el) -> void {
+    if (!is_element(el)) {
       return;
     }
     collect_rels(el);
@@ -645,23 +620,20 @@ void MicroformatsStep::apply(Node node, std::vector<std::string> &values,
     if (!h_types.empty()) {
       items.push_back(parse_mf2_item(el, h_types, base_url_, 0));
       // Still collect rels inside this item's subtree.
-      std::vector<xmlNodePtr> stack{el};
+      std::vector<lxq::NativeNodePtr> stack{el};
       while (!stack.empty()) {
-        xmlNodePtr cur = stack.back();
+        lxq::NativeNodePtr cur = stack.back();
         stack.pop_back();
         if (cur != el) {
           collect_rels(cur);
         }
-        for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-          if (c->type == XML_ELEMENT_NODE) {
-            stack.push_back(c);
-          }
-        }
+        push_element_children_reverse(cur, stack);
       }
       return;
     }
-    for (xmlNodePtr c = el->children; c != nullptr; c = c->next) {
-      if (c->type == XML_ELEMENT_NODE) {
+    for (lxq::NativeNodePtr c = lxq::dom::firstChild(el); c != nullptr;
+         c = lxq::dom::nextSibling(c)) {
+      if (is_element(c)) {
         self(self, c);
       }
     }
@@ -827,10 +799,10 @@ void RdfaStep::apply(Node node, std::vector<std::string> &values,
   jsoncons::json items = jsoncons::json::array();
   int blank_counter = 0;
 
-  auto walk_rdfa = [&](auto &self, xmlNodePtr el, std::string_view parent_vocab,
+  auto walk_rdfa = [&](auto &self, lxq::NativeNodePtr el, std::string_view parent_vocab,
                        const PrefixMap &parent_prefixes,
                        jsoncons::json *current_subj, int depth) -> void {
-    if (!el || el->type != XML_ELEMENT_NODE || depth > kMaxMf2Depth) {
+    if (!is_element(el) || depth > kMaxMf2Depth) {
       return;
     }
 
@@ -855,7 +827,7 @@ void RdfaStep::apply(Node node, std::vector<std::string> &values,
     bool has_rel = has_attr(el, "rel");
     bool has_rev = has_attr(el, "rev");
 
-    auto extract_literal_val = [&](xmlNodePtr target) -> jsoncons::json {
+    auto extract_literal_val = [&](lxq::NativeNodePtr target) -> jsoncons::json {
       std::string raw;
       if (has_attr(target, "content")) {
         raw = trim_ws(get_attr_str(target, "content"));
@@ -876,7 +848,7 @@ void RdfaStep::apply(Node node, std::vector<std::string> &values,
         raw = maybe_resolve_rdfa(trim_ws(get_attr_str(target, "resource")),
                                  resolve_urls_, base_url_);
       } else {
-        raw = normalize_ws_text(xml_char_to_string(xmlNodeGetContent(target)));
+        raw = normalize_ws_text(lxq::dom::nodeContent(target));
       }
 
       if (has_attr(target, "datatype")) {
@@ -919,8 +891,9 @@ void RdfaStep::apply(Node node, std::vector<std::string> &values,
         }
       }
 
-      for (xmlNodePtr c = el->children; c != nullptr; c = c->next) {
-        if (c->type == XML_ELEMENT_NODE) {
+      for (lxq::NativeNodePtr c = lxq::dom::firstChild(el); c != nullptr;
+           c = lxq::dom::nextSibling(c)) {
+        if (is_element(c)) {
           self(self, c, vocab, prefixes, &new_node, depth + 1);
         }
       }
@@ -974,8 +947,9 @@ void RdfaStep::apply(Node node, std::vector<std::string> &values,
       }
     }
 
-    for (xmlNodePtr c = el->children; c != nullptr; c = c->next) {
-      if (c->type == XML_ELEMENT_NODE) {
+    for (lxq::NativeNodePtr c = lxq::dom::firstChild(el); c != nullptr;
+         c = lxq::dom::nextSibling(c)) {
+      if (is_element(c)) {
         self(self, c, vocab, prefixes, current_subj, depth + 1);
       }
     }
@@ -1159,17 +1133,17 @@ void classify_link_into_obj(jsoncons::json &links_obj,
 
 } // namespace
 
-jsoncons::json build_link_discovery(xmlNodePtr root,
+jsoncons::json build_link_discovery(lxq::NativeNodePtr root,
                                     std::string_view base_url) {
   jsoncons::json rels = jsoncons::json::object();
   jsoncons::json rel_urls = jsoncons::json::object();
   jsoncons::json discovery = jsoncons::json::object();
 
-  std::vector<xmlNodePtr> stack{root};
+  std::vector<lxq::NativeNodePtr> stack{root};
   while (!stack.empty()) {
-    xmlNodePtr cur = stack.back();
+    lxq::NativeNodePtr cur = stack.back();
     stack.pop_back();
-    if (cur->type == XML_ELEMENT_NODE &&
+    if (is_element(cur) &&
         (tag_equals_ci(cur, "link") || tag_equals_ci(cur, "a")) &&
         has_attr(cur, "rel") && has_attr(cur, "href")) {
       std::string href = trim_ws(get_attr_str(cur, "href"));
@@ -1227,11 +1201,7 @@ jsoncons::json build_link_discovery(xmlNodePtr root,
         }
       }
     }
-    for (xmlNodePtr c = cur->last; c != nullptr; c = c->prev) {
-      if (c->type == XML_ELEMENT_NODE) {
-        stack.push_back(c);
-      }
-    }
+    push_element_children_reverse(cur, stack);
   }
 
   jsoncons::json out = jsoncons::json::object();

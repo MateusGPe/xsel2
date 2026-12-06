@@ -18,7 +18,8 @@
 namespace scraper {
 
 namespace detail {
-[[nodiscard]] xmlNodePtr find_first_match(xmlNodePtr root, const Selector &sel);
+[[nodiscard]] lxq::NativeNodePtr find_first_match(lxq::NativeNodePtr root,
+                                                const Selector &sel);
 } // namespace detail
 
 namespace detail {

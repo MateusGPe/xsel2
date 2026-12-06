@@ -26,6 +26,12 @@ endif()
 
 # ── Dependencies ─────────────────────────────────────────────────────────────
 option(XSEL_BUILD_WASM "Build xsel2 WebAssembly module" OFF)
+set(LXML2_QUERY_BACKEND "LIBXML2" CACHE STRING "DOM parser backend for lxml2-query: LIBXML2 or LEXBOR")
+set_property(CACHE LXML2_QUERY_BACKEND PROPERTY STRINGS LIBXML2 LEXBOR)
+string(TOUPPER "${LXML2_QUERY_BACKEND}" LXML2_QUERY_BACKEND)
+if(NOT LXML2_QUERY_BACKEND STREQUAL "LIBXML2" AND NOT LXML2_QUERY_BACKEND STREQUAL "LEXBOR")
+  message(FATAL_ERROR "Invalid LXML2_QUERY_BACKEND='${LXML2_QUERY_BACKEND}'. Expected LIBXML2 or LEXBOR.")
+endif()
 option(XSEL_USE_XPATH3 "Enable XPath3Step using lxml2-query XPath 3.1 engine" ON)
 option(XSEL_USE_AES "Enable decrypt_aes128 step using header-only AES-128-CBC" ON)
 option(XSEL_USE_PHONE "Enable format_phone and extract_phones steps" ON)
@@ -57,8 +63,10 @@ endif()
 
 if(EMSCRIPTEN)
   set(XSEL_BUILD_WASM ON)
-  set(XSEL_FETCH_LIBXML2 "ON" CACHE STRING
-    "Whether to fetch libxml2 from source: AUTO (fallback if not found), ON (always fetch), OFF (require system)" FORCE)
+  if(LXML2_QUERY_BACKEND STREQUAL "LIBXML2")
+    set(XSEL_FETCH_LIBXML2 "ON" CACHE STRING
+      "Whether to fetch libxml2 from source: AUTO (fallback if not found), ON (always fetch), OFF (require system)" FORCE)
+  endif()
   add_compile_options(-fexceptions)
   add_link_options(-fexceptions)
 endif()
@@ -67,31 +75,33 @@ set(XSEL_FETCH_LIBXML2 "AUTO" CACHE STRING
   "Whether to fetch libxml2 from source: AUTO (fallback if not found), ON (always fetch), OFF (require system)")
 set_property(CACHE XSEL_FETCH_LIBXML2 PROPERTY STRINGS AUTO ON OFF)
 
-if(XSEL_FETCH_LIBXML2 STREQUAL "OFF")
-  find_package(LibXml2 REQUIRED)
-else()
-  if(XSEL_FETCH_LIBXML2 STREQUAL "AUTO" AND NOT CPM_DOWNLOAD_ALL AND NOT CPM_DOWNLOAD_LibXml2)
-    find_package(LibXml2 QUIET)
-  endif()
+if(LXML2_QUERY_BACKEND STREQUAL "LIBXML2")
+  if(XSEL_FETCH_LIBXML2 STREQUAL "OFF")
+    find_package(LibXml2 REQUIRED)
+  else()
+    if(XSEL_FETCH_LIBXML2 STREQUAL "AUTO" AND NOT CPM_DOWNLOAD_ALL AND NOT CPM_DOWNLOAD_LibXml2)
+      find_package(LibXml2 QUIET)
+    endif()
 
-  if(NOT LibXml2_FOUND)
-    message(STATUS "xsel2: LibXml2 not found on system; fetching GNOME/libxml2 via CPM")
-    CPMAddPackage(
-      NAME LibXml2
-      GITHUB_REPOSITORY GNOME/libxml2
-      GIT_TAG v2.13.9
-      GIT_SHALLOW TRUE
-      SYSTEM ON
-      OPTIONS
-        "BUILD_SHARED_LIBS OFF"
-        "LIBXML2_WITH_ICONV OFF"
-        "LIBXML2_WITH_ICU OFF"
-        "LIBXML2_WITH_LZMA OFF"
-        "LIBXML2_WITH_ZLIB OFF"
-        "LIBXML2_WITH_MODULES OFF"
-        "LIBXML2_WITH_PYTHON OFF"
-        "LIBXML2_WITH_PROGRAMS OFF"
-        "LIBXML2_WITH_TESTS OFF")
+    if(NOT LibXml2_FOUND)
+      message(STATUS "xsel2: LibXml2 not found on system; fetching GNOME/libxml2 via CPM")
+      CPMAddPackage(
+        NAME LibXml2
+        GITHUB_REPOSITORY GNOME/libxml2
+        GIT_TAG v2.13.9
+        GIT_SHALLOW TRUE
+        SYSTEM ON
+        OPTIONS
+          "BUILD_SHARED_LIBS OFF"
+          "LIBXML2_WITH_ICONV OFF"
+          "LIBXML2_WITH_ICU OFF"
+          "LIBXML2_WITH_LZMA OFF"
+          "LIBXML2_WITH_ZLIB OFF"
+          "LIBXML2_WITH_MODULES OFF"
+          "LIBXML2_WITH_PYTHON OFF"
+          "LIBXML2_WITH_PROGRAMS OFF"
+          "LIBXML2_WITH_TESTS OFF")
+    endif()
   endif()
 endif()
 
@@ -197,10 +207,11 @@ CPMAddPackage(
 CPMAddPackage(
   NAME lxml2_query
   GITHUB_REPOSITORY MateusGPe/lxml2-query-v1
-  GIT_TAG main
+  GIT_TAG lexbor
   GIT_SHALLOW TRUE
   SYSTEM ON
   OPTIONS
+    "LXML2_QUERY_BACKEND ${LXML2_QUERY_BACKEND}"
     "LXML2_QUERY_XPATH3 ${XSEL_USE_XPATH3}"
     "LXML2_QUERY_PUBLIC_XPATH_DEPS ${XSEL_USE_XPATH3}")
 

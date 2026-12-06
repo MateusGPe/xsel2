@@ -8,7 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <jsoncons/json.hpp>
-#include <libxml/parser.h>
+#include <lxml2-query.h>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -410,8 +410,8 @@ int run_batch(const CliOptions &opts, const ScraperTemplate &tpl) {
   const size_t num_workers = resolve_worker_count(opts.threads, n);
 
   if (num_workers > 1) {
-    // Initialize libxml2 global parser state once before spawning worker threads.
-    xmlInitParser();
+    // Initialize DOM parser backend global state once before spawning worker threads.
+    lxq::dom::ensureInit();
   }
 
   std::vector<BatchResult> results(n);
