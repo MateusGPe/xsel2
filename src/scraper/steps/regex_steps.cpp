@@ -370,4 +370,110 @@ void RegexGroupsStep::apply(Node, std::vector<std::string> &values,
   values.clear();
 }
 
+RegexSplitStep::RegexSplitStep(std::string_view pattern, bool keep_empty,
+                               const std::optional<std::string> &flags)
+    : pattern_str_(pattern),
+      regex_(pattern_str_, detail::get_re2_options(flags)),
+      keep_empty_(keep_empty) {
+  validate_regex(regex_, "regex_split", pattern_str_);
+}
+
+void RegexSplitStep::apply(Node, std::vector<std::string> &values,
+                           jsoncons::json &) {
+  std::vector<std::string> result;
+  for (const auto &v : values) {
+    re2::StringPiece input(v);
+    re2::StringPiece match;
+    size_t last_end = 0;
+    while (regex_.Match(input, last_end, input.size(), re2::RE2::UNANCHORED,
+                        &match, 1)) {
+      const size_t start = static_cast<size_t>(match.data() - input.data());
+      const size_t end = start + match.size();
+      std::string piece = v.substr(last_end, start - last_end);
+      if (keep_empty_ || !piece.empty()) {
+        result.push_back(std::move(piece));
+      }
+      if (match.empty()) {
+        // Avoid infinite loop on zero-width match by advancing at least 1 byte.
+        if (last_end < v.size()) {
+          if (keep_empty_) {
+            result.push_back(v.substr(last_end, 1));
+          }
+          last_end += 1;
+        } else {
+          break;
+        }
+      } else {
+        last_end = end;
+      }
+    }
+    std::string tail = v.substr(last_end);
+    if (keep_empty_ || !tail.empty()) {
+      result.push_back(std::move(tail));
+    }
+  }
+  values = std::move(result);
+}
+
+RegexCountStep::RegexCountStep(std::string_view pattern,
+                               const std::optional<std::string> &flags,
+                               std::string_view key)
+    : pattern_str_(pattern),
+      regex_(pattern_str_, detail::get_re2_options(flags)),
+      key_(key) {
+  validate_regex(regex_, "regex_count", pattern_str_);
+}
+
+void RegexCountStep::apply(Node, std::vector<std::string> &values,
+                           jsoncons::json &dict) {
+  size_t total = 0;
+  for (auto &v : values) {
+    size_t count = 0;
+    re2::StringPiece input(v);
+    re2::StringPiece match;
+    size_t pos = 0;
+    while (pos <= input.size() &&
+           regex_.Match(input, pos, input.size(), re2::RE2::UNANCHORED, &match,
+                        1)) {
+      ++count;
+      const size_t start = static_cast<size_t>(match.data() - input.data());
+      pos = match.empty() ? (start + 1) : (start + match.size());
+    }
+    total += count;
+    if (key_.empty()) {
+      v = std::to_string(count);
+    }
+  }
+  if (!key_.empty()) {
+    dict.insert_or_assign(key_, static_cast<uint64_t>(total));
+  }
+}
+
+FilterAllStep::FilterAllStep(const std::vector<std::string> &patterns)
+    : empty_patterns_(patterns.empty()) {
+  for (const auto &p : patterns) {
+    if (!p.empty()) {
+      ac_.AddPattern(p);
+    }
+  }
+  if (!ac_.IsEmpty()) {
+    ac_.Compile();
+  }
+}
+
+void FilterAllStep::apply(Node, std::vector<std::string> &values,
+                          jsoncons::json &) {
+  if (empty_patterns_ || ac_.IsEmpty()) {
+    return;
+  }
+  std::vector<std::string> kept;
+  kept.reserve(values.size());
+  for (auto &v : values) {
+    if (ac_.HasAllPatterns(v)) {
+      kept.push_back(std::move(v));
+    }
+  }
+  values = std::move(kept);
+}
+
 } // namespace scraper

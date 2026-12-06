@@ -111,7 +111,8 @@ std::optional<std::string> extract_number_string(std::string_view input,
                                                  std::string_view decimal,
                                                  std::string_view thousands,
                                                  bool allow_float,
-                                                 bool compact) {
+                                                 bool compact, bool si,
+                                                 bool si_loose) {
   const std::string_view trimmed = absl::StripAsciiWhitespace(input);
   if (trimmed.empty()) {
     return std::nullopt;
@@ -218,30 +219,73 @@ std::optional<std::string> extract_number_string(std::string_view input,
 
   double compact_mult = 1.0;
   size_t paren_search_start = i;
-  if (compact) {
+  if (si_loose || si || compact) {
     size_t j = i;
     while (j < trimmed.size() && trimmed[j] == ' ') {
       ++j;
     }
     if (j < trimmed.size()) {
-      const char suffix = static_cast<char>(
-          std::tolower(static_cast<unsigned char>(trimmed[j])));
-      double mult = 1.0;
-      if (suffix == 'k') {
-        mult = 1e3;
-      } else if (suffix == 'm') {
-        mult = 1e6;
-      } else if (suffix == 'b') {
-        mult = 1e9;
-      } else if (suffix == 't') {
-        mult = 1e12;
-      }
-      const bool next_is_alpha =
-          (j + 1 < trimmed.size()) &&
-          std::isalpha(static_cast<unsigned char>(trimmed[j + 1]));
-      if (mult > 1.0 && !next_is_alpha) {
-        compact_mult = mult;
-        paren_search_start = j + 1;
+      struct PrefixEntry {
+        std::string_view sym;
+        double mult;
+      };
+      // Returns: {matched_symbol, {mult, after_pos}}. If matched_symbol is true
+      // and opt is nullopt, a symbol matched but was rejected by next_is_alpha.
+      auto try_table = [&](const auto &table)
+          -> std::pair<bool, std::optional<std::pair<double, size_t>>> {
+        const std::string_view tail = trimmed.substr(j);
+        for (const auto &entry : table) {
+          if (tail.starts_with(entry.sym)) {
+            const size_t after = j + entry.sym.size();
+            const bool next_is_alpha =
+                (after < trimmed.size()) &&
+                std::isalpha(static_cast<unsigned char>(trimmed[after]));
+            if (!next_is_alpha) {
+              return {true, std::pair{entry.mult, after}};
+            }
+            return {true, std::nullopt};
+          }
+        }
+        return {false, std::nullopt};
+      };
+
+      if (si_loose || si) {
+        static constexpr PrefixEntry kSiLooseOverrides[] = {
+            {"K", 1e3}, {"m", 1e6}, {"g", 1e9},
+            {"t", 1e12}, {"B", 1e9}, {"b", 1e9},
+        };
+        static constexpr PrefixEntry kSiPrefixes[] = {
+            {"da", 1e1},       {"\xC2\xB5", 1e-6}, {"\xCE\xBC", 1e-6},
+            {"Q", 1e30},       {"R", 1e27},        {"Y", 1e24},
+            {"Z", 1e21},       {"E", 1e18},        {"P", 1e15},
+            {"T", 1e12},       {"G", 1e9},         {"M", 1e6},
+            {"k", 1e3},        {"h", 1e2},         {"d", 1e-1},
+            {"c", 1e-2},       {"m", 1e-3},        {"u", 1e-6},
+            {"n", 1e-9},       {"p", 1e-12},       {"f", 1e-15},
+            {"a", 1e-18},      {"z", 1e-21},       {"y", 1e-24},
+            {"r", 1e-27},      {"q", 1e-30},
+        };
+        bool handled = false;
+        std::optional<std::pair<double, size_t>> match;
+        if (si_loose) {
+          std::tie(handled, match) = try_table(kSiLooseOverrides);
+        }
+        if (!handled) {
+          std::tie(handled, match) = try_table(kSiPrefixes);
+        }
+        if (match) {
+          compact_mult = match->first;
+          paren_search_start = match->second;
+        }
+      } else {
+        static constexpr PrefixEntry kCompactPrefixes[] = {
+            {"k", 1e3}, {"K", 1e3}, {"m", 1e6}, {"M", 1e6},
+            {"b", 1e9}, {"B", 1e9}, {"t", 1e12}, {"T", 1e12},
+        };
+        if (auto [handled, match] = try_table(kCompactPrefixes); match) {
+          compact_mult = match->first;
+          paren_search_start = match->second;
+        }
       }
     }
   }
@@ -251,7 +295,7 @@ std::optional<std::string> extract_number_string(std::string_view input,
       (accounting_parens &&
        trimmed.find(')', paren_search_start) != std::string_view::npos);
 
-  if (compact_mult > 1.0) {
+  if (compact_mult != 1.0) {
     double val = 0.0;
     if (xsel::common::parse_double(digits_out, val)) {
       val *= compact_mult;
@@ -341,7 +385,7 @@ void ParseNumberStep::apply(Node, std::vector<std::string> &values,
   normalized.reserve(values.size());
   for (const auto &v : values) {
     if (auto num = extract_number_string(v, decimal_, thousands_, allow_float_,
-                                         compact_)) {
+                                         compact_, si_, si_loose_)) {
       normalized.push_back(std::move(*num));
     }
   }
@@ -837,6 +881,369 @@ void ParseDateStep::apply(Node, std::vector<std::string> &values,
     values.clear();
   } else {
     values = std::move(out_values);
+  }
+}
+
+namespace {
+
+bool is_iso4217_code(std::string_view code) {
+  static const absl::flat_hash_set<std::string_view> kCodes = {
+      "AED", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "AUD", "AWG", "AZN",
+      "BAM", "BBD", "BDT", "BGN", "BHD", "BIF", "BMD", "BND", "BOB", "BOV",
+      "BRL", "BSD", "BTN", "BWP", "BYN", "BZD", "CAD", "CDF", "CHE", "CHF",
+      "CHW", "CLF", "CLP", "CNY", "COP", "COU", "CRC", "CUC", "CUP", "CVE",
+      "CZK", "DJF", "DKK", "DOP", "DZD", "EGP", "ERN", "ETB", "EUR", "FJD",
+      "FKP", "GBP", "GEL", "GHS", "GIP", "GMD", "GNF", "GTQ", "GYD", "HKD",
+      "HNL", "HRK", "HTG", "HUF", "IDR", "ILS", "INR", "IQD", "IRR", "ISK",
+      "JMD", "JOD", "JPY", "KES", "KGS", "KHR", "KMF", "KPW", "KRW", "KWD",
+      "KYD", "KZT", "LAK", "LBP", "LKR", "LRD", "LSL", "LYD", "MAD", "MDL",
+      "MGA", "MKD", "MMK", "MNT", "MOP", "MRU", "MUR", "MVR", "MWK", "MXN",
+      "MXV", "MYR", "MZN", "NAD", "NGN", "NIO", "NOK", "NPR", "NZD", "OMR",
+      "PAB", "PEN", "PGK", "PHP", "PKR", "PLN", "PYG", "QAR", "RON", "RSD",
+      "RUB", "RWF", "SAR", "SBD", "SCR", "SDG", "SEK", "SGD", "SHP", "SLE",
+      "SLL", "SOS", "SRD", "SSP", "STN", "SVC", "SYP", "SZL", "THB", "TJS",
+      "TMT", "TND", "TOP", "TRY", "TTD", "TWD", "TZS", "UAH", "UGX", "USD",
+      "USN", "UYI", "UYU", "UYW", "UZS", "VED", "VES", "VND", "VUV", "WST",
+      "XAF", "XAG", "XAU", "XBA", "XBB", "XBC", "XBD", "XCD", "XDR", "XOF",
+      "XPD", "XPF", "XPT", "XSU", "XTS", "XUA", "XXX", "YER", "ZAR", "ZMW",
+      "ZWL", "BTC", "ETH", "USDT", "USDC"};
+  return kCodes.contains(code);
+}
+
+std::string detect_currency_in_text(std::string_view raw,
+                                    std::string_view default_currency) {
+  // 1. Check multi-character prefixed symbols first (longest match).
+  struct SymPair {
+    std::string_view sym;
+    std::string_view iso;
+  };
+  static constexpr SymPair kSymbols[] = {
+      {"Mex$", "MXN"}, {"MOP$", "MOP"}, {"US$", "USD"}, {"U$S", "USD"},
+      {"U$D", "USD"},  {"CA$", "CAD"},  {"AU$", "AUD"}, {"NZ$", "NZD"},
+      {"HK$", "HKD"},  {"SG$", "SGD"},  {"NT$", "TWD"}, {"RD$", "DOP"},
+      {"AR$", "ARS"},  {"CL$", "CLP"},  {"CO$", "COP"}, {"TT$", "TTD"},
+      {"BZ$", "BZD"},  {"GY$", "GYD"},  {"SR$", "SRD"}, {"FJ$", "FJD"},
+      {"EC$", "XCD"},  {"KY$", "KYD"},  {"GH₵", "GHS"}, {"FCFA", "XAF"},
+      {"CFA", "XOF"},  {"R$", "BRL"},   {"C$", "CAD"},  {"A$", "AUD"},
+      {"S$", "SGD"},   {"J$", "JMD"},   {"B$", "BSD"},  {"N$", "NAD"},
+      {"Z$", "ZWL"},   {"S/", "PEN"},   {"zł", "PLN"},  {"Kč", "CZK"},
+      {"Ft", "HUF"},   {"kr", "SEK"},   {"RM", "MYR"},  {"Rp", "IDR"},
+      {"Rs", "INR"},   {"Bs", "VES"},   {"€", "EUR"},   {"£", "GBP"},
+      {"￡", "GBP"},  {"¥", "JPY"},   {"￥", "JPY"},  {"₹", "INR"},
+      {"₩", "KRW"},   {"₽", "RUB"},   {"₺", "TRY"},   {"₴", "UAH"},
+      {"₪", "ILS"},   {"₫", "VND"},   {"฿", "THB"},   {"₱", "PHP"},
+      {"₦", "NGN"},   {"₲", "PYG"},   {"₡", "CRC"},   {"₸", "KZT"},
+      {"₼", "AZN"},   {"₾", "GEL"},   {"₿", "BTC"},   {"৳", "BDT"},
+      {"៛", "KHR"},   {"₭", "LAK"},   {"₮", "MNT"},   {"₵", "GHS"},
+      {"₢", "BRL"},   {"₣", "CHF"},   {"₤", "ITL"},   {"₧", "ESP"},
+      {"₨", "INR"},   {"$", "USD"},   {"＄", "USD"},  {"¢", "USD"},
+  };
+
+  // 2. Check explicit 3-letter ISO 4217 codes bounded by non-alpha chars.
+  for (size_t i = 0; i + 3 <= raw.size(); ++i) {
+    if (std::isalpha(static_cast<unsigned char>(raw[i])) &&
+        std::isalpha(static_cast<unsigned char>(raw[i + 1])) &&
+        std::isalpha(static_cast<unsigned char>(raw[i + 2]))) {
+      const bool left_ok =
+          (i == 0) || !std::isalpha(static_cast<unsigned char>(raw[i - 1]));
+      const bool right_ok =
+          (i + 3 == raw.size()) ||
+          !std::isalpha(static_cast<unsigned char>(raw[i + 3]));
+      if (left_ok && right_ok) {
+        std::string upper = absl::AsciiStrToUpper(raw.substr(i, 3));
+        if (is_iso4217_code(upper)) {
+          return upper;
+        }
+      }
+    }
+  }
+
+  for (const auto &entry : kSymbols) {
+    if (raw.find(entry.sym) != std::string_view::npos) {
+      return std::string(entry.iso);
+    }
+  }
+  return std::string(default_currency);
+}
+
+std::optional<double> parse_price_amount(std::string_view raw) {
+  // Find contiguous numeric span (digits, ',', '.', ' ', ''', '-')
+  size_t start = 0;
+  while (start < raw.size()) {
+    const unsigned char c = static_cast<unsigned char>(raw[start]);
+    if (std::isdigit(c) ||
+        (c == '-' && start + 1 < raw.size() &&
+         std::isdigit(static_cast<unsigned char>(raw[start + 1])))) {
+      break;
+    }
+    ++start;
+  }
+  if (start >= raw.size()) {
+    return std::nullopt;
+  }
+
+  std::string span;
+  bool negative = false;
+  if (raw[start] == '-') {
+    negative = true;
+    ++start;
+  }
+  for (size_t i = start; i < raw.size(); ++i) {
+    const unsigned char c = static_cast<unsigned char>(raw[i]);
+    if (std::isdigit(c) || c == '.' || c == ',' || c == '\'' || c == ' ') {
+      if (c != ' ' && c != '\'') {
+        span.push_back(static_cast<char>(c));
+      }
+    } else {
+      break;
+    }
+  }
+  while (!span.empty() && (span.back() == '.' || span.back() == ',')) {
+    span.pop_back();
+  }
+  if (span.empty()) {
+    return std::nullopt;
+  }
+
+  const size_t last_dot = span.rfind('.');
+  const size_t last_comma = span.rfind(',');
+  std::string normalized;
+  normalized.reserve(span.size() + 1);
+  if (negative) {
+    normalized.push_back('-');
+  }
+
+  char decimal_char = '\0';
+  if (last_dot != std::string::npos && last_comma != std::string::npos) {
+    decimal_char = (last_dot > last_comma) ? '.' : ',';
+  } else if (last_comma != std::string::npos) {
+    const size_t after = span.size() - last_comma - 1;
+    const size_t comma_count = static_cast<size_t>(
+        std::count(span.begin(), span.end(), ','));
+    decimal_char = (comma_count == 1 && after != 3) ? ',' : '\0';
+  } else if (last_dot != std::string::npos) {
+    const size_t after = span.size() - last_dot - 1;
+    const size_t dot_count = static_cast<size_t>(
+        std::count(span.begin(), span.end(), '.'));
+    decimal_char = (dot_count == 1 && after != 3) ? '.' : '\0';
+    if (dot_count == 1 && after == 3 && span.size() <= 5) {
+      // e.g. "1.250" vs "0.500" -> if starts with 0., definitely decimal
+      if (span[0] == '0') {
+        decimal_char = '.';
+      }
+    }
+  }
+
+  for (size_t i = 0; i < span.size(); ++i) {
+    const char c = span[i];
+    if (std::isdigit(static_cast<unsigned char>(c))) {
+      normalized.push_back(c);
+    } else if (c == decimal_char &&
+               ((c == '.' && i == last_dot) || (c == ',' && i == last_comma))) {
+      normalized.push_back('.');
+    }
+  }
+
+  double val = 0.0;
+  if (!xsel::common::parse_double(normalized, val)) {
+    return std::nullopt;
+  }
+  return val;
+}
+
+} // namespace
+
+void FormatDateStep::apply(Node, std::vector<std::string> &values,
+                           jsoncons::json &dict) {
+  absl::TimeZone tz = absl::UTCTimeZone();
+  if (!tz_.empty() && tz_ != "UTC") {
+    if (!absl::LoadTimeZone(tz_, &tz)) {
+      throw std::invalid_argument("format_date: unknown timezone '" + tz_ +
+                                  "'");
+    }
+  }
+  const std::string_view out_fmt =
+      fmt_.empty() ? std::string_view("%Y-%m-%dT%H:%M:%SZ")
+                   : std::string_view(fmt_);
+
+  std::vector<std::string> out_values;
+  std::vector<jsoncons::json> out_json;
+  for (const auto &raw : values) {
+    std::string_view trimmed = absl::StripAsciiWhitespace(raw);
+    if (trimmed.empty()) {
+      continue;
+    }
+    absl::Time parsed;
+    if (!parse_with_auto_formats(trimmed, tz, input_fmt_, &parsed)) {
+      int64_t epoch = 0;
+      const auto fc = std::from_chars(trimmed.data(),
+                                      trimmed.data() + trimmed.size(), epoch);
+      if (input_fmt_.empty() && fc.ec == std::errc{} &&
+          fc.ptr == trimmed.data() + trimmed.size()) {
+        parsed = (std::abs(epoch) >= 100000000000LL)
+                     ? absl::FromUnixMillis(epoch)
+                     : absl::FromUnixSeconds(epoch);
+      } else {
+        continue;
+      }
+    }
+    std::string formatted = absl::FormatTime(out_fmt, parsed, tz);
+    out_values.push_back(formatted);
+    out_json.emplace_back(std::move(formatted));
+  }
+
+  if (!key_.empty()) {
+    if (!out_json.empty()) {
+      write_typed_values_to_dict(dict, key_, std::move(out_json), opts_);
+    }
+    values.clear();
+  } else {
+    values = std::move(out_values);
+  }
+}
+
+void ParsePriceStep::apply(Node, std::vector<std::string> &values,
+                           jsoncons::json &dict) {
+  std::vector<std::string> out_str;
+  std::vector<jsoncons::json> out_json;
+
+  for (const auto &raw : values) {
+    auto amount = parse_price_amount(raw);
+    if (!amount.has_value()) {
+      continue;
+    }
+    std::string currency = detect_currency_in_text(raw, default_currency_);
+    jsoncons::json obj = jsoncons::json::object();
+    obj.insert_or_assign("amount", *amount);
+    obj.insert_or_assign("currency", currency);
+
+    if (prefix_.empty() && key_.empty()) {
+      std::string dumped;
+      obj.dump(dumped);
+      out_str.push_back(std::move(dumped));
+    }
+    out_json.push_back(std::move(obj));
+  }
+
+  if (!prefix_.empty()) {
+    if (!out_json.empty()) {
+      const auto &first = out_json.front();
+      insert_into_json(dict, prefix_ + "amount",
+                       jsoncons::json(first["amount"]), opts_);
+      insert_into_json(dict, prefix_ + "currency",
+                       jsoncons::json(first["currency"]), opts_);
+    }
+    values.clear();
+  } else if (!key_.empty()) {
+    if (!out_json.empty()) {
+      write_typed_values_to_dict(dict, key_, std::move(out_json), opts_);
+    }
+    values.clear();
+  } else {
+    values = std::move(out_str);
+  }
+}
+
+void ParseBytesStep::apply(Node, std::vector<std::string> &values,
+                           jsoncons::json &dict) {
+  const std::string unit_lower = absl::AsciiStrToLower(unit_);
+  double divisor = 1.0;
+  if (unit_lower == "bytes" || unit_lower == "b") {
+    divisor = 1.0;
+  } else if (unit_lower == "kb") {
+    divisor = 1000.0;
+  } else if (unit_lower == "kib") {
+    divisor = 1024.0;
+  } else if (unit_lower == "mb") {
+    divisor = 1000.0 * 1000.0;
+  } else if (unit_lower == "mib") {
+    divisor = 1024.0 * 1024.0;
+  } else if (unit_lower == "gb") {
+    divisor = 1000.0 * 1000.0 * 1000.0;
+  } else if (unit_lower == "gib") {
+    divisor = 1024.0 * 1024.0 * 1024.0;
+  } else if (unit_lower == "tb") {
+    divisor = 1000.0 * 1000.0 * 1000.0 * 1000.0;
+  } else if (unit_lower == "tib") {
+    divisor = 1024.0 * 1024.0 * 1024.0 * 1024.0;
+  } else {
+    throw std::invalid_argument("parse_bytes: unknown output unit '" + unit_ +
+                                "'");
+  }
+
+  std::vector<std::string> out_str;
+  std::vector<jsoncons::json> out_json;
+  for (const auto &raw : values) {
+    std::string_view s = absl::StripAsciiWhitespace(raw);
+    if (s.empty()) {
+      continue;
+    }
+    size_t num_end = 0;
+    while (num_end < s.size()) {
+      const unsigned char c = static_cast<unsigned char>(s[num_end]);
+      if (std::isdigit(c) || c == '.' || c == ',' || c == '-' || c == '+') {
+        ++num_end;
+      } else {
+        break;
+      }
+    }
+    if (num_end == 0) {
+      continue;
+    }
+    std::string num_str(s.substr(0, num_end));
+    std::replace(num_str.begin(), num_str.end(), ',', '.');
+    double num = 0.0;
+    if (!xsel::common::parse_double(num_str, num)) {
+      continue;
+    }
+    std::string suffix =
+        absl::AsciiStrToLower(absl::StripAsciiWhitespace(s.substr(num_end)));
+    double mult = 1.0;
+    if (suffix.empty() || suffix == "b" || suffix == "byte" ||
+        suffix == "bytes") {
+      mult = 1.0;
+    } else if (suffix == "kb") {
+      mult = 1000.0;
+    } else if (suffix == "k" || suffix == "kib") {
+      mult = 1024.0;
+    } else if (suffix == "mb") {
+      mult = 1000.0 * 1000.0;
+    } else if (suffix == "m" || suffix == "mib") {
+      mult = 1024.0 * 1024.0;
+    } else if (suffix == "gb") {
+      mult = 1000.0 * 1000.0 * 1000.0;
+    } else if (suffix == "g" || suffix == "gib") {
+      mult = 1024.0 * 1024.0 * 1024.0;
+    } else if (suffix == "tb") {
+      mult = 1000.0 * 1000.0 * 1000.0 * 1000.0;
+    } else if (suffix == "t" || suffix == "tib") {
+      mult = 1024.0 * 1024.0 * 1024.0 * 1024.0;
+    } else if (suffix == "pb") {
+      mult = 1000.0 * 1000.0 * 1000.0 * 1000.0 * 1000.0;
+    } else if (suffix == "p" || suffix == "pib") {
+      mult = 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0;
+    } else {
+      continue;
+    }
+
+    const double scaled = (num * mult) / divisor;
+    if (divisor == 1.0) {
+      const auto bytes_int = static_cast<int64_t>(std::llround(scaled));
+      out_str.push_back(std::to_string(bytes_int));
+      out_json.emplace_back(bytes_int);
+    } else {
+      out_str.push_back(xsel::common::json_to_string(jsoncons::json(scaled)));
+      out_json.emplace_back(scaled);
+    }
+  }
+
+  if (!key_.empty()) {
+    if (!out_json.empty()) {
+      write_typed_values_to_dict(dict, key_, std::move(out_json), opts_);
+    }
+    values.clear();
+  } else {
+    values = std::move(out_str);
   }
 }
 

@@ -403,3 +403,142 @@ TEST_CASE("Slicing, typed casting, JS/JSON, and MAX_JSON_DEPTH edge cases",
                     std::exception);
   }
 }
+
+TEST_CASE("Wave 2 new steps: JSON/Dict and Types/Dates/Price", "[steps][wave2]") {
+  scraper::dsl::DslParser parser;
+
+  SECTION("unflatten_keys, json_pointer, json_merge_patch, json_patch, group_by") {
+    jsoncons::json doc = jsoncons::json::parse(
+        R"({"user.name":"Alice","user.age":30,"items":[{"cat":"a","id":1},{"cat":"b","id":2},{"cat":"a","id":3}]})");
+    std::vector<std::string> v;
+    scraper::UnflattenDictStep(".").apply(dummy_node(), v, doc);
+    CHECK(doc["user"]["name"].as<std::string>() == "Alice");
+    CHECK(doc["user"]["age"].as<int>() == 30);
+
+    scraper::JsonPointerStep("/user/name", "extracted_name")
+        .apply(dummy_node(), v, doc);
+    CHECK(doc["extracted_name"].as<std::string>() == "Alice");
+
+    scraper::JsonMergePatchStep(R"({"user":{"age":31},"extra":true})")
+        .apply(dummy_node(), v, doc);
+    CHECK(doc["user"]["age"].as<int>() == 31);
+    CHECK(doc["extra"].as<bool>() == true);
+
+    scraper::JsonPatchStep(
+        R"([{"op":"replace","path":"/extracted_name","value":"Bob"}])")
+        .apply(dummy_node(), v, doc);
+    CHECK(doc["extracted_name"].as<std::string>() == "Bob");
+
+    scraper::GroupByStep("items", "cat", "grouped").apply(dummy_node(), v, doc);
+    CHECK(doc["grouped"]["a"].size() == 2);
+    CHECK(doc["grouped"]["b"].size() == 1);
+  }
+
+  SECTION("format_date, parse_price, parse_bytes via DSL") {
+    const auto out =
+        parser
+            .parse(R"(
+s = Scraper()
+  .select('.dt').text().format_date('%Y/%m/%d', tz='UTC', key='date_fmt')
+  .select('.p1').text().parse_price(key='p_usd')
+  .select('.p2').text().parse_price(prefix='eur_')
+  .select('.p3').text().parse_price(key='p_brl')
+  .select('.sz').text().parse_bytes(unit='mib', key='size_mib')
+)")
+            .at("s")
+            .scrape_from_string(
+                "<div class='dt'>2025-03-15T14:30:00Z</div>"
+                "<div class='p1'>$1,299.99</div>"
+                "<div class='p2'>€49,90</div>"
+                "<div class='p3'>R$ 2.500,50</div>"
+                "<div class='sz'>512 MiB</div>");
+
+    CHECK((out.at("date_fmt").as<std::string>() == "2025/03/15"));
+    CHECK((out.at("p_usd").at("amount").as<double>() == Catch::Approx(1299.99)));
+    CHECK((out.at("p_usd").at("currency").as<std::string>() == "USD"));
+    CHECK((out.at("eur_amount").as<double>() == Catch::Approx(49.90)));
+    CHECK((out.at("eur_currency").as<std::string>() == "EUR"));
+    CHECK((out.at("p_brl").at("amount").as<double>() == Catch::Approx(2500.50)));
+    CHECK((out.at("p_brl").at("currency").as<std::string>() == "BRL"));
+    CHECK((out.at("size_mib").as<double>() == Catch::Approx(512.0)));
+  }
+
+  SECTION("parse_number SI metric prefixes (si=true) vs compact=true") {
+    const auto out =
+        parser
+            .parse(R"(
+s = Scraper()
+  .select('.k').text().parse_number(key='k', si=true)
+  .select('.M').text().parse_number(key='M', si=true)
+  .select('.da').text().parse_number(key='da', si=true)
+  .select('.m').text().parse_number(key='m', si=true)
+  .select('.mu').text().parse_number(key='mu', si=true)
+  .select('.n').text().parse_number(key='n', si=true)
+  .select('.compact_m').text().parse_number(key='compact_m', compact=true)
+  .select('.px').text().parse_number(key='px', si=true)
+)")
+            .at("s")
+            .scrape_from_string(
+                "<span class='k'>1.5k</span>"
+                "<span class='M'>2.3M</span>"
+                "<span class='da'>4da</span>"
+                "<span class='m'>450m</span>"
+                "<span class='mu'>10µ</span>"
+                "<span class='n'>5n</span>"
+                "<span class='compact_m'>2.5m</span>"
+                "<span class='px'>100px</span>");
+
+    CHECK((out.at("k").as<double>() == Catch::Approx(1500.0)));
+    CHECK((out.at("M").as<double>() == Catch::Approx(2300000.0)));
+    CHECK((out.at("da").as<double>() == Catch::Approx(40.0)));
+    CHECK((out.at("m").as<double>() == Catch::Approx(0.45)));
+    CHECK((out.at("mu").as<double>() == Catch::Approx(1e-5)));
+    CHECK((out.at("n").as<double>() == Catch::Approx(5e-9)));
+    CHECK((out.at("compact_m").as<double>() == Catch::Approx(2500000.0)));
+    CHECK((out.at("px").as<double>() == Catch::Approx(100.0)));
+  }
+
+  SECTION("parse_number loose/internet SI prefixes (si_loose=true)") {
+    const auto out =
+        parser
+            .parse(R"(
+s = Scraper()
+  .select('.K').text().parse_number(key='K', si_loose=true)
+  .select('.m').text().parse_number(key='m', si_loose=true)
+  .select('.M').text().parse_number(key='M', si_loose=true)
+  .select('.g').text().parse_number(key='g', si_loose=true)
+  .select('.b').text().parse_number(key='b', si_loose=true)
+  .select('.t').text().parse_number(key='t', si_loose=true)
+  .select('.mu').text().parse_number(key='mu', si_loose=true)
+  .select('.n').text().parse_number(key='n', si_loose=true)
+  .select('.da').text().parse_number(key='da', si_loose=true)
+  .select('.mb').text().parse_number(key='mb', si_loose=true)
+  .select('.override').text().parse_number(key='override', si=true, si_loose=true)
+)")
+            .at("s")
+            .scrape_from_string(
+                "<span class='K'>1.5K</span>"
+                "<span class='m'>2.5m</span>"
+                "<span class='M'>2.5M</span>"
+                "<span class='g'>3g</span>"
+                "<span class='b'>4.2b</span>"
+                "<span class='t'>1.1t</span>"
+                "<span class='mu'>10µ</span>"
+                "<span class='n'>5n</span>"
+                "<span class='da'>4da</span>"
+                "<span class='mb'>100MB</span>"
+                "<span class='override'>2m</span>");
+
+    CHECK((out.at("K").as<double>() == Catch::Approx(1500.0)));
+    CHECK((out.at("m").as<double>() == Catch::Approx(2500000.0)));
+    CHECK((out.at("M").as<double>() == Catch::Approx(2500000.0)));
+    CHECK((out.at("g").as<double>() == Catch::Approx(3e9)));
+    CHECK((out.at("b").as<double>() == Catch::Approx(4.2e9)));
+    CHECK((out.at("t").as<double>() == Catch::Approx(1.1e12)));
+    CHECK((out.at("mu").as<double>() == Catch::Approx(1e-5)));
+    CHECK((out.at("n").as<double>() == Catch::Approx(5e-9)));
+    CHECK((out.at("da").as<double>() == Catch::Approx(40.0)));
+    CHECK((out.at("mb").as<double>() == Catch::Approx(100.0)));
+    CHECK((out.at("override").as<double>() == Catch::Approx(2000000.0)));
+  }
+}

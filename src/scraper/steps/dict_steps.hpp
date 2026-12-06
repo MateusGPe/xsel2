@@ -197,4 +197,71 @@ private:
   bool drop_sources_;
 };
 
+class UnflattenDictStep final : public JsonTransformStep {
+public:
+  explicit UnflattenDictStep(std::string_view separator = ".")
+      : separator_(separator) {}
+
+protected:
+  [[nodiscard]] jsoncons::json
+  transform(const jsoncons::json &input) const override;
+
+private:
+  std::string separator_;
+};
+
+class JsonPointerStep final : public JsonTransformStep {
+public:
+  JsonPointerStep(std::string_view pointer, std::string_view key = "")
+      : pointer_(pointer), key_(key) {}
+
+protected:
+  [[nodiscard]] jsoncons::json
+  transform(const jsoncons::json &input) const override;
+
+private:
+  std::string pointer_;
+  std::string key_;
+};
+
+class JsonMergePatchStep final : public JsonTransformStep {
+public:
+  explicit JsonMergePatchStep(std::string_view patch_json);
+
+protected:
+  [[nodiscard]] jsoncons::json
+  transform(const jsoncons::json &input) const override;
+
+private:
+  jsoncons::json patch_;
+};
+
+class JsonPatchStep final : public JsonTransformStep {
+public:
+  explicit JsonPatchStep(std::string_view patch_json);
+
+protected:
+  [[nodiscard]] jsoncons::json
+  transform(const jsoncons::json &input) const override;
+
+private:
+  jsoncons::json patch_;
+};
+
+class GroupByStep final : public JsonTransformStep {
+public:
+  GroupByStep(std::string_view array_key, std::string_view by_key,
+              std::string_view out_key = "")
+      : array_key_(array_key), by_key_(by_key), out_key_(out_key) {}
+
+protected:
+  [[nodiscard]] jsoncons::json
+  transform(const jsoncons::json &input) const override;
+
+private:
+  std::string array_key_;
+  std::string by_key_;
+  std::string out_key_;
+};
+
 } // namespace scraper

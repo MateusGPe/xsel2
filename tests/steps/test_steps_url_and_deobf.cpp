@@ -312,3 +312,73 @@ TEST_CASE("URL step edge cases: resolve_url, url_part, query_param(s), strip_que
     }
   }
 }
+
+TEST_CASE("Wave 1 new steps: URLs, Regex/AC, Text/Crypto", "[steps][wave1]") {
+  jsoncons::json dict = jsoncons::json::object();
+
+  SECTION("URL encode, decode, set_query_param, merge_query_params, normalize_url") {
+    std::vector<std::string> v = {"hello world & more!"};
+    scraper::UrlEncodeStep(false).apply(dummy_node(), v, dict);
+    CHECK(v == std::vector<std::string>{"hello%20world%20%26%20more%21"});
+    scraper::UrlDecodeStep(false).apply(dummy_node(), v, dict);
+    CHECK(v == std::vector<std::string>{"hello world & more!"});
+
+    std::vector<std::string> plus = {"a+b%20c"};
+    scraper::UrlDecodeStep(true).apply(dummy_node(), plus, dict);
+    CHECK(plus == std::vector<std::string>{"a b c"});
+
+    std::vector<std::string> urls = {"https://ex.com/search?q=old&lang=en"};
+    scraper::SetQueryParamStep("q", "new value").apply(dummy_node(), urls, dict);
+    CHECK(urls == std::vector<std::string>{"https://ex.com/search?q=new%20value&lang=en"});
+
+    scraper::MergeQueryParamsStep({{"page", "2"}, {"lang", "pt"}})
+        .apply(dummy_node(), urls, dict);
+    CHECK(urls == std::vector<std::string>{
+                      "https://ex.com/search?q=new%20value&lang=pt&page=2"});
+
+    std::vector<std::string> dirty = {"HTTPS://Example.COM:443/a/b/../c/?z=1&a=2#frag"};
+    scraper::NormalizeUrlStep(true, true, true).apply(dummy_node(), dirty, dict);
+    CHECK(dirty == std::vector<std::string>{"https://example.com/a/c/?a=2&z=1"});
+  }
+
+  SECTION("RegexSplit, RegexCount, FilterAll") {
+    std::vector<std::string> v = {"a,  b,,c"};
+    scraper::RegexSplitStep(R"(,\s*)", false).apply(dummy_node(), v, dict);
+    CHECK(v == std::vector<std::string>{"a", "b", "c"});
+
+    std::vector<std::string> c = {"foo 12 bar 345", "none"};
+    scraper::RegexCountStep(R"(\d+)", std::nullopt, "num_count")
+        .apply(dummy_node(), c, dict);
+    CHECK(dict["num_count"].as<uint64_t>() == 2);
+
+    std::vector<std::string> c2 = {"x1y2z3"};
+    scraper::RegexCountStep(R"(\d)").apply(dummy_node(), c2, dict);
+    CHECK(c2 == std::vector<std::string>{"3"});
+
+    std::vector<std::string> items = {"apple banana cherry", "apple cherry", "banana"};
+    scraper::FilterAllStep({"apple", "cherry"}).apply(dummy_node(), items, dict);
+    CHECK(items == std::vector<std::string>{"apple banana cherry", "apple cherry"});
+  }
+
+  SECTION("Truncate, StripControlChars, HexEncode, HexDecode, HmacSha256") {
+    std::vector<std::string> t = {"héllo wörld", "short"};
+    scraper::TruncateStep(5, "...").apply(dummy_node(), t, dict);
+    CHECK(t == std::vector<std::string>{"héllo...", "short"});
+
+    std::vector<std::string> ctrl = {"abc\x01\x02\ndef\u200Bghi"};
+    scraper::StripControlCharsStep(true).apply(dummy_node(), ctrl, dict);
+    CHECK(ctrl == std::vector<std::string>{"abc\ndefghi"});
+
+    std::vector<std::string> hex = {"Hi!"};
+    scraper::HexEncodeStep().apply(dummy_node(), hex, dict);
+    CHECK(hex == std::vector<std::string>{"486921"});
+    scraper::HexDecodeStep(true).apply(dummy_node(), hex, dict);
+    CHECK(hex == std::vector<std::string>{"Hi!"});
+
+    // RFC 4231 Test Case 2: key = "Jefe", data = "what do ya want for nothing?"
+    std::vector<std::string> mac = {"what do ya want for nothing?"};
+    scraper::HmacSha256Step("Jefe").apply(dummy_node(), mac, dict);
+    CHECK(mac == std::vector<std::string>{
+                     "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"});
+  }
+}

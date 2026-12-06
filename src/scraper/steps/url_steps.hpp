@@ -117,4 +117,70 @@ private:
   std::optional<size_t> max_len_;
 };
 
+class UrlDecodeStep final : public Step {
+public:
+  explicit UrlDecodeStep(bool plus_as_space = false)
+      : plus_as_space_(plus_as_space) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  bool plus_as_space_;
+};
+
+class UrlEncodeStep final : public Step {
+public:
+  explicit UrlEncodeStep(bool space_as_plus = false)
+      : space_as_plus_(space_as_plus) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  bool space_as_plus_;
+};
+
+class SetQueryParamStep final : public Step {
+public:
+  SetQueryParamStep(std::string_view name, std::string_view value)
+      : name_(name), value_(value) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  std::string name_;
+  std::string value_;
+};
+
+class MergeQueryParamsStep final : public Step {
+public:
+  explicit MergeQueryParamsStep(
+      std::vector<std::pair<std::string, std::string>> params)
+      : params_(std::move(params)) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  std::vector<std::pair<std::string, std::string>> params_;
+};
+
+class NormalizeUrlStep final : public Step {
+public:
+  NormalizeUrlStep(bool sort_query = true, bool strip_fragment = true,
+                   bool strip_default_port = true)
+      : sort_query_(sort_query), strip_fragment_(strip_fragment),
+        strip_default_port_(strip_default_port) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  bool sort_query_;
+  bool strip_fragment_;
+  bool strip_default_port_;
+};
+
 } // namespace scraper

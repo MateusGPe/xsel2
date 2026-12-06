@@ -2,7 +2,11 @@
 #include "common/json_utils.hpp"
 #include "scraper/merge.hpp"
 #include "scraper/steps/xml_helpers.hpp"
+#include <absl/strings/str_split.h>
 #include <algorithm>
+#include <jsoncons_ext/jsonpatch/jsonpatch.hpp>
+#include <jsoncons_ext/jsonpointer/jsonpointer.hpp>
+#include <jsoncons_ext/mergepatch/mergepatch.hpp>
 #include <stdexcept>
 
 namespace scraper {
@@ -415,6 +419,115 @@ CoalesceKeysStep::transform(const jsoncons::json &input,
       }
     }
   }
+  return out;
+}
+
+jsoncons::json UnflattenDictStep::transform(const jsoncons::json &input) const {
+  if (!input.is_object()) {
+    return input;
+  }
+  if (separator_.empty()) {
+    return input;
+  }
+  jsoncons::json out = jsoncons::json::object();
+  for (const auto &kv : input.object_range()) {
+    const std::vector<std::string_view> parts =
+        absl::StrSplit(kv.key(), separator_);
+    if (parts.size() <= 1) {
+      out.insert_or_assign(kv.key(), kv.value());
+      continue;
+    }
+    jsoncons::json *cur = &out;
+    for (size_t i = 0; i + 1 < parts.size(); ++i) {
+      const std::string seg(parts[i]);
+      if (!cur->is_object()) {
+        *cur = jsoncons::json::object();
+      }
+      if (!cur->contains(seg) || !(*cur)[seg].is_object()) {
+        cur->insert_or_assign(seg, jsoncons::json::object());
+      }
+      cur = &(*cur)[seg];
+    }
+    if (!cur->is_object()) {
+      *cur = jsoncons::json::object();
+    }
+    cur->insert_or_assign(parts.back(), kv.value());
+  }
+  return out;
+}
+
+jsoncons::json JsonPointerStep::transform(const jsoncons::json &input) const {
+  std::error_code ec;
+  const jsoncons::json &resolved =
+      jsoncons::jsonpointer::get(input, pointer_, ec);
+  if (ec) {
+    return key_.empty() ? jsoncons::json(jsoncons::null_type{}) : input;
+  }
+  if (key_.empty()) {
+    return resolved;
+  }
+  jsoncons::json out = input.is_object() ? input : jsoncons::json::object();
+  out.insert_or_assign(key_, resolved);
+  return out;
+}
+
+JsonMergePatchStep::JsonMergePatchStep(std::string_view patch_json) {
+  try {
+    patch_ = jsoncons::json::parse(patch_json);
+  } catch (const std::exception &e) {
+    throw std::invalid_argument(
+        std::string("json_merge_patch: invalid JSON patch: ") + e.what());
+  }
+}
+
+jsoncons::json
+JsonMergePatchStep::transform(const jsoncons::json &input) const {
+  jsoncons::json out = input;
+  jsoncons::mergepatch::apply_merge_patch(out, patch_);
+  return out;
+}
+
+JsonPatchStep::JsonPatchStep(std::string_view patch_json) {
+  try {
+    patch_ = jsoncons::json::parse(patch_json);
+  } catch (const std::exception &e) {
+    throw std::invalid_argument(
+        std::string("json_patch: invalid JSON patch: ") + e.what());
+  }
+  if (!patch_.is_array()) {
+    throw std::invalid_argument("json_patch: RFC 6902 patch must be an array");
+  }
+}
+
+jsoncons::json JsonPatchStep::transform(const jsoncons::json &input) const {
+  jsoncons::json out = input;
+  std::error_code ec;
+  jsoncons::jsonpatch::apply_patch(out, patch_, ec);
+  if (ec) {
+    throw std::runtime_error("json_patch failed: " + ec.message());
+  }
+  return out;
+}
+
+jsoncons::json GroupByStep::transform(const jsoncons::json &input) const {
+  if (!input.is_object() || !input.contains(array_key_) ||
+      !input[array_key_].is_array()) {
+    return input;
+  }
+  jsoncons::json grouped = jsoncons::json::object();
+  for (const auto &item : input[array_key_].array_range()) {
+    if (!item.is_object() || !item.contains(by_key_)) {
+      continue;
+    }
+    const std::string group_key = xsel::common::json_to_string(item[by_key_]);
+    if (!grouped.contains(group_key)) {
+      grouped.insert_or_assign(group_key, jsoncons::json::array());
+    }
+    grouped[group_key].push_back(item);
+  }
+  jsoncons::json out = input;
+  const std::string target = out_key_.empty() ? array_key_ : out_key_;
+  out.insert_or_assign(target, std::move(grouped));
   return out;
 }
 

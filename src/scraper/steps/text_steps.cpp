@@ -972,4 +972,134 @@ void DecryptAes128Step::apply(Node, std::vector<std::string> &values,
 }
 #endif
 
+void TruncateStep::apply(Node, std::vector<std::string> &values,
+                         jsoncons::json &) {
+  for (auto &v : values) {
+    if (v.empty()) {
+      continue;
+    }
+    if (max_len_ == 0) {
+      v.clear();
+      continue;
+    }
+    const char *ptr = v.data();
+    size_t remaining = v.size();
+    size_t cp_count = 0;
+    const char *cut_pos = nullptr;
+    while (remaining > 0) {
+      if (cp_count == max_len_) {
+        cut_pos = ptr;
+        break;
+      }
+      int32_t cp = 0;
+      const char *next = utf8_iterate(ptr, remaining, &cp);
+      if (next == nullptr) {
+        // Invalid UTF-8 byte: advance by 1 byte safely.
+        ++ptr;
+        --remaining;
+      } else {
+        remaining -= static_cast<size_t>(next - ptr);
+        ptr = next;
+      }
+      ++cp_count;
+    }
+    if (cut_pos != nullptr) {
+      v.resize(static_cast<size_t>(cut_pos - v.data()));
+      v.append(suffix_);
+    }
+  }
+}
+
+void StripControlCharsStep::apply(Node, std::vector<std::string> &values,
+                                  jsoncons::json &) {
+  for (auto &v : values) {
+    std::string out;
+    out.reserve(v.size());
+    const char *ptr = v.data();
+    size_t remaining = v.size();
+    while (remaining > 0) {
+      int32_t cp = 0;
+      const char *next = utf8_iterate(ptr, remaining, &cp);
+      if (next == nullptr) {
+        // Preserve raw byte if invalid UTF-8? Skip control-range bytes.
+        const unsigned char b = static_cast<unsigned char>(*ptr);
+        if (b >= 0x20 && b != 0x7F) {
+          out.push_back(*ptr);
+        }
+        ++ptr;
+        --remaining;
+        continue;
+      }
+      const size_t char_len = static_cast<size_t>(next - ptr);
+      const utf8proc_category_t cat =
+          utf8proc_category(static_cast<utf8proc_int32_t>(cp));
+      const bool is_newline =
+          (cp == '\n' || cp == '\r' || cp == '\t');
+      const bool drop =
+          (cat == UTF8PROC_CATEGORY_CC && !(keep_newlines_ && is_newline)) ||
+          (cat == UTF8PROC_CATEGORY_CF);
+      if (!drop) {
+        out.append(ptr, char_len);
+      }
+      ptr = next;
+      remaining -= char_len;
+    }
+    v = std::move(out);
+  }
+}
+
+void HexEncodeStep::apply(Node, std::vector<std::string> &values,
+                          jsoncons::json &) {
+  for (auto &v : values) {
+    const auto *bytes = reinterpret_cast<const uint8_t *>(v.data());
+    v = xsel::common::bytes_to_hex(std::span<const uint8_t>(bytes, v.size()));
+  }
+}
+
+void HexDecodeStep::apply(Node, std::vector<std::string> &values,
+                          jsoncons::json &) {
+  for (auto &v : values) {
+    std::string decoded;
+    if (!xsel::common::hex_decode(v, decoded, allow_0x_prefix_)) {
+      throw std::runtime_error("hex_decode: invalid hexadecimal input");
+    }
+    v = std::move(decoded);
+  }
+}
+
+void HmacSha256Step::apply(Node, std::vector<std::string> &values,
+                           jsoncons::json &) {
+  constexpr size_t kBlockSize = 64;
+  std::array<uint8_t, kBlockSize> key_block{};
+  if (secret_.size() > kBlockSize) {
+    const auto hashed = sha256_bytes(secret_);
+    std::copy(hashed.begin(), hashed.end(), key_block.begin());
+  } else {
+    std::copy(secret_.begin(), secret_.end(), key_block.begin());
+  }
+
+  std::array<uint8_t, kBlockSize> ipad{};
+  std::array<uint8_t, kBlockSize> opad{};
+  for (size_t i = 0; i < kBlockSize; ++i) {
+    ipad[i] = static_cast<uint8_t>(key_block[i] ^ 0x36);
+    opad[i] = static_cast<uint8_t>(key_block[i] ^ 0x5c);
+  }
+
+  for (auto &v : values) {
+    std::string inner_input;
+    inner_input.reserve(kBlockSize + v.size());
+    inner_input.append(reinterpret_cast<const char *>(ipad.data()), kBlockSize);
+    inner_input.append(v);
+    const auto inner_hash = sha256_bytes(inner_input);
+
+    std::string outer_input;
+    outer_input.reserve(kBlockSize + inner_hash.size());
+    outer_input.append(reinterpret_cast<const char *>(opad.data()), kBlockSize);
+    outer_input.append(reinterpret_cast<const char *>(inner_hash.data()),
+                       inner_hash.size());
+    const auto mac = sha256_bytes(outer_input);
+    v = xsel::common::bytes_to_hex(mac);
+  }
+}
+
 } // namespace scraper

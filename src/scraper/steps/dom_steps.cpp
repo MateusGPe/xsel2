@@ -1415,5 +1415,154 @@ void GuardStep::apply(Node node, std::vector<std::string> &values,
   }
 }
 
+namespace {
+
+void apply_nav_node(Node target, std::string_view attr, bool own_text,
+                    bool html, const std::shared_ptr<Extractor> &sub_extractor,
+                    std::vector<std::string> &values, jsoncons::json &dict,
+                    ExecutionContext &ctx) {
+  if (!target.valid()) {
+    return;
+  }
+  if (sub_extractor) {
+    QueryResult sub_sel(target);
+    ExtractionOptions opts;
+    opts.inherit_from(ctx);
+    opts.aborted = &ctx.abort_scraper;
+    sub_extractor->extract(sub_sel, dict, "each", std::cerr, opts);
+    return;
+  }
+  if (!attr.empty()) {
+    if (auto a = target.Attribute(attr)) {
+      values.push_back(*a);
+    }
+    return;
+  }
+  if (html) {
+    values.push_back(lxq::dom::outerHtml(target.getRaw()));
+    return;
+  }
+  if (own_text) {
+    if (auto t = target.OwnText()) {
+      values.push_back(trim_ws(*t));
+    }
+    return;
+  }
+  if (auto t = target.Text()) {
+    values.push_back(trim_ws(*t));
+  }
+}
+
+} // namespace
+
+ClosestStep::ClosestStep(std::string_view selector, std::string_view attr,
+                         bool own_text, bool html, bool include_self,
+                         std::shared_ptr<Extractor> sub_extractor)
+    : selector_(SelectorParser::Create(std::string(selector))), attr_(attr),
+      own_text_(own_text), html_(html), include_self_(include_self),
+      sub_extractor_(std::move(sub_extractor)) {}
+
+void ClosestStep::apply(Node node, std::vector<std::string> &values,
+                        jsoncons::json &dict) {
+  ExecutionContext empty_ctx;
+  apply(node, values, dict, empty_ctx);
+}
+
+void ClosestStep::apply(Node node, std::vector<std::string> &values,
+                        jsoncons::json &dict, ExecutionContext &ctx) {
+  if (!node.valid()) {
+    return;
+  }
+  lxq::NativeNodePtr cur =
+      include_self_ ? node.getRaw() : lxq::dom::parent(node.getRaw());
+  while (cur != nullptr) {
+    if (xml_helpers::is_element(cur) && selector_->matches(cur)) {
+      apply_nav_node(Node(cur), attr_, own_text_, html_, sub_extractor_, values,
+                     dict, ctx);
+      return;
+    }
+    cur = lxq::dom::parent(cur);
+  }
+}
+
+void ParentStep::apply(Node node, std::vector<std::string> &values,
+                       jsoncons::json &dict) {
+  ExecutionContext empty_ctx;
+  apply(node, values, dict, empty_ctx);
+}
+
+void ParentStep::apply(Node node, std::vector<std::string> &values,
+                       jsoncons::json &dict, ExecutionContext &ctx) {
+  if (!node.valid()) {
+    return;
+  }
+  lxq::NativeNodePtr p = lxq::dom::parent(node.getRaw());
+  if (p != nullptr && xml_helpers::is_element(p)) {
+    apply_nav_node(Node(p), attr_, own_text_, html_, sub_extractor_, values,
+                   dict, ctx);
+  }
+}
+
+SiblingsStep::SiblingsStep(std::string_view selector,
+                           std::string_view direction, std::string_view attr,
+                           bool own_text, bool html,
+                           std::shared_ptr<Extractor> sub_extractor)
+    : attr_(attr), own_text_(own_text), html_(html),
+      sub_extractor_(std::move(sub_extractor)) {
+  if (!selector.empty()) {
+    selector_ = SelectorParser::Create(std::string(selector));
+  }
+  if (direction == "all" || direction.empty()) {
+    direction_ = Direction::All;
+  } else if (direction == "next") {
+    direction_ = Direction::Next;
+  } else if (direction == "prev") {
+    direction_ = Direction::Prev;
+  } else {
+    throw std::invalid_argument(
+        "siblings: direction must be 'all', 'next', or 'prev'");
+  }
+}
+
+void SiblingsStep::apply(Node node, std::vector<std::string> &values,
+                         jsoncons::json &dict) {
+  ExecutionContext empty_ctx;
+  apply(node, values, dict, empty_ctx);
+}
+
+void SiblingsStep::apply(Node node, std::vector<std::string> &values,
+                         jsoncons::json &dict, ExecutionContext &ctx) {
+  if (!node.valid()) {
+    return;
+  }
+  lxq::NativeNodePtr self_raw = node.getRaw();
+  lxq::NativeNodePtr p = lxq::dom::parent(self_raw);
+  if (p == nullptr) {
+    return;
+  }
+
+  bool seen_self = false;
+  for (lxq::NativeNodePtr cur = lxq::dom::firstChild(p); cur != nullptr;
+       cur = lxq::dom::nextSibling(cur)) {
+    if (cur == self_raw) {
+      seen_self = true;
+      continue;
+    }
+    if (!xml_helpers::is_element(cur)) {
+      continue;
+    }
+    if (direction_ == Direction::Prev && seen_self) {
+      break;
+    }
+    if (direction_ == Direction::Next && !seen_self) {
+      continue;
+    }
+    if (selector_ && !selector_->matches(cur)) {
+      continue;
+    }
+    apply_nav_node(Node(cur), attr_, own_text_, html_, sub_extractor_, values,
+                   dict, ctx);
+  }
+}
 
 } // namespace scraper

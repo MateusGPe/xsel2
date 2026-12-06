@@ -133,4 +133,35 @@ public:
              jsoncons::json &dict) override;
 };
 
+class ListsStep final : public Step {
+public:
+  ListsStep(std::string_view key = "", bool nested = true,
+            InsertOptions opts = {})
+      : key_(key), nested_(nested), opts_(opts) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  std::string key_;
+  bool nested_;
+  InsertOptions opts_;
+};
+
+class HeadingsStep final : public Step {
+public:
+  HeadingsStep(std::string_view key = "", int min_level = 1, int max_level = 6,
+               InsertOptions opts = {})
+      : key_(key), min_level_(min_level), max_level_(max_level), opts_(opts) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  std::string key_;
+  int min_level_;
+  int max_level_;
+  InsertOptions opts_;
+};
+
 } // namespace scraper

@@ -327,4 +327,64 @@ private:
 };
 #endif
 
+/// Truncates each string in `values` to at most `max_len` UTF-8 codepoints,
+/// appending `suffix` when truncated.
+class TruncateStep final : public Step {
+public:
+  TruncateStep(size_t max_len, std::string_view suffix = "...")
+      : max_len_(max_len), suffix_(suffix) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  size_t max_len_;
+  std::string suffix_;
+};
+
+/// Strips Unicode control (Cc) and format (Cf) characters using utf8proc.
+class StripControlCharsStep final : public Step {
+public:
+  explicit StripControlCharsStep(bool keep_newlines = true)
+      : keep_newlines_(keep_newlines) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  bool keep_newlines_;
+};
+
+/// Hex-encodes each string in `values` as lowercase hexadecimal.
+class HexEncodeStep final : public Step {
+public:
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+};
+
+/// Hex-decodes each string in `values` into raw bytes.
+class HexDecodeStep final : public Step {
+public:
+  explicit HexDecodeStep(bool allow_0x_prefix = true)
+      : allow_0x_prefix_(allow_0x_prefix) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  bool allow_0x_prefix_;
+};
+
+/// Computes lowercase hex HMAC-SHA256 for each string in `values`.
+class HmacSha256Step final : public Step {
+public:
+  explicit HmacSha256Step(std::string_view secret) : secret_(secret) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  std::string secret_;
+};
+
 } // namespace scraper

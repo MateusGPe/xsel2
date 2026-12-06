@@ -801,7 +801,7 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 | `set` | `(name, type="string")` | `as`, `->`, `>>` | Writes `dict`, clears `values` |
 | `append_to` | `(key, allow_empty=false)` | — | Appends `dict[key]`, clears `values` |
 | `count` | `(dict_key)` | — | Writes `dict`, clears `values` |
-| `parse_number` | `(decimal=".", thousands=",", allow_float=true, key="", compact=false)` | `to_number` | `values` (or `dict[key]` + clears `values`) |
+| `parse_number` | `(decimal=".", thousands=",", allow_float=true, key="", compact=false, si=false, si_loose=false)` | `to_number` | `values` (or `dict[key]` + clears `values`) |
 | `parse_duration` | `(key="", unit="seconds")` | — | `values` (or `dict[key]` + clears `values`) |
 | `to_int` | `(key="", default_val=null)` | — | `values` (or `dict[key]` + clears `values`) |
 | `to_float` | `(key="", default_val=null)` | — | `values` (or `dict[key]` + clears `values`) |
@@ -842,9 +842,11 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 - **Behavior**: Writes `values.size()` (as integer) to `dict[dict_key]` and **clears `values`**. Wrap in `tee { ... }` if you also want to save the items afterwards.
 - **Example**: `$("ul") { find_all("li", Text) | tee { count("item_count") } -> "items" }`
 
-#### `parse_number(decimal=".", thousands=",", allow_float=true, key="", compact=false)` / `to_number`
+#### `parse_number(decimal=".", thousands=",", allow_float=true, key="", compact=false, si=false, si_loose=false)` / `to_number`
 - **Behavior**: Extracts the first numeric token from each string in `values`, stripping currency symbols/text and `thousands`, converting `decimal` to `.`, and supporting accounting parentheses `($12.50)` → `"-12.50"`.
   - `compact` (`bool`, default `false`): When `true`, expands `K` (`1e3`), `M` (`1e6`), `B` (`1e9`), `T` (`1e12`) suffixes (case-insensitive, not followed by another letter)—e.g., `"1.2M"` → `"1200000"`.
+  - `si` (`bool`, default `false`): When `true`, expands standard case-sensitive SI prefixes (`da`, `µ`/`μ`, `Q`..`q`, where `m` = `1e-3` and `M` = `1e6`).
+  - `si_loose` (`bool`, default `false`): When `true` (takes precedence over `si` and `compact`), uses internet-friendly overrides (`k`/`K`=`1e3`, `m`/`M`=`1e6`, `g`/`G`=`1e9`, `t`/`T`=`1e12`, `b`/`B`=`1e9`) while preserving all other standard SI prefixes.
   - If `key == ""`: replaces `values` with the normalized numeric strings.
   - If `key != ""`: writes native JSON numbers to `dict[key]` and **clears `values`**.
 - **Example**: `$(".views") { text | to_number(key="views", compact=true) }`

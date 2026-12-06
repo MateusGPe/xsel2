@@ -459,4 +459,70 @@ private:
         reason_(reason) {}
 };
 
+class ClosestStep final : public Step {
+public:
+  ClosestStep(std::string_view selector, std::string_view attr = "",
+              bool own_text = false, bool html = false, bool include_self = true,
+              std::shared_ptr<Extractor> sub_extractor = nullptr);
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+  void apply(Node node, std::vector<std::string> &values, jsoncons::json &dict,
+             ExecutionContext &ctx) override;
+
+private:
+  SelectorPtr selector_;
+  std::string attr_;
+  bool own_text_;
+  bool html_;
+  bool include_self_;
+  std::shared_ptr<Extractor> sub_extractor_;
+};
+
+class ParentStep final : public Step {
+public:
+  ParentStep(std::string_view attr = "", bool own_text = false,
+             bool html = false,
+             std::shared_ptr<Extractor> sub_extractor = nullptr)
+      : attr_(attr), own_text_(own_text), html_(html),
+        sub_extractor_(std::move(sub_extractor)) {}
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+  void apply(Node node, std::vector<std::string> &values, jsoncons::json &dict,
+             ExecutionContext &ctx) override;
+
+private:
+  std::string attr_;
+  bool own_text_;
+  bool html_;
+  std::shared_ptr<Extractor> sub_extractor_;
+};
+
+class SiblingsStep final : public Step {
+public:
+  enum class Direction { All, Next, Prev };
+
+  SiblingsStep(std::string_view selector = "", std::string_view direction = "all",
+               std::string_view attr = "", bool own_text = false,
+               bool html = false,
+               std::shared_ptr<Extractor> sub_extractor = nullptr);
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+  void apply(Node node, std::vector<std::string> &values, jsoncons::json &dict,
+             ExecutionContext &ctx) override;
+
+private:
+  SelectorPtr selector_;
+  Direction direction_;
+  std::string attr_;
+  bool own_text_;
+  bool html_;
+  std::shared_ptr<Extractor> sub_extractor_;
+};
+
 } // namespace scraper

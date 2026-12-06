@@ -487,3 +487,66 @@ def test_quickjs_debug_and_mocks():
     assert len(rep["console_logs"]) == 1
     assert any(c["path"] == "window.greet" for c in rep["calls"])
     assert any(m["property"] == "chrome" for m in rep["missing_accesses"])
+
+
+def test_new_wave_steps_python_bindings():
+    html = """
+    <div class="card" data-id="99">
+      <h1>Title</h1>
+      <span class="url">HTTPS://Example.COM:443/p?b=2&a=1#top</span>
+      <span class="price">R$ 1.250,75</span>
+      <span class="size">2 GiB</span>
+      <span class="dt">2025-05-01T10:00:00Z</span>
+      <span class="txt">hello world</span>
+      <ul><li>A</li><li>B</li></ul>
+    </div>
+    """
+    s = (
+        sp.ScraperPy()
+        .select(".url")
+        .text()
+        .normalize_url()
+        .set_query_param("page", "3")
+        .set("url")
+        .select(".price")
+        .text()
+        .parse_price(key="price")
+        .select(".size")
+        .text()
+        .parse_bytes(unit="mib", key="size_mib")
+        .select(".dt")
+        .text()
+        .format_date("%Y/%m/%d", key="dt")
+        .select(".txt")
+        .text()
+        .truncate(5, "...")
+        .set("trunc")
+        .select(".txt")
+        .closest(".card", attr="data-id")
+        .set("card_id")
+        .select(".card")
+        .headings(key="headings")
+        .select(".card")
+        .lists(key="lists")
+    )
+    out = s.from_string(html)
+    assert out["url"] == "https://example.com/p?a=1&b=2&page=3"
+    assert out["price"]["currency"] == "BRL"
+    assert abs(out["price"]["amount"] - 1250.75) < 1e-6
+    assert abs(out["size_mib"] - 2048.0) < 1e-6
+    assert out["dt"] == "2025/05/01"
+    assert out["trunc"] == "hello..."
+    assert out["card_id"] == "99"
+    assert out["headings"][0]["text"] == "Title"
+    assert out["lists"][0] == ["A", "B"]
+
+    si_out = (
+        sp.ScraperPy()
+        .select("span.a").text().parse_number(key="a", si=True)
+        .select("span.b").text().parse_number(key="b", si=True)
+        .select("span.c").text().parse_number(key="c", si=True)
+        .from_string('<span class="a">1.5k</span><span class="b">450m</span><span class="c">10µ</span>')
+    )
+    assert abs(si_out["a"] - 1500.0) < 1e-9
+    assert abs(si_out["b"] - 0.45) < 1e-9
+    assert abs(si_out["c"] - 1e-5) < 1e-12

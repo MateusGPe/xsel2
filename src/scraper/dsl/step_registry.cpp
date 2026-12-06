@@ -189,6 +189,28 @@ get_method_registry() {
          auto f = parse_find_args(args, name, true);
          b.Find(f.sel, f.type, std::move(f.attrs), f.squish, f.required);
        }},
+      {"closest",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         b.Closest(as_str(require_arg(args, 0, "selector", name)),
+                   opt_str(args, 1, "attr", ""),
+                   opt_bool(args, 2, "own_text", false),
+                   opt_bool(args, 3, "html", false),
+                   opt_bool(args, 4, "include_self", true));
+       }},
+      {"parent",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.Parent(opt_str(args, 0, "attr", ""),
+                  opt_bool(args, 1, "own_text", false),
+                  opt_bool(args, 2, "html", false));
+       }},
+      {"siblings",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.Siblings(opt_str(args, 0, "selector", ""),
+                    opt_str(args, 1, "direction", "all"),
+                    opt_str(args, 2, "attr", ""),
+                    opt_bool(args, 3, "own_text", false),
+                    opt_bool(args, 4, "html", false));
+       }},
       {"extract_fields",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
          const auto &spec_val = require_arg(args, 0, "spec", name);
@@ -363,9 +385,25 @@ get_method_registry() {
          b.RegexGroups(as_str(pat), opt_flags(args, 1),
                        opt_str(args, 2, "prefix", ""));
        }},
+      {"regex_split",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         const auto &pat = require_arg(args, 0, "pattern", name);
+         b.RegexSplit(as_str(pat), opt_bool(args, 1, "keep_empty", false),
+                      opt_flags(args, 2));
+       }},
+      {"regex_count",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         const auto &pat = require_arg(args, 0, "pattern", name);
+         b.RegexCount(as_str(pat), opt_flags(args, 1),
+                      opt_str(args, 2, "key", ""));
+       }},
       {"filter",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
          b.Filter(as_str_list(require_arg(args, 0, "patterns", name)));
+       }},
+      {"filter_all",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         b.FilterAll(as_str_list(require_arg(args, 0, "patterns", name)));
        }},
       {"set",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
@@ -567,7 +605,9 @@ get_method_registry() {
                        opt_str(args, 1, "thousands", ","),
                        opt_bool(args, 2, "allow_float", true),
                        opt_str(args, 3, "key", ""), scraper::InsertOptions{},
-                       opt_bool(args, 4, "compact", false));
+                       opt_bool(args, 4, "compact", false),
+                       opt_bool(args, 5, "si", false),
+                       opt_bool(args, 6, "si_loose", false));
        }},
       {"parse_duration",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
@@ -664,6 +704,40 @@ get_method_registry() {
          }
          b.Slugify(opt_str(args, 0, "separator", "-"), max_len);
        }},
+      {"url_decode",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.UrlDecode(opt_bool(args, 0, "plus_as_space", false));
+       }},
+      {"url_encode",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.UrlEncode(opt_bool(args, 0, "space_as_plus", false));
+       }},
+      {"set_query_param",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         const auto &param = require_arg(args, 0, "name", name);
+         const auto &val = require_arg(args, 1, "value", name);
+         b.SetQueryParam(as_str(param), as_str(val));
+       }},
+      {"merge_query_params",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         const DslValue &mapping = require_arg(args, 0, "params", name);
+         if (!mapping.is_object()) {
+           throw std::runtime_error(
+               "merge_query_params() requires an object {name: value}");
+         }
+         std::vector<std::pair<std::string, std::string>> params;
+         params.reserve(mapping.get_object().size());
+         for (const auto &[k, val] : mapping.get_object()) {
+           params.emplace_back(k, as_str(val));
+         }
+         b.MergeQueryParams(std::move(params));
+       }},
+      {"normalize_url",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.NormalizeUrl(opt_bool(args, 0, "sort_query", true),
+                        opt_bool(args, 1, "strip_fragment", true),
+                        opt_bool(args, 2, "strip_default_port", true));
+       }},
       {"html",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
          b.Html(opt_bool(args, 0, "outer", false));
@@ -699,6 +773,31 @@ get_method_registry() {
       {"hash",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
          b.Hash(opt_str(args, 0, "algo", "fnv1a64"));
+       }},
+      {"truncate",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         const size_t max_len =
+             opt_non_negative_size(args, 0, "max_len", name, 0);
+         if (!find_arg(args, 0, "max_len")) {
+           (void)require_arg(args, 0, "max_len", name);
+         }
+         b.Truncate(max_len, opt_str(args, 1, "suffix", "..."));
+       }},
+      {"strip_control_chars",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.StripControlChars(opt_bool(args, 0, "keep_newlines", true));
+       }},
+      {"hex_encode",
+       [](ScraperBuilder &b, const DslArgList &, std::string_view) {
+         b.HexEncode();
+       }},
+      {"hex_decode",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.HexDecode(opt_bool(args, 0, "allow_0x_prefix", true));
+       }},
+      {"hmac_sha256",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         b.HmacSha256(as_str(require_arg(args, 0, "secret", name)));
        }},
       {"extract_many",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
@@ -744,6 +843,17 @@ get_method_registry() {
               opt_bool(args, 1, "normalize_keys", false),
               opt_bool(args, 2, "trim_values", true),
               opt_bool(args, 3, "collapse_single", true));
+       }},
+      {"lists",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.Lists(opt_str(args, 0, "key", ""),
+                 opt_bool(args, 1, "nested", true));
+       }},
+      {"headings",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.Headings(opt_str(args, 0, "key", ""),
+                    opt_int(args, 1, "min_level", 1),
+                    opt_int(args, 2, "max_level", 6));
        }},
       {"forms",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
@@ -827,6 +937,24 @@ get_method_registry() {
                      opt_str(args, 2, "key", ""), opt_str(args, 3, "tz", "UTC"),
                      scraper::InsertOptions{}, opt_str(args, 4, "now", ""));
        }},
+      {"format_date",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.FormatDate(opt_str(args, 0, "fmt", "%Y-%m-%dT%H:%M:%SZ"),
+                      opt_str(args, 1, "tz", "UTC"),
+                      opt_str(args, 2, "input_fmt", ""),
+                      opt_str(args, 3, "key", ""));
+       }},
+      {"parse_price",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.ParsePrice(opt_str(args, 0, "key", ""),
+                      opt_str(args, 1, "prefix", ""),
+                      opt_str(args, 2, "default_currency", ""));
+       }},
+      {"parse_bytes",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.ParseBytes(opt_str(args, 0, "unit", "bytes"),
+                      opt_str(args, 1, "key", ""));
+       }},
       {"unicode_normalize",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
          b.UnicodeNormalize(opt_str(args, 0, "form", "NFC"));
@@ -902,6 +1030,29 @@ get_method_registry() {
          }
          b.CoalesceKeys(std::move(rules),
                         opt_bool(args, 1, "drop_sources", true));
+       }},
+      {"unflatten_keys",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.UnflattenKeys(opt_str(args, 0, "separator", "."));
+       }},
+      {"json_pointer",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         b.JsonPointer(as_str(require_arg(args, 0, "pointer", name)),
+                       opt_str(args, 1, "key", ""));
+       }},
+      {"json_merge_patch",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         b.JsonMergePatch(as_str(require_arg(args, 0, "patch", name)));
+       }},
+      {"json_patch",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         b.JsonPatch(as_str(require_arg(args, 0, "patch", name)));
+       }},
+      {"group_by",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         b.GroupBy(as_str(require_arg(args, 0, "array_key", name)),
+                   as_str(require_arg(args, 1, "by_key", name)),
+                   opt_str(args, 2, "out_key", ""));
        }},
       {"query_params",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {

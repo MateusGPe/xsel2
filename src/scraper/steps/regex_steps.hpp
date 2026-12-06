@@ -128,4 +128,45 @@ private:
   InsertOptions opts_;
 };
 
+class RegexSplitStep final : public Step {
+public:
+  RegexSplitStep(std::string_view pattern, bool keep_empty = false,
+                 const std::optional<std::string> &flags = std::nullopt);
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  std::string pattern_str_;
+  re2::RE2 regex_;
+  bool keep_empty_;
+};
+
+class RegexCountStep final : public Step {
+public:
+  RegexCountStep(std::string_view pattern,
+                 const std::optional<std::string> &flags = std::nullopt,
+                 std::string_view key = "");
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  std::string pattern_str_;
+  re2::RE2 regex_;
+  std::string key_;
+};
+
+class FilterAllStep final : public Step {
+public:
+  explicit FilterAllStep(const std::vector<std::string> &patterns);
+
+  void apply(Node node, std::vector<std::string> &values,
+             jsoncons::json &dict) override;
+
+private:
+  AhoCorasick ac_;
+  bool empty_patterns_ = false;
+};
+
 } // namespace scraper

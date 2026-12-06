@@ -412,4 +412,144 @@ void SlugifyStep::apply(Node, std::vector<std::string> &values,
   }
 }
 
+namespace {
+
+bool is_unreserved_uri_char(unsigned char ch) noexcept {
+  return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+         (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' ||
+         ch == '~';
+}
+
+std::string encode_uri_component(std::string_view input, bool space_as_plus) {
+  static constexpr char kHex[] = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(input.size());
+  for (unsigned char ch : input) {
+    if (is_unreserved_uri_char(ch)) {
+      out.push_back(static_cast<char>(ch));
+    } else if (space_as_plus && ch == ' ') {
+      out.push_back('+');
+    } else {
+      out.push_back('%');
+      out.push_back(kHex[(ch >> 4) & 0x0F]);
+      out.push_back(kHex[ch & 0x0F]);
+    }
+  }
+  return out;
+}
+
+std::string update_query_params_in_uri(
+    std::string_view uri_str,
+    const std::vector<std::pair<std::string, std::string>> &updates) {
+  auto uri = xsel::common::parse_uri(uri_str);
+  if (!uri) {
+    return std::string(uri_str);
+  }
+
+  std::vector<std::pair<std::string, std::string>> pairs;
+  if (!uri->query.empty()) {
+    for (std::string_view raw_pair :
+         absl::StrSplit(uri->query, '&', absl::SkipEmpty())) {
+      const auto [raw_k, raw_v] = split_query_pair(raw_pair);
+      pairs.emplace_back(decode_uri_component(raw_k),
+                         decode_uri_component(raw_v));
+    }
+  }
+
+  for (const auto &[k, v] : updates) {
+    bool replaced = false;
+    for (auto &existing : pairs) {
+      if (existing.first == k) {
+        existing.second = v;
+        replaced = true;
+      }
+    }
+    if (!replaced) {
+      pairs.emplace_back(k, v);
+    }
+  }
+
+  std::vector<std::string> encoded_pairs;
+  encoded_pairs.reserve(pairs.size());
+  for (const auto &[k, v] : pairs) {
+    encoded_pairs.push_back(encode_uri_component(k, false) + "=" +
+                            encode_uri_component(v, false));
+  }
+  uri->query = absl::StrJoin(encoded_pairs, "&");
+  uri->has_query = !uri->query.empty();
+  return xsel::common::save_uri(*uri);
+}
+
+} // namespace
+
+void UrlDecodeStep::apply(Node, std::vector<std::string> &values,
+                          jsoncons::json &) {
+  for (auto &v : values) {
+    v = xsel::common::percent_decode(v, plus_as_space_);
+  }
+}
+
+void UrlEncodeStep::apply(Node, std::vector<std::string> &values,
+                          jsoncons::json &) {
+  for (auto &v : values) {
+    v = encode_uri_component(v, space_as_plus_);
+  }
+}
+
+void SetQueryParamStep::apply(Node, std::vector<std::string> &values,
+                              jsoncons::json &) {
+  const std::vector<std::pair<std::string, std::string>> updates = {
+      {name_, value_}};
+  for (auto &v : values) {
+    v = update_query_params_in_uri(v, updates);
+  }
+}
+
+void MergeQueryParamsStep::apply(Node, std::vector<std::string> &values,
+                                 jsoncons::json &) {
+  if (params_.empty()) {
+    return;
+  }
+  for (auto &v : values) {
+    v = update_query_params_in_uri(v, params_);
+  }
+}
+
+void NormalizeUrlStep::apply(Node, std::vector<std::string> &values,
+                             jsoncons::json &) {
+  for (auto &v : values) {
+    auto uri = xsel::common::parse_uri(v);
+    if (!uri) {
+      continue;
+    }
+    uri->scheme = absl::AsciiStrToLower(uri->scheme);
+    uri->host = absl::AsciiStrToLower(uri->host);
+    if (strip_default_port_) {
+      if ((uri->scheme == "http" && uri->port == "80") ||
+          (uri->scheme == "https" && uri->port == "443")) {
+        uri->port.clear();
+      }
+    }
+    if (!uri->path.empty()) {
+      uri->path = xsel::common::detail::remove_dot_segments(uri->path);
+    } else if (uri->has_authority) {
+      uri->path = "/";
+    }
+    if (sort_query_ && !uri->query.empty()) {
+      std::vector<std::string> parts;
+      for (std::string_view p :
+           absl::StrSplit(uri->query, '&', absl::SkipEmpty())) {
+        parts.emplace_back(p);
+      }
+      std::sort(parts.begin(), parts.end());
+      uri->query = absl::StrJoin(parts, "&");
+    }
+    if (strip_fragment_) {
+      uri->fragment.clear();
+      uri->has_fragment = false;
+    }
+    v = xsel::common::save_uri(*uri);
+  }
+}
+
 } // namespace scraper

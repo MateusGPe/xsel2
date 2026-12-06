@@ -323,6 +323,24 @@ public:
     return self();
   }
 
+  Derived &FilterAll(const std::vector<std::string> &patterns) {
+    add_step(std::make_shared<FilterAllStep>(patterns));
+    return self();
+  }
+
+  Derived &RegexSplit(std::string_view pattern, bool keep_empty = false,
+                      const std::optional<std::string> &flags = std::nullopt) {
+    add_step(std::make_shared<RegexSplitStep>(pattern, keep_empty, flags));
+    return self();
+  }
+
+  Derived &RegexCount(std::string_view pattern,
+                      const std::optional<std::string> &flags = std::nullopt,
+                      std::string_view key = "") {
+    add_step(std::make_shared<RegexCountStep>(pattern, flags, key));
+    return self();
+  }
+
   Derived &Find(std::string_view sel,
                 QueryAllStep::Type type = QueryAllStep::Type::Text,
                 std::vector<std::string> attrs = {}, bool squish = true,
@@ -549,9 +567,11 @@ public:
   Derived &ParseNumber(std::string_view decimal = ".",
                        std::string_view thousands = ",",
                        bool allow_float = true, std::string_view key = "",
-                       InsertOptions opts = {}, bool compact = false) {
+                       InsertOptions opts = {}, bool compact = false,
+                       bool si = false, bool si_loose = false) {
     add_step(std::make_shared<ParseNumberStep>(decimal, thousands, allow_float,
-                                               key, opts, compact));
+                                               key, opts, compact, si,
+                                               si_loose));
     return self();
   }
 
@@ -627,6 +647,34 @@ public:
   Derived &Slugify(std::string_view separator = "-",
                    std::optional<size_t> max_len = std::nullopt) {
     add_step(std::make_shared<SlugifyStep>(separator, max_len));
+    return self();
+  }
+
+  Derived &UrlDecode(bool plus_as_space = false) {
+    add_step(std::make_shared<UrlDecodeStep>(plus_as_space));
+    return self();
+  }
+
+  Derived &UrlEncode(bool space_as_plus = false) {
+    add_step(std::make_shared<UrlEncodeStep>(space_as_plus));
+    return self();
+  }
+
+  Derived &SetQueryParam(std::string_view name, std::string_view value) {
+    add_step(std::make_shared<SetQueryParamStep>(name, value));
+    return self();
+  }
+
+  Derived &MergeQueryParams(
+      std::vector<std::pair<std::string, std::string>> params) {
+    add_step(std::make_shared<MergeQueryParamsStep>(std::move(params)));
+    return self();
+  }
+
+  Derived &NormalizeUrl(bool sort_query = true, bool strip_fragment = true,
+                        bool strip_default_port = true) {
+    add_step(std::make_shared<NormalizeUrlStep>(sort_query, strip_fragment,
+                                                strip_default_port));
     return self();
   }
 
@@ -721,6 +769,18 @@ public:
     return self();
   }
 
+  Derived &Lists(std::string_view key = "", bool nested = true,
+                 InsertOptions opts = {}) {
+    add_step(std::make_shared<ListsStep>(key, nested, opts));
+    return self();
+  }
+
+  Derived &Headings(std::string_view key = "", int min_level = 1,
+                    int max_level = 6, InsertOptions opts = {}) {
+    add_step(std::make_shared<HeadingsStep>(key, min_level, max_level, opts));
+    return self();
+  }
+
   Derived &Forms(std::string_view key = "", bool include_hidden = true,
                  bool include_options = true, std::string_view base_url = "",
                  InsertOptions opts = {}) {
@@ -808,6 +868,28 @@ public:
                      std::string_view key = "", std::string_view tz = "UTC",
                      InsertOptions opts = {}, std::string_view now = "") {
     add_step(std::make_shared<ParseDateStep>(fmt, output, key, tz, opts, now));
+    return self();
+  }
+
+  Derived &FormatDate(std::string_view fmt = "%Y-%m-%dT%H:%M:%SZ",
+                      std::string_view tz = "UTC",
+                      std::string_view input_fmt = "",
+                      std::string_view key = "", InsertOptions opts = {}) {
+    add_step(std::make_shared<FormatDateStep>(fmt, tz, input_fmt, key, opts));
+    return self();
+  }
+
+  Derived &ParsePrice(std::string_view key = "", std::string_view prefix = "",
+                      std::string_view default_currency = "",
+                      InsertOptions opts = {}) {
+    add_step(
+        std::make_shared<ParsePriceStep>(key, prefix, default_currency, opts));
+    return self();
+  }
+
+  Derived &ParseBytes(std::string_view unit = "bytes",
+                      std::string_view key = "", InsertOptions opts = {}) {
+    add_step(std::make_shared<ParseBytesStep>(unit, key, opts));
     return self();
   }
 
@@ -904,6 +986,31 @@ public:
   }
 #endif
 
+  Derived &Truncate(size_t max_len, std::string_view suffix = "...") {
+    add_step(std::make_shared<TruncateStep>(max_len, suffix));
+    return self();
+  }
+
+  Derived &StripControlChars(bool keep_newlines = true) {
+    add_step(std::make_shared<StripControlCharsStep>(keep_newlines));
+    return self();
+  }
+
+  Derived &HexEncode() {
+    add_step(std::make_shared<HexEncodeStep>());
+    return self();
+  }
+
+  Derived &HexDecode(bool allow_0x_prefix = true) {
+    add_step(std::make_shared<HexDecodeStep>(allow_0x_prefix));
+    return self();
+  }
+
+  Derived &HmacSha256(std::string_view secret) {
+    add_step(std::make_shared<HmacSha256Step>(secret));
+    return self();
+  }
+
 #ifdef XSEL_USE_PHONE
   Derived &FormatPhone(std::string_view default_country = "US",
                        std::string_view style = "e164",
@@ -944,6 +1051,32 @@ public:
     return self();
   }
 
+  Derived &UnflattenKeys(std::string_view separator = ".") {
+    add_dict_step(std::make_shared<UnflattenDictStep>(separator));
+    return self();
+  }
+
+  Derived &JsonPointer(std::string_view pointer, std::string_view key = "") {
+    add_dict_step(std::make_shared<JsonPointerStep>(pointer, key));
+    return self();
+  }
+
+  Derived &JsonMergePatch(std::string_view patch_json) {
+    add_dict_step(std::make_shared<JsonMergePatchStep>(patch_json));
+    return self();
+  }
+
+  Derived &JsonPatch(std::string_view patch_json) {
+    add_dict_step(std::make_shared<JsonPatchStep>(patch_json));
+    return self();
+  }
+
+  Derived &GroupBy(std::string_view array_key, std::string_view by_key,
+                   std::string_view out_key = "") {
+    add_dict_step(std::make_shared<GroupByStep>(array_key, by_key, out_key));
+    return self();
+  }
+
   Derived &QueryParams(std::vector<QueryParamsStep::ParamMapping> param_to_key,
                        std::string_view default_val = "",
                        InsertOptions opts = {}) {
@@ -966,6 +1099,34 @@ public:
       ext->append_step(std::move(step));
     }
     add_step(std::make_shared<SubExtractStep>(std::move(ext)));
+    return self();
+  }
+
+  Derived &Closest(std::string_view selector, std::string_view attr = "",
+                   bool own_text = false, bool html = false,
+                   bool include_self = true,
+                   std::shared_ptr<Extractor> sub_extractor = nullptr) {
+    add_step(std::make_shared<ClosestStep>(selector, attr, own_text, html,
+                                           include_self,
+                                           std::move(sub_extractor)));
+    return self();
+  }
+
+  Derived &Parent(std::string_view attr = "", bool own_text = false,
+                  bool html = false,
+                  std::shared_ptr<Extractor> sub_extractor = nullptr) {
+    add_step(std::make_shared<ParentStep>(attr, own_text, html,
+                                          std::move(sub_extractor)));
+    return self();
+  }
+
+  Derived &Siblings(std::string_view selector = "",
+                    std::string_view direction = "all",
+                    std::string_view attr = "", bool own_text = false,
+                    bool html = false,
+                    std::shared_ptr<Extractor> sub_extractor = nullptr) {
+    add_step(std::make_shared<SiblingsStep>(selector, direction, attr, own_text,
+                                            html, std::move(sub_extractor)));
     return self();
   }
 

@@ -1329,4 +1329,123 @@ void VisibleTextStep::apply(Node node, std::vector<std::string> &values,
   values.push_back(extract_visible_node(node.getRaw(), rules));
 }
 
+namespace {
+
+jsoncons::json extract_list_element(lxq::NativeNodePtr list_node, bool nested) {
+  jsoncons::json items = jsoncons::json::array();
+  for (lxq::NativeNodePtr c = lxq::dom::firstChild(list_node); c != nullptr;
+       c = lxq::dom::nextSibling(c)) {
+    if (!xml_helpers::is_element(c) || !tag_equals_ci(c, "li")) {
+      continue;
+    }
+    if (!nested) {
+      items.push_back(trim_ws(lxq::dom::nodeContent(c)));
+      continue;
+    }
+
+    // Collect own/non-list text + any nested <ul>/<ol> children.
+    std::string text;
+    jsoncons::json sub_lists = jsoncons::json::array();
+    for (lxq::NativeNodePtr lc = lxq::dom::firstChild(c); lc != nullptr;
+         lc = lxq::dom::nextSibling(lc)) {
+      if (xml_helpers::is_element(lc) &&
+          (tag_equals_ci(lc, "ul") || tag_equals_ci(lc, "ol"))) {
+        sub_lists.push_back(extract_list_element(lc, nested));
+      } else {
+        std::string chunk = lxq::dom::nodeContent(lc);
+        if (!chunk.empty()) {
+          if (!text.empty() && !std::isspace(static_cast<unsigned char>(text.back())) &&
+              !std::isspace(static_cast<unsigned char>(chunk.front()))) {
+            text.push_back(' ');
+          }
+          text.append(chunk);
+        }
+      }
+    }
+    std::string cleaned = trim_ws(text);
+    if (sub_lists.empty()) {
+      items.push_back(std::move(cleaned));
+    } else {
+      jsoncons::json obj = jsoncons::json::object();
+      obj.insert_or_assign("text", std::move(cleaned));
+      obj.insert_or_assign("items", std::move(sub_lists));
+      items.push_back(std::move(obj));
+    }
+  }
+  return items;
+}
+
+void collect_lists_recursive(lxq::NativeNodePtr cur, bool nested,
+                             jsoncons::json &out) {
+  for (lxq::NativeNodePtr c = lxq::dom::firstChild(cur); c != nullptr;
+       c = lxq::dom::nextSibling(c)) {
+    if (!xml_helpers::is_element(c)) {
+      continue;
+    }
+    if (tag_equals_ci(c, "ul") || tag_equals_ci(c, "ol")) {
+      out.push_back(extract_list_element(c, nested));
+    } else {
+      collect_lists_recursive(c, nested, out);
+    }
+  }
+}
+
+int parse_heading_level(lxq::NativeNodePtr n) {
+  const std::string_view name = lxq::dom::localName(n);
+  if (name.size() == 2 && (name[0] == 'h' || name[0] == 'H') &&
+      name[1] >= '1' && name[1] <= '6') {
+    return name[1] - '0';
+  }
+  return 0;
+}
+
+void collect_headings_recursive(lxq::NativeNodePtr cur, int min_lvl,
+                                int max_lvl, jsoncons::json &out) {
+  for (lxq::NativeNodePtr c = lxq::dom::firstChild(cur); c != nullptr;
+       c = lxq::dom::nextSibling(c)) {
+    if (!xml_helpers::is_element(c)) {
+      continue;
+    }
+    const int lvl = parse_heading_level(c);
+    if (lvl >= min_lvl && lvl <= max_lvl) {
+      jsoncons::json obj = jsoncons::json::object();
+      obj.insert_or_assign("level", lvl);
+      obj.insert_or_assign("text", trim_ws(lxq::dom::nodeContent(c)));
+      std::string id = get_attr_str(c, "id");
+      if (!id.empty()) {
+        obj.insert_or_assign("id", std::move(id));
+      }
+      out.push_back(std::move(obj));
+    }
+    collect_headings_recursive(c, min_lvl, max_lvl, out);
+  }
+}
+
+} // namespace
+
+void ListsStep::apply(Node node, std::vector<std::string> &values,
+                      jsoncons::json &dict) {
+  if (!node.valid()) {
+    return;
+  }
+  jsoncons::json result = jsoncons::json::array();
+  lxq::NativeNodePtr raw = node.getRaw();
+  if (tag_equals_ci(raw, "ul") || tag_equals_ci(raw, "ol")) {
+    result.push_back(extract_list_element(raw, nested_));
+  } else {
+    collect_lists_recursive(raw, nested_, result);
+  }
+  store_step_json(key_, std::move(result), opts_, values, dict);
+}
+
+void HeadingsStep::apply(Node node, std::vector<std::string> &values,
+                         jsoncons::json &dict) {
+  if (!node.valid()) {
+    return;
+  }
+  jsoncons::json result = jsoncons::json::array();
+  collect_headings_recursive(node.getRaw(), min_level_, max_level_, result);
+  store_step_json(key_, std::move(result), opts_, values, dict);
+}
+
 } // namespace scraper

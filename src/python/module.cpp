@@ -609,6 +609,14 @@ PYBIND11_MODULE(_scraperpy, m) {
            py::return_value_policy::reference_internal)
       .def("filter", &ScraperPy::Filter, py::arg("patterns"),
            py::return_value_policy::reference_internal)
+      .def("filter_all", &ScraperPy::FilterAll, py::arg("patterns"),
+           py::return_value_policy::reference_internal)
+      .def("regex_split", &ScraperPy::RegexSplit, py::arg("pattern"),
+           py::arg("keep_empty") = false, py::arg("flags") = std::nullopt,
+           py::return_value_policy::reference_internal)
+      .def("regex_count", &ScraperPy::RegexCount, py::arg("pattern"),
+           py::arg("flags") = std::nullopt, py::arg("key") = "",
+           py::return_value_policy::reference_internal)
       .def(
           "set",
           [](ScraperPy &self, const std::string &name,
@@ -768,7 +776,8 @@ PYBIND11_MODULE(_scraperpy, m) {
       .def("parse_number", &ScraperPy::ParseNumber, py::arg("decimal") = ".",
            py::arg("thousands") = ",", py::arg("allow_float") = true,
            py::arg("key") = "", py::arg("opts") = scraper::InsertOptions{},
-           py::arg("compact") = false,
+           py::arg("compact") = false, py::arg("si") = false,
+           py::arg("si_loose") = false,
            py::return_value_policy::reference_internal)
       .def("parse_duration", &ScraperPy::ParseDuration, py::arg("key") = "",
            py::arg("unit") = "seconds",
@@ -832,6 +841,27 @@ PYBIND11_MODULE(_scraperpy, m) {
       .def("slugify", &ScraperPy::Slugify, py::arg("separator") = "-",
            py::arg("max_len") = std::nullopt,
            py::return_value_policy::reference_internal)
+      .def("url_decode", &ScraperPy::UrlDecode,
+           py::arg("plus_as_space") = false,
+           py::return_value_policy::reference_internal)
+      .def("url_encode", &ScraperPy::UrlEncode,
+           py::arg("space_as_plus") = false,
+           py::return_value_policy::reference_internal)
+      .def("set_query_param", &ScraperPy::SetQueryParam, py::arg("name"),
+           py::arg("value"), py::return_value_policy::reference_internal)
+      .def(
+          "merge_query_params",
+          [](ScraperPy &self,
+             const std::map<std::string, std::string> &params) -> ScraperPy & {
+            std::vector<std::pair<std::string, std::string>> vec(params.begin(),
+                                                                 params.end());
+            return self.MergeQueryParams(std::move(vec));
+          },
+          py::arg("params"), py::return_value_policy::reference_internal)
+      .def("normalize_url", &ScraperPy::NormalizeUrl,
+           py::arg("sort_query") = true, py::arg("strip_fragment") = true,
+           py::arg("strip_default_port") = true,
+           py::return_value_policy::reference_internal)
       .def("html", &ScraperPy::Html, py::arg("outer") = false,
            py::return_value_policy::reference_internal)
       .def(
@@ -854,6 +884,19 @@ PYBIND11_MODULE(_scraperpy, m) {
            py::arg("urlsafe") = false,
            py::return_value_policy::reference_internal)
       .def("hash", &ScraperPy::Hash, py::arg("algo") = "fnv1a64",
+           py::return_value_policy::reference_internal)
+      .def("truncate", &ScraperPy::Truncate, py::arg("max_len"),
+           py::arg("suffix") = "...",
+           py::return_value_policy::reference_internal)
+      .def("strip_control_chars", &ScraperPy::StripControlChars,
+           py::arg("keep_newlines") = true,
+           py::return_value_policy::reference_internal)
+      .def("hex_encode", &ScraperPy::HexEncode,
+           py::return_value_policy::reference_internal)
+      .def("hex_decode", &ScraperPy::HexDecode,
+           py::arg("allow_0x_prefix") = true,
+           py::return_value_policy::reference_internal)
+      .def("hmac_sha256", &ScraperPy::HmacSha256, py::arg("secret"),
            py::return_value_policy::reference_internal)
       .def("extract_many", &ScraperPy::ExtractMany, py::arg("patterns"),
            py::arg("unique") = true,
@@ -882,6 +925,42 @@ PYBIND11_MODULE(_scraperpy, m) {
            py::arg("collapse_single") = true,
            py::arg("opts") = scraper::InsertOptions{},
            py::return_value_policy::reference_internal)
+      .def("lists", &ScraperPy::Lists, py::arg("key") = "",
+           py::arg("nested") = true, py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+      .def("headings", &ScraperPy::Headings, py::arg("key") = "",
+           py::arg("min_level") = 1, py::arg("max_level") = 6,
+           py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+      .def(
+          "closest",
+          [](ScraperPy &self, const std::string &selector,
+             const std::string &attr, bool own_text, bool html,
+             bool include_self) -> ScraperPy & {
+            return self.Closest(selector, attr, own_text, html, include_self);
+          },
+          py::arg("selector"), py::arg("attr") = "",
+          py::arg("own_text") = false, py::arg("html") = false,
+          py::arg("include_self") = true,
+          py::return_value_policy::reference_internal)
+      .def(
+          "parent",
+          [](ScraperPy &self, const std::string &attr, bool own_text,
+             bool html) -> ScraperPy & {
+            return self.Parent(attr, own_text, html);
+          },
+          py::arg("attr") = "", py::arg("own_text") = false,
+          py::arg("html") = false, py::return_value_policy::reference_internal)
+      .def(
+          "siblings",
+          [](ScraperPy &self, const std::string &selector,
+             const std::string &direction, const std::string &attr,
+             bool own_text, bool html) -> ScraperPy & {
+            return self.Siblings(selector, direction, attr, own_text, html);
+          },
+          py::arg("selector") = "", py::arg("direction") = "all",
+          py::arg("attr") = "", py::arg("own_text") = false,
+          py::arg("html") = false, py::return_value_policy::reference_internal)
       .def("forms", &ScraperPy::Forms, py::arg("key") = "",
            py::arg("include_hidden") = true, py::arg("include_options") = true,
            py::arg("base_url") = "", py::arg("opts") = scraper::InsertOptions{},
@@ -966,6 +1045,30 @@ PYBIND11_MODULE(_scraperpy, m) {
           },
           py::arg("mapping"), py::arg("drop_sources") = true,
           py::return_value_policy::reference_internal)
+      .def("unflatten_keys", &ScraperPy::UnflattenKeys,
+           py::arg("separator") = ".",
+           py::return_value_policy::reference_internal)
+      .def("json_pointer", &ScraperPy::JsonPointer, py::arg("pointer"),
+           py::arg("key") = "", py::return_value_policy::reference_internal)
+      .def("json_merge_patch", &ScraperPy::JsonMergePatch,
+           py::arg("patch_json"), py::return_value_policy::reference_internal)
+      .def("json_patch", &ScraperPy::JsonPatch, py::arg("patch_json"),
+           py::return_value_policy::reference_internal)
+      .def("group_by", &ScraperPy::GroupBy, py::arg("array_key"),
+           py::arg("by_key"), py::arg("out_key") = "",
+           py::return_value_policy::reference_internal)
+      .def("format_date", &ScraperPy::FormatDate,
+           py::arg("fmt") = "%Y-%m-%dT%H:%M:%SZ", py::arg("tz") = "UTC",
+           py::arg("input_fmt") = "", py::arg("key") = "",
+           py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+      .def("parse_price", &ScraperPy::ParsePrice, py::arg("key") = "",
+           py::arg("prefix") = "", py::arg("default_currency") = "",
+           py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+      .def("parse_bytes", &ScraperPy::ParseBytes, py::arg("unit") = "bytes",
+           py::arg("key") = "", py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
       .def(
           "query_params",
           [](ScraperPy &self, const py::object &mapping,

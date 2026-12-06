@@ -423,3 +423,70 @@ TEST_CASE("XPathStep and lxq::NodeType work across DOM backends") {
   }
 #endif
 }
+
+TEST_CASE("Wave 3 new steps: DOM navigation and extraction", "[steps][wave3]") {
+  scraper::dsl::DslParser parser;
+
+  SECTION("closest, parent, siblings via DSL") {
+    const std::string html = R"(
+      <div class="card" data-id="42">
+        <div class="row">
+          <span class="label">Price</span>
+          <span class="val">$19.99</span>
+          <span class="extra">In stock</span>
+        </div>
+      </div>
+    )";
+    const auto out =
+        parser
+            .parse(R"(
+s = Scraper()
+  .select('.label').closest('.card', attr='data-id').set('card_id')
+  .select('.label').parent(attr='class').set('parent_class')
+  .select('.label').siblings('.val', direction='next').set('next_val')
+  .select('.extra').siblings(direction='prev').set('prev_all')
+)")
+            .at("s")
+            .scrape_from_string(html);
+
+    CHECK(out.at("card_id").as<std::string>() == "42");
+    CHECK(out.at("parent_class").as<std::string>() == "row");
+    CHECK(out.at("next_val").as<std::string>() == "$19.99");
+    REQUIRE(out.at("prev_all").is_array());
+    CHECK(out.at("prev_all").size() == 2);
+  }
+
+  SECTION("lists and headings via DSL") {
+    const std::string html = R"(
+      <article>
+        <h1 id="intro">Introduction</h1>
+        <p>Body</p>
+        <h2 id="sub">Subsection</h2>
+        <ul>
+          <li>One</li>
+          <li>Two<ul><li>Two.A</li><li>Two.B</li></ul></li>
+        </ul>
+      </article>
+    )";
+    const auto out =
+        parser
+            .parse(R"(
+s = Scraper()
+  .select('article').headings(key='toc')
+  .select('article').lists(key='lists', nested=true)
+)")
+            .at("s")
+            .scrape_from_string(html);
+
+    REQUIRE(out.at("toc").size() == 2);
+    CHECK(out.at("toc")[0].at("level").as<int>() == 1);
+    CHECK(out.at("toc")[0].at("text").as<std::string>() == "Introduction");
+    CHECK(out.at("toc")[0].at("id").as<std::string>() == "intro");
+    CHECK(out.at("toc")[1].at("level").as<int>() == 2);
+
+    REQUIRE(out.at("lists").size() == 1);
+    CHECK(out.at("lists")[0][0].as<std::string>() == "One");
+    CHECK(out.at("lists")[0][1].at("text").as<std::string>() == "Two");
+    CHECK(out.at("lists")[0][1].at("items")[0].size() == 2);
+  }
+}
