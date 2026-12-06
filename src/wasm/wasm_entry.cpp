@@ -114,13 +114,8 @@ std::string run_dsl(const std::string &html, const std::string &dsl,
                     const std::string &scraper_name, bool compact) {
   const auto start = std::chrono::steady_clock::now();
   try {
-    const std::string &effective_dsl =
-        (dsl_arg.find('=') != std::string::npos ||
-         dsl_arg.find("Scraper") != std::string::npos)
-            ? dsl_arg
-            : dsl;
     scraper::dsl::DslParser parser;
-    auto scrapers = parser.parse(effective_dsl);
+    auto scrapers = parser.parse(dsl);
     const jsoncons::json out =
         xsel::cli::run_dsl_scrapers(scrapers, scraper_name, html);
     return make_envelope(true, xsel::cli::format_json(out, compact), "",
