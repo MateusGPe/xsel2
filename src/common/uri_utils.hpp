@@ -52,38 +52,47 @@ inline void pop_last_segment(std::string &out) {
   }
 }
 
+[[nodiscard]] inline bool is_valid_port(std::string_view port) noexcept {
+  for (unsigned char c : port) {
+    if (c < '0' || c > '9') {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// RFC 3986 Section 5.2.4 remove_dot_segments.
 [[nodiscard]] inline std::string remove_dot_segments(std::string_view input) {
-  std::string in(input);
+  std::string_view in = input;
   std::string out;
   out.reserve(in.size());
 
   while (!in.empty()) {
     if (in.starts_with("../")) {
-      in.erase(0, 3);
+      in.remove_prefix(3);
     } else if (in.starts_with("./")) {
-      in.erase(0, 2);
+      in.remove_prefix(2);
     } else if (in.starts_with("/./")) {
-      in.erase(0, 2);
+      in.remove_prefix(2);
     } else if (in == "/.") {
       in = "/";
     } else if (in.starts_with("/../")) {
-      in.erase(0, 3);
+      in.remove_prefix(3);
       pop_last_segment(out);
     } else if (in == "/..") {
       in = "/";
       pop_last_segment(out);
     } else if (in == "." || in == "..") {
-      in.clear();
+      in = {};
     } else {
       const size_t start = (in.front() == '/') ? 1 : 0;
       const size_t next_slash = in.find('/', start);
-      if (next_slash == std::string::npos) {
+      if (next_slash == std::string_view::npos) {
         out.append(in);
-        in.clear();
+        in = {};
       } else {
-        out.append(in, 0, next_slash);
-        in.erase(0, next_slash);
+        out.append(in.substr(0, next_slash));
+        in.remove_prefix(next_slash);
       }
     }
   }
@@ -175,12 +184,20 @@ inline void pop_last_segment(std::string &out) {
         if (auth[close_br + 1] != ':') {
           return std::nullopt;
         }
-        out.port = std::string(auth.substr(close_br + 2));
+        const std::string_view port = auth.substr(close_br + 2);
+        if (!detail::is_valid_port(port)) {
+          return std::nullopt;
+        }
+        out.port = std::string(port);
       }
     } else if (const size_t port_colon = auth.rfind(':');
                port_colon != std::string_view::npos) {
+      const std::string_view port = auth.substr(port_colon + 1);
+      if (!detail::is_valid_port(port)) {
+        return std::nullopt;
+      }
       out.host = std::string(auth.substr(0, port_colon));
-      out.port = std::string(auth.substr(port_colon + 1));
+      out.port = std::string(port);
     } else {
       out.host = std::string(auth);
     }
@@ -227,9 +244,6 @@ inline void pop_last_segment(std::string &out) {
   if (base.empty()) {
     return std::string(ref);
   }
-  if (ref.empty()) {
-    return std::string(base);
-  }
   auto r = parse_uri(ref);
   auto b = parse_uri(base);
   if (!r || !b) {
@@ -237,24 +251,22 @@ inline void pop_last_segment(std::string &out) {
   }
 
   UriParts t;
+  auto copy_authority_and_path = [&](const UriParts &src) {
+    t.has_authority = src.has_authority;
+    t.userinfo = src.userinfo;
+    t.host = src.host;
+    t.port = src.port;
+    t.path = detail::remove_dot_segments(src.path);
+    t.has_query = src.has_query;
+    t.query = src.query;
+  };
+
   if (!r->scheme.empty()) {
     t.scheme = r->scheme;
-    t.has_authority = r->has_authority;
-    t.userinfo = r->userinfo;
-    t.host = r->host;
-    t.port = r->port;
-    t.path = detail::remove_dot_segments(r->path);
-    t.has_query = r->has_query;
-    t.query = r->query;
+    copy_authority_and_path(*r);
   } else {
     if (r->has_authority) {
-      t.has_authority = true;
-      t.userinfo = r->userinfo;
-      t.host = r->host;
-      t.port = r->port;
-      t.path = detail::remove_dot_segments(r->path);
-      t.has_query = r->has_query;
-      t.query = r->query;
+      copy_authority_and_path(*r);
     } else {
       if (r->path.empty()) {
         t.path = b->path;
@@ -266,12 +278,10 @@ inline void pop_last_segment(std::string &out) {
           t.query = b->query;
         }
       } else {
-        if (r->path.front() == '/') {
-          t.path = detail::remove_dot_segments(r->path);
-        } else {
-          t.path =
-              detail::remove_dot_segments(detail::merge_paths(*b, r->path));
-        }
+        t.path = detail::remove_dot_segments(
+            r->path.front() == '/' ? std::string_view(r->path)
+                                   : std::string_view(
+                                         detail::merge_paths(*b, r->path)));
         t.has_query = r->has_query;
         t.query = r->query;
       }

@@ -341,7 +341,7 @@ TEST_CASE("DOM selection edge cases: squish defaults, attribute fallback, exists
 TEST_CASE("XPathStep and lxq::NodeType work across DOM backends") {
   Document doc;
   REQUIRE(doc.parseMemory(
-      R"(<html><body><div class="card"><a href="/a">Alpha</a><span>Beta</span></div></body></html>)"));
+      R"(<html><body><!--note--><div class="card"><a href="/a">Alpha</a><span>Beta</span></div></body></html>)"));
   auto root = doc.root();
   REQUIRE(root.has_value());
   CHECK(root->GetNodeType() == lxq::NodeType::Element);
@@ -353,6 +353,12 @@ TEST_CASE("XPathStep and lxq::NodeType work across DOM backends") {
   REQUIRE(text.has_value());
   CHECK(text->GetNodeType() == lxq::NodeType::Text);
 
+  auto body = root->FindFirst("body");
+  REQUIRE(body.has_value());
+  auto comment = body->FirstChild();
+  REQUIRE(comment.has_value());
+  CHECK(comment->GetNodeType() == lxq::NodeType::Comment);
+
   jsoncons::json dict = jsoncons::json::object();
   std::vector<std::string> vals;
   scraper::XPathStep("//a").apply(*root, vals, dict);
@@ -361,4 +367,59 @@ TEST_CASE("XPathStep and lxq::NodeType work across DOM backends") {
   vals.clear();
   scraper::XPathStep("//a", "href").apply(*root, vals, dict);
   CHECK(vals == std::vector<std::string>{"/a"});
+
+  // Attribute extraction on non-element node yields nothing
+  vals.clear();
+  scraper::XPathStep("//a/text()", "href").apply(*root, vals, dict);
+  CHECK(vals.empty());
+
+  // Scalar XPath expressions (number, string, boolean)
+  vals.clear();
+  scraper::XPathStep("count(//a)").apply(*root, vals, dict);
+  CHECK(vals == std::vector<std::string>{"1"});
+
+  vals.clear();
+  scraper::XPathStep("string(//a)").apply(*root, vals, dict);
+  CHECK(vals == std::vector<std::string>{"Alpha"});
+
+  vals.clear();
+  scraper::XPathStep("boolean(//a)").apply(*root, vals, dict);
+  CHECK(vals == std::vector<std::string>{"true"});
+
+  // ExecutionContext metrics: empty expr, invalid node, miss, syntax error
+  {
+    scraper::ExtractionMetrics metrics;
+    scraper::ExecutionContext ctx;
+    ctx.metrics = &metrics;
+    vals.clear();
+    scraper::XPathStep("").apply(*root, vals, dict, ctx);
+    CHECK(metrics.xpath_attempts == 0);
+
+    scraper::XPathStep("//a").apply(Node(nullptr), vals, dict, ctx);
+    CHECK(metrics.xpath_attempts == 1);
+    CHECK(metrics.xpath_misses == 1);
+
+    scraper::XPathStep("//nonexistent").apply(*root, vals, dict, ctx);
+    CHECK(metrics.xpath_attempts == 2);
+    CHECK(metrics.xpath_misses == 2);
+
+    CHECK_THROWS(scraper::XPathStep("//[").apply(*root, vals, dict, ctx));
+    CHECK(metrics.xpath_attempts == 3);
+    CHECK(metrics.xpath_errors == 1);
+  }
+
+#if defined(XSEL_USE_XPATH3) && !defined(LXQ_BACKEND_LIBXML2)
+  // Runtime XPath 3.1 type error (map item) must increment xpath_errors by exactly 1
+  {
+    scraper::ExtractionMetrics metrics;
+    scraper::ExecutionContext ctx;
+    ctx.metrics = &metrics;
+    vals.clear();
+    CHECK_THROWS_AS(
+        scraper::XPathStep("map { 'a': 1 }").apply(*root, vals, dict, ctx),
+        lxml2::XPathTypeException);
+    CHECK(metrics.xpath_attempts == 1);
+    CHECK(metrics.xpath_errors == 1);
+  }
+#endif
 }

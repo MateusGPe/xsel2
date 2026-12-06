@@ -9,6 +9,7 @@
 #include "scraper/steps/metadata_steps.hpp"
 #include "scraper/steps/regex_steps.hpp"
 #include "scraper/steps/text_steps.hpp"
+#include "scraper/steps/url_steps.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
@@ -239,5 +240,75 @@ TEST_CASE("URL step edge cases: resolve_url, url_part, query_param(s), strip_que
     const auto r3 = parser.parse("s = Scraper().select('div').find_all('a', Value.Attribute, 'href').filter_urls(blocked_domains=['other.com']).set('u')")
                         .at("s").scrape_from_string(html);
     CHECK(r3["u"].as<std::string>() == "https://ex.com/a");
+  }
+
+  SECTION("Direct URL steps: UrlPartStep, StripQueryStep, FilterUrlsStep, SlugifyStep edge cases") {
+    jsoncons::json dict = jsoncons::json::object();
+
+    // UrlPartStep: all 6 parts, case-insensitive name, invalid URI clears
+    for (const auto &[part, expected] :
+         std::vector<std::pair<std::string, std::string>>{
+             {"SCHEME", "https"},
+             {"Host", "example.com"},
+             {"port", "8443"},
+             {"path", "/a/b"},
+             {"query", "k=1"},
+             {"fragment", "sec"},
+         }) {
+      std::vector<std::string> v = {
+          "https://user@example.com:8443/a/b?k=1#sec", "bad url"};
+      scraper::UrlPartStep(part).apply(dummy_node(), v, dict);
+      CHECK(v == std::vector<std::string>{expected, ""});
+    }
+
+    // QueryParamStep: missing key returns default, valueless key returns ""
+    {
+      std::vector<std::string> v = {
+          "https://ex.com/?flag&k=a%20b", "https://ex.com/"};
+      scraper::QueryParamStep("flag", "def").apply(dummy_node(), v, dict);
+      CHECK(v == std::vector<std::string>{"", "def"});
+    }
+
+    // StripQueryStep: empty keep+drop strips entire query & '?',
+    // combined keep+drop applies both, preserves #fragment, skips invalid URI
+    {
+      std::vector<std::string> v = {"https://ex.com/p?a=1&b=2#top"};
+      scraper::StripQueryStep({}, {}).apply(dummy_node(), v, dict);
+      CHECK(v == std::vector<std::string>{"https://ex.com/p#top"});
+
+      v = {"https://ex.com/p?utm_a=1&utm_b=2&id=9#top", "has space?a=1"};
+      scraper::StripQueryStep({"utm_*", "id"}, {"utm_b"})
+          .apply(dummy_node(), v, dict);
+      CHECK(v == std::vector<std::string>{
+                     "https://ex.com/p?utm_a=1&id=9#top", "has space?a=1"});
+    }
+
+    // FilterUrlsStep: subdomain boundary, same_origin port mismatch, invalid same_origin_of
+    {
+      CHECK_THROWS_AS(
+          scraper::FilterUrlsStep({}, {}, {}, "/relative/only"),
+          std::invalid_argument);
+      std::vector<std::string> v = {
+          "https://sub.example.com/1",
+          "https://notexample.com/2",
+          "https://example.com:8443/3",
+          "/rel",
+      };
+      scraper::FilterUrlsStep({"example.com"}, {}, {"https"})
+          .apply(dummy_node(), v, dict);
+      CHECK(v == std::vector<std::string>{"https://sub.example.com/1",
+                                          "https://example.com:8443/3"});
+
+      scraper::FilterUrlsStep({}, {}, {}, "https://example.com/root")
+          .apply(dummy_node(), v, dict);
+      CHECK(v.empty());
+    }
+
+    // SlugifyStep: max_len trims cleanly without trailing separator
+    {
+      std::vector<std::string> v = {"---Hello, World!---", "   "};
+      scraper::SlugifyStep("_", 6).apply(dummy_node(), v, dict);
+      CHECK(v == std::vector<std::string>{"hello", ""});
+    }
   }
 }

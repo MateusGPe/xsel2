@@ -7,12 +7,30 @@
 #include <absl/strings/str_join.h>
 #include <absl/strings/str_split.h>
 #include <array>
+#include <charconv>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace scraper {
 
 namespace {
+
+std::pair<std::string_view, std::string_view>
+split_query_pair(std::string_view pair) noexcept {
+  const size_t eq = pair.find('=');
+  if (eq == std::string_view::npos) {
+    return {pair, {}};
+  }
+  return {pair.substr(0, eq), pair.substr(eq + 1)};
+}
+
+void trim_trailing_separator(std::string &out, std::string_view sep) {
+  if (!sep.empty() && out.size() >= sep.size() &&
+      out.compare(out.size() - sep.size(), sep.size(), sep) == 0) {
+    out.resize(out.size() - sep.size());
+  }
+}
 
 std::string decode_uri_component(std::string_view encoded) {
   if (encoded.empty()) {
@@ -83,6 +101,16 @@ bool domain_matches(std::string_view host, std::string_view pattern) {
          host.ends_with(pattern);
 }
 
+bool any_domain_matches(const std::vector<std::string> &patterns,
+                        std::string_view host) {
+  for (const auto &pat : patterns) {
+    if (domain_matches(host, pat)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 struct ParsedOrigin {
   std::string scheme;
   std::string host;
@@ -102,10 +130,11 @@ ParsedOrigin parse_url_origin(std::string_view url) {
       out.host = absl::AsciiStrToLower(uri->host);
       if (!uri->port.empty()) {
         int p = 0;
-        for (char c : uri->port) {
-          if (c >= '0' && c <= '9') {
-            p = p * 10 + (c - '0');
-          }
+        const auto [ptr, ec] = std::from_chars(
+            uri->port.data(), uri->port.data() + uri->port.size(), p);
+        if (ec != std::errc() || ptr != uri->port.data() + uri->port.size() ||
+            p < 0 || p > 65535) {
+          return {};
         }
         out.port = p;
       }
@@ -191,12 +220,7 @@ void QueryParamStep::apply(Node, std::vector<std::string> &values,
     std::string found = default_val_;
     for (std::string_view pair :
          absl::StrSplit(raw_q, '&', absl::SkipEmpty())) {
-      const size_t eq = pair.find('=');
-      const std::string_view raw_k =
-          (eq == std::string_view::npos) ? pair : pair.substr(0, eq);
-      const std::string_view raw_val =
-          (eq == std::string_view::npos) ? std::string_view{}
-                                         : pair.substr(eq + 1);
+      const auto [raw_k, raw_val] = split_query_pair(pair);
       if (decode_uri_component(raw_k) == param_name_) {
         found = decode_uri_component(raw_val);
         break;
@@ -222,12 +246,7 @@ void QueryParamsStep::apply(Node, std::vector<std::string> &values,
     if (!raw_q.empty()) {
       for (std::string_view pair :
            absl::StrSplit(raw_q, '&', absl::SkipEmpty())) {
-        const size_t eq = pair.find('=');
-        const std::string_view raw_k =
-            (eq == std::string_view::npos) ? pair : pair.substr(0, eq);
-        const std::string_view raw_val =
-            (eq == std::string_view::npos) ? std::string_view{}
-                                           : pair.substr(eq + 1);
+        const auto [raw_k, raw_val] = split_query_pair(pair);
         parsed.try_emplace(decode_uri_component(raw_k),
                            decode_uri_component(raw_val));
       }
@@ -273,9 +292,8 @@ void StripQueryStep::apply(Node, std::vector<std::string> &values,
       std::vector<std::string_view> kept;
       for (std::string_view pair :
            absl::StrSplit(raw_q, '&', absl::SkipEmpty())) {
-        const size_t eq = pair.find('=');
-        const std::string_view raw_k =
-            (eq == std::string_view::npos) ? pair : pair.substr(0, eq);
+        const auto [raw_k, raw_val] = split_query_pair(pair);
+        (void)raw_val;
         const std::string key = decode_uri_component(raw_k);
         const bool keep_ok =
             keep_params_.empty() || matches_any_glob(keep_params_, key);
@@ -352,26 +370,11 @@ void FilterUrlsStep::apply(Node, std::vector<std::string> &values,
          parsed.port != same_origin_port_)) {
       continue;
     }
-    if (!allowed_domains_.empty()) {
-      bool ok = false;
-      for (const auto &d : allowed_domains_) {
-        if (domain_matches(parsed.host, d)) {
-          ok = true;
-          break;
-        }
-      }
-      if (!ok) {
-        continue;
-      }
+    if (!allowed_domains_.empty() &&
+        !any_domain_matches(allowed_domains_, parsed.host)) {
+      continue;
     }
-    bool blocked = false;
-    for (const auto &d : blocked_domains_) {
-      if (domain_matches(parsed.host, d)) {
-        blocked = true;
-        break;
-      }
-    }
-    if (blocked) {
+    if (any_domain_matches(blocked_domains_, parsed.host)) {
       continue;
     }
     kept.push_back(std::move(v));
@@ -398,19 +401,11 @@ void SlugifyStep::apply(Node, std::vector<std::string> &values,
     }
 
     // Trim trailing separator if present.
-    if (!separator_.empty() && out.size() >= separator_.size() &&
-        out.compare(out.size() - separator_.size(), separator_.size(),
-                    separator_) == 0) {
-      out.resize(out.size() - separator_.size());
-    }
+    trim_trailing_separator(out, separator_);
 
     if (max_len_.has_value() && out.size() > *max_len_) {
       out.resize(*max_len_);
-      if (!separator_.empty() && out.size() >= separator_.size() &&
-          out.compare(out.size() - separator_.size(), separator_.size(),
-                      separator_) == 0) {
-        out.resize(out.size() - separator_.size());
-      }
+      trim_trailing_separator(out, separator_);
     }
 
     v = std::move(out);

@@ -926,13 +926,14 @@ void XPathStep::apply(Node node, std::vector<std::string> &values,
   }
 #else
 #ifdef XSEL_USE_XPATH3
+  lxml2::xpath::XPathExprPtr compiled;
   try {
-    auto compiled = lxml2::xpath::XPathParser::Create(expr_);
-    eval_xpath3_into(node, compiled, attr_name_, values, ctx);
+    compiled = lxml2::xpath::XPathParser::Create(expr_);
   } catch (...) {
     ctx.inc(&ExtractionMetrics::xpath_errors);
     throw;
   }
+  eval_xpath3_into(node, compiled, attr_name_, values, ctx);
 #else
   ctx.inc(&ExtractionMetrics::xpath_errors);
   throw std::runtime_error(
