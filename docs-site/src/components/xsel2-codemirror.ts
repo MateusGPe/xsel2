@@ -21,6 +21,8 @@ const DSL_KEYWORDS = new Set([
   'skip_if_exists',
   'skip_if_empty',
   'abort_if_exists',
+  'save',
+  'restore',
   'as',
 ]);
 

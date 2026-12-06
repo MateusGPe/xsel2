@@ -144,7 +144,7 @@ data = s.from_string("<script>window.__STATE__ = {ok: true};</script>")
 
 print("policy:", s.error_policy())
 print("errors:", s.errors())
-print("metrics:", s.metrics())  # dict of 21 counters (bytes_scanned, js_block_hits, ...)
+print("metrics:", s.metrics())  # dict of 25 counters (bytes_scanned, js_block_hits, ...)
 
 s.clear_errors()
 s.reset_metrics()
@@ -161,6 +161,14 @@ s.reset_metrics()
 | `set_strict_js` | `(strict: bool) -> ScraperPy` | Fail visibly on `js_block` / `parse_js` degradation |
 | `set_max_scan_bytes` | `(max_bytes: int) -> ScraperPy` | Cap bytes scanned by `js_block` (`0` = unlimited) |
 | `set_max_digger_tokens` | `(max_tokens: int) -> ScraperPy` | Cap tokens parsed by `parse_js` (`0` = unlimited) |
+| `set_js_timeout_ms` | `(ms: int) -> None` | Set QuickJS execution timeout in milliseconds |
+| `set_js_memory_limit` | `(bytes: int) -> None` | Set QuickJS heap memory limit in bytes |
+| `set_js_url` | `(url: str) -> None` | Set `window.location.href` / `document.URL` for QuickJS sessions |
+| `set_js_browser_shims` | `(enabled: bool = True) -> None` | Enable/disable browser DOM/BOM shims in QuickJS |
+| `exec_scripts` | `(selector="script", ignore_errors=False) -> ScraperPy` | Execute inline `<script>` elements inside QuickJS |
+| `eval_js` | `(code: str, key: str = "", opts=...) -> ScraperPy` | Evaluate JS snippet with `node`, `document`, `values`, `dict` |
+| `js_debug` | `(key: str = "", opts=...) -> ScraperPy` | Emit QuickJS session debug report into `dict[key]` or `values` |
+| `js_debug_report` | `() -> dict` | Return the structured QuickJS debug report from the last run |
 
 ---
 
@@ -251,7 +259,7 @@ raw = scraperpy.parse_js("{s: 'a' + 'b'}", simplify=False)  # {"s": "a"}
 
 ## Limitations
 
-- **No JS execution or HTTP client**: `scraperpy` parses static HTML/XML strings or local files and heuristically parses JS object literals (`parse_js`) without running a JS engine. Fetch or render dynamic pages in Python first (e.g., `httpx`, `requests`, or Playwright) before passing HTML to `ScraperPy` or `Document`.
+- **Offline (no HTTP client)**: `scraperpy` operates on in-memory HTML/XML strings or local files. Heuristic `parse_js` runs without a JS engine, while `exec_scripts` / `eval_js` execute inside a sandboxed QuickJS session (`XSEL_USE_QUICKJS=ON`) with offline `fetch` mocks. Fetch live pages in Python first (e.g., `httpx` or `requests`) before passing HTML to `ScraperPy` or `Document`.
 - **Fluent API vs. `.dsl` block constructs**: Block-scoped DSL constructs (`tee`, `each`, `when_exists`, `unless_exists`, `when_match`, `finalize`, `let`, `pipe`/`use`) are `.dsl` parser features—load `.dsl` files via `load_scrapers()` / `parse_dsl_string()` when you need them.
 - **Parser & regex bounds**: `parse_js` and `json_parse` enforce nesting limits (`MAX_PARSE_DEPTH = 512`; `json_parse` defaults `max_nesting_depth = 1024`), `regex_*` steps use `re2` (no lookahead/lookbehind/backreferences), and `fuzzy_filter` / `similarity` `case_sensitive=False` folds ASCII `A-Z` only.
 - **Single-parse reuse**: Calling `s.from_string(html)` repeatedly on the same HTML re-parses the DOM each time; use `Document.from_string(html)` + `s.from_document(doc)` or `scrape_many(scrapers, html)` when running multiple scrapers.

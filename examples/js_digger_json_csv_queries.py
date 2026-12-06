@@ -74,4 +74,20 @@ assert ok and errs == []
 bad_ok, bad_errs = sp.json_schema_validate({}, {"type": "object", "required": ["id"]})
 assert not bad_ok and len(bad_errs) > 0
 
+# 4. Verify QuickJS runtime configuration & execution:
+#    set_js_timeout_ms, set_js_memory_limit, set_js_url, set_js_browser_shims,
+#    exec_scripts, eval_js
+qjs = sp.ScraperPy()
+qjs.set_js_timeout_ms(500)
+qjs.set_js_memory_limit(16 * 1024 * 1024)
+qjs.set_js_url("https://example.test/item")
+qjs.set_js_browser_shims(True)
+qjs.select("html").exec_scripts("script").eval_js("document.querySelector('#out')?.textContent", "rendered")
+qjs_out = qjs.from_string(
+    '<html><body><div id="out"></div>'
+    '<script>document.getElementById("out").textContent = "ok";</script>'
+    "</body></html>"
+)
+assert qjs_out["rendered"] == "ok", qjs_out
+
 print("ex_07_js_digger_json_csv_queries: ALL ASSERTIONS PASSED")

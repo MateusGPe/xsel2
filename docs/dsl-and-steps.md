@@ -309,10 +309,11 @@ All dictionary and JSON transformation steps (`flatten`, `pick_keys`, `omit_keys
 
 | Engine / Library | Used By | Key Caveats & Limits |
 | --- | --- | --- |
-| **`lxml2-query` + `libxml2`** | `select`, `find`, `find_all`, `extract_fields`, `xpath`, `xpath3`, `resolve_url`, `url_part`, `query_param`, `query_params`, `strip_query`, `filter_urls`, `table`, `dl`, `forms`, `microdata`, `extract_links`, `extract_media`, `readability`, `visible_text`, `extract_meta`, `rdfa`, `microformats`, `coins`, `each`, `when_exists`, `unless_exists`, `skip_if_exists`, `abort_if_exists` | `libxml2` HTML parser is lenient; CSS selectors support standard CSS3 (`>`, `+`, `~`, `[attr=val]`, `:nth-child`, etc.). `xpath` evaluates XPath 1.0 relative to the current node; `xpath3` evaluates XPath 3.1 via `lxml2-query` when `XSEL_USE_XPATH3=ON` (default). `query_params` and `strip_query` also tolerate unencoded `[` / `]` in query strings. |
+| **`lxml2-query` + `libxml2` / `lexbor`** | `select`, `find`, `find_all`, `extract_fields`, `xpath`, `xpath3`, `resolve_url`, `url_part`, `query_param`, `query_params`, `strip_query`, `filter_urls`, `table`, `dl`, `forms`, `microdata`, `extract_links`, `extract_media`, `readability`, `visible_text`, `extract_meta`, `rdfa`, `microformats`, `coins`, `each`, `when_exists`, `unless_exists`, `skip_if_exists`, `abort_if_exists` | Uses `libxml2` or `lexbor` (`-DLXML2_QUERY_BACKEND=LIBXML2\|LEXBOR`, or `lexbor` HTML5 parsing into a `libxml2` tree via `-DLXML2_QUERY_HTML5=ON`); CSS selectors support standard CSS3 (`>`, `+`, `~`, `[attr=val]`, `:nth-child`, etc.). `xpath` evaluates XPath 1.0 relative to the current node; `xpath3` evaluates XPath 3.1 via `lxml2-query` when `XSEL_USE_XPATH3=ON` (default). `query_params` and `strip_query` also tolerate unencoded `[` / `]` in query strings. |
 | **RE2** | `regex_replace` (`sub`), `regex_filter` (`grep`), `regex_extract` (`extract`), `regex_find_all`, `regex_groups`, `when_match`, `css_url` | Linear-time, guaranteed no catastrophic backtracking (no lookahead/lookbehind/backreferences). **Default is case-sensitive** (`flags=null`/`""`); pass `"icase"` or `"i"` for case-insensitive matching, `"dotall"` or `"s"` for `.` matching `\n`, and `"multiline"` or `"m"` for line-anchored `^`/`$`. |
 | **Compressed-DFA Aho-Corasick** | `filter`, `replace({...})`, `extract_many` | Single-pass $O(n + m)$ literal matching. Mapping-mode `replace({old: new})` resolves overlapping matches by leftmost-longest. |
 | **Heuristic JS/JSON Digger** | `js_block`, `js_blocks`, `parse_js`, `json_parse(..., lenient=true)` | Does **not** execute JavaScript; heuristically extracts object/array literals, strips `//` and `/* */` comments, folds `+`-joined strings, expands `JSON.parse("...")`, and maps `undefined` → `null`. |
+| **QuickJS (`quickjs-ng`)** | `exec_scripts`, `eval_js`, `js_mock`, `js_mock_fn`, `js_mock_fetch`, `js_spy`, `js_debug` | Optional sandboxed JS runtime (`XSEL_USE_QUICKJS=ON`, default). Supports DOM-aware `<script>` execution, browser shims, value/function/`fetch` mocks, call spies, and trace reports without live network I/O. |
 | **`jsoncons`** | `jmespath`, `jsonpath`, `json_schema`, `json_parse`, `json_dump`, `csv_*` | `MAX_JSON_DEPTH = 512` in `xsel::common`; `json_parse` defaults `max_nesting_depth = 1024`. |
 | **`absl::Time`** | `parse_date` | Auto-detects 15 common ISO/RFC/web date formats or uses explicit `strftime` `fmt`. Timezone names use IANA tzdb (e.g. `"America/Sao_Paulo"`, `"UTC"`). |
 | **`utf8proc`** | `unicode_normalize`, `strip_accents` | Full Unicode `NFC`/`NFD`/`NFKC`/`NFKD` and combining mark (`Mn`) stripping. |
@@ -1095,7 +1096,34 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 
 ---
 
-### 6.9 Debugging
+### 6.9 Embedded QuickJS Execution, Mocking & Debugging
+
+Available when built with `-DXSEL_USE_QUICKJS=ON` (enabled by default). Runs inside a per-document sandboxed QuickJS session with DOM mutation support, browser shims, and offline mocking.
+
+| Step | Parameters & Defaults | Mutates | Notes |
+| --- | --- | --- | --- |
+| `exec_scripts` | `(selector="script", ignore_errors=false)` | DOM + JS session | Executes inline `<script>` elements (or `values` if `selector=""`) and flushes queued `DOMContentLoaded`/`load`/timer/microtask callbacks |
+| `eval_js` | `(code, key="")` | `dict[key]` or `values` | Evaluates JS `code` with `node`, `document`, `values`, and `dict` in scope |
+| `js_mock` | `(path, value)` | JS session | Sets a JSON `value` at a dotted JS `path` (e.g. `"window.config.tier"`) |
+| `js_mock_fn` | `(path, code)` | JS session | Installs a JS function defined by `code` at dotted `path` |
+| `js_mock_fetch` | `(pattern, status=200, body="")` | JS session | Registers an offline `fetch()` mock matching URL `pattern` |
+| `js_spy` | `(path)` | JS session | Installs a call spy on dotted JS `path` |
+| `js_debug` | `(key="")` | `dict[key]` or `values` | Emits the session's JSON debug report (calls, DOM mutations, missing accesses, console) |
+
+- **Behavior**: `exec_scripts` runs matching inline `<script>` tags (or `values` when `selector == ""`) against the document's live DOM tree, updating `js_scripts_executed` and `js_dom_mutations` metrics. `eval_js` evaluates `code` with `node`, `document`, `values`, and `dict` bound; non-`undefined` return values are written to `dict[key]` (or replace `values` when `key == ""`). `js_mock*` and `js_spy` configure the session before/between script runs.
+- **Example**:
+  ```text
+  page = Scraper()
+    | $("html") {
+        js_mock_fetch("/api/price", 200, "{\"price\": 49.99}")
+        | exec_scripts("script")
+        | eval_js("document.querySelector('.price')?.textContent", key="price")
+      }
+  ```
+
+---
+
+### 6.10 Debugging
 
 | Step | Parameters & Defaults | Mutates | Notes |
 | --- | --- | --- | --- |
@@ -1107,7 +1135,7 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 
 ---
 
-### 6.10 Control Flow, Branching, Slots & Composition
+### 6.11 Control Flow, Branching, Slots & Composition
 
 | Construct / Step | Syntax / Parameters | Aliases | Scope / Behavior |
 | --- | --- | --- | --- |
@@ -1195,7 +1223,7 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 
 ## Limitations
 
-- **No JS execution**: `.dsl` pipelines run over static HTML/XML (`libxml2`, or `lexbor` HTML5 parsing into a `libxml2` tree when built with `-DLXML2_QUERY_HTML5=ON`) and extract `<script>` state heuristically (`js_block` / `parse_js`) without a JS runtime. (Optional `QuickJS` execution and a full `lexbor` replacement of the `libxml2` tree are possibilities under consideration down the line.)
+- **Offline execution (no live network I/O)**: `.dsl` pipelines run over in-memory HTML/XML (`libxml2` or `lexbor` via `-DLXML2_QUERY_BACKEND=LIBXML2|LEXBOR`, or `lexbor` HTML5 parsing into a `libxml2` tree via `-DLXML2_QUERY_HTML5=ON`). Heuristic `<script>` extraction (`js_block` / `parse_js`) requires no JS runtime, while optional DOM-aware JS execution (`exec_scripts`, `eval_js`) uses sandboxed QuickJS (`-DXSEL_USE_QUICKJS=ON`, default) with offline `fetch` mocks (`js_mock_fetch`) rather than live HTTP.
 - **Bounded recursion & regex**: `digger` and `xsel::common` enforce `MAX_PARSE_DEPTH = 512` and `MAX_JSON_DEPTH = 512` (`json_parse` defaults `max_nesting_depth = 1024`). Regex steps use `re2` (no lookahead, lookbehind, or backreferences).
 - **Control flow & fuzzy scope**: `.dsl` provides declarative branching (`each`, `when_exists`, `unless_exists`, `when_match`, `tee`, `save`/`restore`, `finalize`) rather than general-purpose loops or arithmetic. `fuzzy_filter` / `similarity` `case_sensitive=false` folds ASCII `A-Z` only.
 - **Silent misses by default**: Missing CSS/XPath selectors produce empty `values` and `ErrorPolicy::LogAndContinue` logs errors without aborting unless configured otherwise.

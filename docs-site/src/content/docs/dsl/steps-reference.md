@@ -750,6 +750,34 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 
 ---
 
+## Embedded QuickJS Execution, Mocking & Debugging
+
+Available when built with `-DXSEL_USE_QUICKJS=ON` (enabled by default). Runs inside a per-document sandboxed QuickJS session with DOM mutation support, browser shims, and offline mocking.
+
+| Step | Parameters & Defaults | Mutates | Notes |
+| --- | --- | --- | --- |
+| `exec_scripts` | `(selector="script", ignore_errors=false)` | DOM + JS session | Executes inline `<script>` elements (or `values` if `selector=""`) and flushes queued `DOMContentLoaded`/`load`/timer/microtask callbacks |
+| `eval_js` | `(code, key="")` | `dict[key]` or `values` | Evaluates JS `code` with `node`, `document`, `values`, and `dict` in scope |
+| `js_mock` | `(path, value)` | JS session | Sets a JSON `value` at a dotted JS `path` (e.g. `"window.config.tier"`) |
+| `js_mock_fn` | `(path, code)` | JS session | Installs a JS function defined by `code` at dotted `path` |
+| `js_mock_fetch` | `(pattern, status=200, body="")` | JS session | Registers an offline `fetch()` mock matching URL `pattern` |
+| `js_spy` | `(path)` | JS session | Installs a call spy on dotted JS `path` |
+| `js_debug` | `(key="")` | `dict[key]` or `values` | Emits the session's JSON debug report (calls, DOM mutations, missing accesses, console) |
+
+### `exec_scripts(selector="script", ignore_errors=false)` & `eval_js(code, key="")`
+- **Behavior**: `exec_scripts` runs matching inline `<script>` tags (or `values` when `selector == ""`) against the document's live DOM tree, updating `js_scripts_executed` and `js_dom_mutations` metrics. `eval_js` evaluates `code` with `node`, `document`, `values`, and `dict` bound; non-`undefined` return values are written to `dict[key]` (or replace `values` when `key == ""`).
+- **Example**:
+  ```xsel2
+  page = Scraper()
+    | $("html") {
+        js_mock_fetch("/api/price", 200, "{\"price\": 49.99}")
+        | exec_scripts("script")
+        | eval_js("document.querySelector('.price')?.textContent", key="price")
+      }
+  ```
+
+---
+
 ## Debugging
 
 | Step | Parameters & Defaults | Mutates | Notes |
@@ -851,7 +879,8 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 ## Limitations
 
 - **Regex (`regex_*`, `when_match`)**: Powered by `re2`—linear-time, but no lookahead, lookbehind, or backreferences. Default is case-sensitive unless `flags="icase"` / `"i"` is passed.
-- **JS Digger (`js_block`, `js_blocks`, `parse_js`)**: Heuristic literal extraction without a JS runtime (`MAX_PARSE_DEPTH = 512`). Dynamic expressions or non-literal JS constructs cannot be evaluated.
+- **JS Digger (`js_block`, `js_blocks`, `parse_js`)**: Heuristic literal extraction without a JS runtime (`MAX_PARSE_DEPTH = 512`). Dynamic expressions or non-literal JS constructs cannot be evaluated (use `exec_scripts` / `eval_js` when built with `-DXSEL_USE_QUICKJS=ON`).
+- **QuickJS (`exec_scripts`, `eval_js`, `js_mock*`, `js_spy`, `js_debug`)**: Requires `-DXSEL_USE_QUICKJS=ON` (default); runs offline without live network access (`fetch` is mocked via `js_mock_fetch`).
 - **XPath (`xpath`, `xpath3`)**: `xpath3` requires `-DXSEL_USE_XPATH3=ON` (default).
 - **Fuzzy (`fuzzy_filter`, `similarity`)**: `case_sensitive=false` folds ASCII `A-Z` only (not full Unicode case folding).
 - **Save/Restore (`save`, `restore`)**: Calling `SaveValuesStep` in C++ without an `ExecutionContext` throws `std::runtime_error`; slots do not cross node or `each(...)` boundaries.
@@ -867,5 +896,6 @@ Each step family updates corresponding `ExtractionMetrics` counters so you can p
 | **CSS (`select`, `find`, `find_all`)** | `selector_attempts`, `selector_misses` |
 | **XPath (`xpath`, `xpath3`)** | `xpath_attempts`, `xpath_misses`, `xpath_errors` |
 | **JS Digger (`js_block`, `js_blocks`, `parse_js`)** | `bytes_scanned`, `js_block_prefix_misses`, `js_block_unbalanced`, `js_block_limit_exceeded`, `parse_js_empty`, `parse_js_partial`, `parse_js_depth_overflows`, `parse_js_limit_exceeded` (plus `--strict-js` / `strict=true`) |
+| **QuickJS (`exec_scripts`, `eval_js`)** | `js_eval_attempts`, `js_eval_errors`, `js_scripts_executed`, `js_dom_mutations`, plus `js_debug()` / `--js-debug` |
 | **JSON / CSV / Structured** | `json_parse_failures`, `csv_parse_failures`, `structured_parse_failures` |
 | **Dict & Pipeline** | `dict_key_misses`, `step_errors`, plus `debug(label)` and `abort_if_exists` / `skip_if_empty` |

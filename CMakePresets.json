@@ -36,6 +36,75 @@
                 "BUILD_TESTING": "ON",
                 "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer"
             }
+        },
+        {
+            "name": "lexbor",
+            "displayName": "Lexbor (Debug)",
+            "description": "Debug build using the Lexbor DOM backend with QuickJS",
+            "inherits": "debug",
+            "binaryDir": "${sourceDir}/build-lexbor",
+            "cacheVariables": {
+                "LXML2_QUERY_BACKEND": "LEXBOR",
+                "XSEL_USE_QUICKJS": "ON"
+            }
+        },
+        {
+            "name": "lexbor-release",
+            "displayName": "Lexbor (Release)",
+            "description": "Optimized Release build using the Lexbor DOM backend with QuickJS and RE2 CSS",
+            "inherits": "release",
+            "binaryDir": "${sourceDir}/build-lexbor-release",
+            "cacheVariables": {
+                "LXML2_QUERY_BACKEND": "LEXBOR",
+                "XSEL_USE_XPATH3": "ON",
+                "XSEL_USE_QUICKJS": "ON",
+                "LXML2_QUERY_CSS_RE2": "ON"
+            }
+        },
+        {
+            "name": "lite",
+            "displayName": "Lite (Debug)",
+            "description": "Debug build with libxml2 backend and QuickJS/HTML5/RE2-CSS disabled",
+            "inherits": "debug",
+            "binaryDir": "${sourceDir}/build-lite",
+            "cacheVariables": {
+                "LXML2_QUERY_BACKEND": "LIBXML2",
+                "XSEL_USE_XPATH3": "ON",
+                "XSEL_USE_QUICKJS": "OFF",
+                "LXML2_QUERY_HTML5": "OFF",
+                "LXML2_QUERY_CSS_RE2": "OFF"
+            }
+        },
+        {
+            "name": "lite-release",
+            "displayName": "Lite (Release)",
+            "description": "Optimized Release build with libxml2 backend and QuickJS/HTML5/RE2-CSS disabled",
+            "inherits": "release",
+            "binaryDir": "${sourceDir}/build-lite-release",
+            "cacheVariables": {
+                "LXML2_QUERY_BACKEND": "LIBXML2",
+                "XSEL_USE_XPATH3": "ON",
+                "XSEL_USE_QUICKJS": "OFF",
+                "LXML2_QUERY_HTML5": "OFF",
+                "LXML2_QUERY_CSS_RE2": "OFF"
+            }
+        },
+        {
+            "name": "full",
+            "displayName": "Full (Release)",
+            "description": "Optimized Release build with all optional features enabled (libxml2, HTML5, RE2 CSS, XPath 3.1, QuickJS, AES, libphonenumber)",
+            "inherits": "release",
+            "binaryDir": "${sourceDir}/build-full",
+            "cacheVariables": {
+                "LXML2_QUERY_BACKEND": "LIBXML2",
+                "XSEL_USE_XPATH3": "ON",
+                "XSEL_USE_QUICKJS": "ON",
+                "XSEL_USE_AES": "ON",
+                "XSEL_USE_PHONE": "ON",
+                "XSEL_USE_LIBPHONENUMBER": "ON",
+                "LXML2_QUERY_HTML5": "ON",
+                "LXML2_QUERY_CSS_RE2": "ON"
+            }
         }
     ]
 }

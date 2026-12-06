@@ -1,0 +1,15 @@
+<!doctype html>
+<html>
+  <body>
+    <h1 class="title">Pending</h1>
+    <div class="price">0</div>
+    <script>
+      window.cfg = window.cfg || {};
+      const label = window.formatTag ? window.formatTag(window.cfg.tier || "base") : "none";
+      document.querySelector(".title").textContent = "Widget (" + label + ")";
+      fetch("/api/price").then(function (r) { return r.json(); }).then(function (d) {
+        document.querySelector(".price").textContent = String(d.price);
+      });
+    </script>
+  </body>
+</html>

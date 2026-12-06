@@ -56,6 +56,7 @@ SPLIT_DSL_FILES = [
     "extraction_readability_and_microdata.dsl",
     "deobfuscation_text_and_aes.dsl",
     "hydration_devalue_rsc_m3u8.dsl",
+    "js_execution_and_mocking.dsl",
     "metadata_rdfa_mf2_coins.dsl",
     "metadata_spec_and_profiles.dsl",
 ]

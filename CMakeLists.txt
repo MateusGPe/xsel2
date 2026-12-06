@@ -51,17 +51,6 @@ if(NOT DEFINED PYBIND11_FINDPYTHON OR PYBIND11_FINDPYTHON STREQUAL "COMPAT")
   set(PYBIND11_FINDPYTHON NEW CACHE STRING "Use FindPython for pybind11" FORCE)
 endif()
 
-# Suppress compiler warnings inside third-party dependency builds
-set(_XSEL_SAVED_C_FLAGS "${CMAKE_C_FLAGS}")
-set(_XSEL_SAVED_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
-if(MSVC)
-  string(APPEND CMAKE_C_FLAGS " /w")
-  string(APPEND CMAKE_CXX_FLAGS " /w")
-else()
-  string(APPEND CMAKE_C_FLAGS " -w")
-  string(APPEND CMAKE_CXX_FLAGS " -w")
-endif()
-
 if(EMSCRIPTEN)
   set(XSEL_BUILD_WASM ON)
   if(LXML2_QUERY_BACKEND STREQUAL "LIBXML2")
@@ -219,8 +208,7 @@ CPMAddPackage(
 if(TARGET lxml2-query)
   # GCC 15+ no longer transitively provides <cstdint> in TagSelector.cpp.
   target_compile_options(lxml2-query PRIVATE
-    $<$<CXX_COMPILER_ID:GNU,Clang>:-include cstdint -w>
-    $<$<CXX_COMPILER_ID:MSVC>:/w>)
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-include cstdint>)
 endif()
 
 if(XSEL_USE_QUICKJS)
@@ -247,12 +235,9 @@ if(BUILD_TESTING AND NOT DEFINED SCRAPERPY_VERSION_INFO)
     SYSTEM ON)
 endif()
 
-set(CMAKE_C_FLAGS "${_XSEL_SAVED_C_FLAGS}")
-set(CMAKE_CXX_FLAGS "${_XSEL_SAVED_CXX_FLAGS}")
-
 set(XSEL_WARN_FLAGS
   $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
-  $<$<CXX_COMPILER_ID:MSVC>:/W4 /utf-8>
+  $<$<CXX_COMPILER_ID:MSVC>:/W4 /external:W0 /utf-8>
   $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:-O3>)
 
 # ── Common library ───────────────────────────────────────────────────────────
@@ -540,3 +525,37 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
   install(TARGETS _scraperpy LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
   install(TARGETS xsel2 RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
+
+# ── Suppress compiler warnings on all third-party targets ────────────────────
+function(_xsel_suppress_warnings_in_dir dir)
+  get_property(_targets DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
+  foreach(_tgt IN LISTS _targets)
+    get_target_property(_imported "${_tgt}" IMPORTED)
+    if(_imported)
+      continue()
+    endif()
+    get_target_property(_type "${_tgt}" TYPE)
+    if(_type MATCHES "^(STATIC_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|OBJECT_LIBRARY|EXECUTABLE)$")
+      if(MSVC)
+        get_target_property(_opts "${_tgt}" COMPILE_OPTIONS)
+        if(_opts)
+          list(FILTER _opts EXCLUDE REGEX "^/W[0-4]$")
+          set_target_properties("${_tgt}" PROPERTIES COMPILE_OPTIONS "${_opts}")
+        endif()
+        target_compile_options("${_tgt}" PRIVATE /w)
+      else()
+        target_compile_options("${_tgt}" PRIVATE -w)
+      endif()
+    endif()
+  endforeach()
+
+  get_property(_subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+  foreach(_subdir IN LISTS _subdirs)
+    _xsel_suppress_warnings_in_dir("${_subdir}")
+  endforeach()
+endfunction()
+
+get_property(_xsel_dep_subdirs DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" PROPERTY SUBDIRECTORIES)
+foreach(_xsel_dep_subdir IN LISTS _xsel_dep_subdirs)
+  _xsel_suppress_warnings_in_dir("${_xsel_dep_subdir}")
+endforeach()

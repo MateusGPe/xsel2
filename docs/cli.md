@@ -50,6 +50,14 @@ Run `xsel2 --help` (or `-h`) to print usage.
 | `--strict-js` | No | Fail visibly on `js_block` / `parse_js` degradation (prefix miss, unbalanced braces, depth overflow, or scan/token limit) |
 | `--max-scan-bytes <N>` | No | Cap bytes scanned by `js_block` (`0` = unlimited) |
 | `--max-digger-tokens <N>` | No | Cap tokens parsed by `parse_js` (`0` = unlimited) |
+| `--js-timeout-ms <N>` | No | QuickJS script execution timeout in milliseconds (`0` = default) |
+| `--js-memory-mb <N>` | No | QuickJS runtime memory limit in megabytes (`0` = default) |
+| `--js-url <url>` | No | Set `window.location.href` / `document.URL` for QuickJS sessions |
+| `--js-debug` | No | Enable JS debug tracing (calls, DOM mutations, missing accesses, console) |
+| `--js-trace-file <path>` | No | Write JSON JS debug trace report to `<path>` |
+| `--js-strict-missing` | No | Throw on missing JS property/method access |
+| `--js-auto-stub-missing` | No | Auto-stub missing JS property/method access |
+| `--js-mock <path=json>` | No | Mock a JS dotted path with a JSON value before script execution (repeatable) |
 | `-h`, `--help` | No | Print usage and exit |
 
 ---
@@ -105,9 +113,9 @@ xsel2 -d examples/js_json_and_csv.dsl --html examples/js_digger_json_csv_queries
 
 ## Limitations
 
-- **Local files & `stdin` only**: `xsel2` has no built-in HTTP client or browser engine. Pipe fetched HTML via `stdin` (`curl -s URL | xsel2 ... -c`) or pass local files (`--html` / `--batch`).
-- **Quick CSS mode (`-s`) scope**: `-s` only selects elements and extracts text or `-a` attributes; use `-d <file.dsl>` for regex, JS digger, XPath, JSON/CSV, or control-flow pipelines.
-- **Static & heuristic parsing**: `js_block` and `parse_js` do not execute JavaScript and enforce `MAX_PARSE_DEPTH = 512`; regex steps use `re2` (no lookahead/lookbehind/backreferences).
+- **Local files & `stdin` only (no live HTTP)**: `xsel2` has no built-in HTTP client. Pipe fetched HTML via `stdin` (`curl -s URL | xsel2 ... -c`) or pass local files (`--html` / `--batch`).
+- **Quick CSS mode (`-s`) scope**: `-s` only selects elements and extracts text or `-a` attributes; use `-d <file.dsl>` for regex, JS digger, QuickJS, XPath, JSON/CSV, or control-flow pipelines.
+- **Digger vs. QuickJS**: `js_block` and `parse_js` do not execute JavaScript and enforce `MAX_PARSE_DEPTH = 512`; `exec_scripts` and `eval_js` execute JS inside sandboxed QuickJS (`XSEL_USE_QUICKJS=ON`) with offline `fetch` mocks (`js_mock_fetch`). Regex steps use `re2` (no lookahead/lookbehind/backreferences).
 
 ---
 
@@ -116,7 +124,7 @@ xsel2 -d examples/js_json_and_csv.dsl --html examples/js_digger_json_csv_queries
 Use `--strict-js`, `--metrics-file`, and safety caps in CI or batch jobs to fail fast or alert when upstream HTML/JS changes:
 
 ```bash
-# Fail visibly on JS digger degradation and write 21-counter telemetry to metrics.json
+# Fail visibly on JS digger degradation and write 25-counter telemetry to metrics.json
 xsel2 -d examples/product.dsl -n summary --batch pages/*.html -j 0 \
   --ndjson --strict-js --max-scan-bytes 65536 --max-digger-tokens 4096 \
   --metrics-file metrics.json

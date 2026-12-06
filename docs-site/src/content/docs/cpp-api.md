@@ -195,9 +195,9 @@ int main() {
 
 ## Limitations
 
-- **No JS runtime or network I/O**: `scraper`, `digger`, and `xsel_query` operate strictly on in-memory HTML/XML/JS/JSON strings and `libxml2` `Document` trees (compiling with `-DLXML2_QUERY_HTML5=ON` uses `lexbor` for HTML5 parsing while still producing a `libxml2` tree). (Optional `QuickJS` execution and a full `lexbor` replacement of the `libxml2` tree are possibilities under consideration down the line.)
-- **Thread safety & lifetimes**: `Document` wraps a parsed `libxml2` tree—do not mutate a `Document` concurrently across threads; parse once and run read-only `scrape_document` calls, or give each worker thread its own `Scraper` / `Document`.
-- **Parser & build bounds**: `digger` and `xsel::common` enforce `MAX_PARSE_DEPTH = 512` and `MAX_JSON_DEPTH = 512` (`json_parse` defaults `max_nesting_depth = 1024`). `XPath3` requires `-DXSEL_USE_XPATH3=ON` (default), and `re2` disallows lookaround/backreferences.
+- **Offline (no network I/O)**: `scraper`, `digger`, and `xsel_query` operate strictly on in-memory HTML/XML/JS/JSON strings and `libxml2` or `lexbor` `Document` trees (`-DLXML2_QUERY_BACKEND=LIBXML2|LEXBOR`, or `-DLXML2_QUERY_HTML5=ON` for `lexbor` HTML5 parsing into a `libxml2` tree). When built with `-DXSEL_USE_QUICKJS=ON` (default), `Scraper` also supports sandboxed QuickJS execution (`ExecScripts`, `EvalJs`), mocking (`js_mock_value`, `js_mock_fn`, `js_mock_fetch`), call spies (`add_js_spy`), and trace debugging (`set_js_debug`, `set_js_trace_sink`, `js_debug_report`) with configurable `set_js_timeout_ms`, `set_js_memory_limit`, `set_js_max_stack`, `set_js_url`, and `set_js_browser_shims`.
+- **Thread safety & lifetimes**: `Document` wraps a parsed DOM tree—do not mutate a `Document` concurrently across threads; parse once and run read-only `scrape_document` calls, or give each worker thread its own `Scraper` / `Document`.
+- **Parser & build bounds**: `digger` and `xsel::common` enforce `MAX_PARSE_DEPTH = 512` and `MAX_JSON_DEPTH = 512` (`json_parse` defaults `max_nesting_depth = 1024`). `XPath3` requires `-DXSEL_USE_XPATH3=ON` (default), `QuickJS` requires `-DXSEL_USE_QUICKJS=ON` (default), and `re2` disallows lookaround/backreferences.
 
 ---
 
@@ -226,4 +226,4 @@ if (total.step_errors > 0 || total.js_block_prefix_misses > 0 || total.parse_js_
 }
 ```
 
-Inspect `b.errors()` (when using `CollectErrors`) and `total.to_json()` for all 21 `ExtractionMetrics` counters (`selector_misses`, `xpath_errors`, `parse_js_depth_overflows`, `json_parse_failures`, etc.).
+Inspect `b.errors()` (when using `CollectErrors`) and `total.to_json()` for all 25 `ExtractionMetrics` counters (`selector_misses`, `xpath_errors`, `parse_js_depth_overflows`, `json_parse_failures`, `js_eval_errors`, etc.).

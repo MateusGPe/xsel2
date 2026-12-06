@@ -16,7 +16,8 @@
 
 | Component | Backing Technology | Capabilities |
 | --- | --- | --- |
-| **DOM & XPath Engine** | `libxml2` + `lxml2-query` | CSS selectors, XPath 1.0 (`xpath`), XPath 3.1 (`xpath3`), single-pass multi-field extraction (`find`, `find_all`, `extract_fields`), HTML/outerHTML/tag/class/attribute inspection |
+| **DOM & XPath Engine** | `libxml2` or `lexbor` + `lxml2-query` | CSS selectors, XPath 1.0 (`xpath`), XPath 3.1 (`xpath3`), single-pass multi-field extraction (`find`, `find_all`, `extract_fields`), HTML/outerHTML/tag/class/attribute inspection |
+| **Embedded QuickJS Runtime** | `quickjs-ng` (`XSEL_USE_QUICKJS=ON`) | Sandboxed DOM-aware JS execution (`exec_scripts`, `eval_js`) with browser shims, value/function/`fetch` mocks (`js_mock*`), call spies (`js_spy`), and trace debugging (`js_debug`) |
 | **JS / JSON Digger** | Custom heuristic tokenizer & scalar parser (`digger`) | Extracts `<script>` assignment/object blocks (`js_block`, `js_blocks`) and parses JS object literals (unquoted keys, comments, single quotes, trailing commas, `undefined`, `+` string concatenation) without a JS runtime |
 | **Hydration & Playlist Parsers** | Built-in `scraper` parsers | SvelteKit `devalue` (`parse_devalue`), Next.js App Router RSC payloads (`parse_rsc`), and HLS `.m3u8` playlists (`parse_m3u8`) |
 | **JSON, CSV & Query Engine** | `jsoncons` (`xsel_query`) | Strict & relaxed JSON parsing/serialization (`json_parse`, `json_dump`), JMESPath (`jmespath`), JSONPath (`jsonpath`), JSON Schema validation (`json_schema`), CSV parsing/serialization (`csv_parse`, `csv_dump`) |
@@ -32,7 +33,7 @@
 
 | Interface | Entry Point | Highlights |
 | --- | --- | --- |
-| **CLI (`xsel2`)** | `src/cli/main.cpp` | Quick CSS mode (`-s`), `.dsl` file mode (`-d`, optional `-n`), `stdin` piping, multi-threaded `--batch` (`-j 0` auto-threads) with `--ndjson`, `--json-array`, `--json-object`, `--out-dir`, `--metrics`, `--metrics-file`, `--strict-js`, `--max-scan-bytes`, `--max-digger-tokens` |
+| **CLI (`xsel2`)** | `src/cli/main.cpp` | Quick CSS mode (`-s`), `.dsl` file mode (`-d`, optional `-n`), `stdin` piping, multi-threaded `--batch` (`-j 0` auto-threads) with `--ndjson`, `--json-array`, `--json-object`, `--out-dir`, `--metrics`, `--metrics-file`, `--strict-js`, `--max-scan-bytes`, `--max-digger-tokens`, and QuickJS controls (`--js-timeout-ms`, `--js-memory-mb`, `--js-url`, `--js-debug`, `--js-trace-file`, `--js-strict-missing`, `--js-auto-stub-missing`, `--js-mock`) |
 | **Python (`scraperpy`)** | `pip install xsel2` / `scraperpy/__init__.py` | `ScraperPy` fluent API, `Document` single-parse reuse, `scrape_many`, `Value`, `InsertMode`, `InsertOptions`, `ErrorPolicy`, `AhoCorasick`, `parse_dsl_string`, `load_scrapers`, `parse_js`, `json_parse`, `jmespath_eval`, `jsonpath_query`, `json_schema_validate`, plus `.pyi` type stubs & `py.typed` |
 | **C++20 Libraries** | `xsel_common`, `digger`, `xsel_query`, `scraper` | Zero-overhead embedding via CMake, `ScraperBuilder` fluent API, `DslParser`, `ExtractionMetrics`, `ErrorPolicy` |
 | **WebAssembly** | `src/wasm/wasm_entry.cpp` | Powers the browser-based [WASM Playground](https://mateusgpe.github.io/xsel2/playground/) running the real C++20 engine client-side |
@@ -54,7 +55,7 @@
 
 ---
 
-## 4. Complete Pipeline Steps Inventory (117 Steps + 18 Aliases)
+## 4. Complete Pipeline Steps Inventory (124 Steps + 18 Aliases)
 
 See [DSL & Pipeline Steps Reference](dsl-and-steps.md) for full parameter signatures and defaults.
 
@@ -72,6 +73,7 @@ See [DSL & Pipeline Steps Reference](dsl-and-steps.md) for full parameter signat
 | **Structured Extraction & Readability (7)** | `table`, `dl`, `forms`, `microdata`, `extract_links`, `extract_media`, `readability` |
 | **Open Metadata Standards (5)** | `extract_meta`, `rdfa`, `microformats`, `coins`, `format_metadata` |
 | **Deobfuscation & Hydration (8)** | `decode_cf_email`, `rot13`, `reverse_text`, `visible_text`, `decrypt_aes128`, `parse_devalue`, `parse_rsc`, `parse_m3u8` |
+| **Embedded QuickJS, Mocking & Debugging (7)** | `exec_scripts`, `eval_js`, `js_mock`, `js_mock_fn`, `js_mock_fetch`, `js_spy`, `js_debug` |
 | **State, Guards & Diagnostics (6)** | `save`, `restore`, `skip_if_exists`, `skip_if_empty`, `abort_if_exists`, `debug` |
 
 **18 DSL Step Aliases**:
@@ -95,8 +97,8 @@ See [DSL & Pipeline Steps Reference](dsl-and-steps.md) for full parameter signat
   - `set_strict_js(bool)` / `--strict-js`: fail visibly when `js_block` or `parse_js` degrades (prefix miss, unbalanced braces, depth overflow, or scan/token cap hit).
   - `set_max_scan_bytes(N)` / `--max-scan-bytes <N>`: cap bytes scanned by `js_block` (`0` = unlimited).
   - `set_max_digger_tokens(N)` / `--max-digger-tokens <N>`: cap tokens parsed by `parse_js` (`0` = unlimited).
-- **`ExtractionMetrics`** (21 counters exposed via `metrics()` / `--metrics` / `--metrics-file`):
-  `bytes_scanned`, `js_block_attempts`, `js_block_hits`, `js_block_prefix_misses`, `js_block_unbalanced`, `js_block_limit_exceeded`, `parse_js_attempts`, `parse_js_empty`, `parse_js_partial`, `parse_js_depth_overflows`, `parse_js_limit_exceeded`, `json_parse_failures`, `csv_parse_failures`, `structured_parse_failures`, `selector_attempts`, `selector_misses`, `xpath_attempts`, `xpath_misses`, `xpath_errors`, `dict_key_misses`, `step_errors`.
+- **`ExtractionMetrics`** (25 counters exposed via `metrics()` / `--metrics` / `--metrics-file`):
+  `bytes_scanned`, `js_block_attempts`, `js_block_hits`, `js_block_prefix_misses`, `js_block_unbalanced`, `js_block_limit_exceeded`, `parse_js_attempts`, `parse_js_empty`, `parse_js_partial`, `parse_js_depth_overflows`, `parse_js_limit_exceeded`, `json_parse_failures`, `csv_parse_failures`, `structured_parse_failures`, `selector_attempts`, `selector_misses`, `xpath_attempts`, `xpath_misses`, `xpath_errors`, `dict_key_misses`, `step_errors`, `js_eval_attempts`, `js_eval_errors`, `js_scripts_executed`, `js_dom_mutations`.
 
 ---
 
@@ -104,11 +106,14 @@ See [DSL & Pipeline Steps Reference](dsl-and-steps.md) for full parameter signat
 
 | Option | Default | Effect |
 | --- | --- | --- |
+| `LXML2_QUERY_BACKEND` | `LIBXML2` | DOM parser backend for `lxml2-query`: `LIBXML2` or `LEXBOR` |
 | `XSEL_FETCH_LIBXML2` | `AUTO` | `AUTO` (use system `libxml2` or fetch via CPM), `ON` (always fetch), `OFF` (require system) |
+| `XSEL_USE_QUICKJS` | `ON` | Enable embedded QuickJS runtime (`exec_scripts`, `eval_js`, `js_mock*`, `js_spy`, `js_debug`) |
 | `XSEL_USE_XPATH3` | `ON` | Enable `xpath3` / `XPath3` via `lxml2-query` XPath 3.1 engine |
 | `XSEL_USE_AES` | `ON` | Enable `decrypt_aes128` / `DecryptAes128` (header-only AES-128-CBC) |
 | `XSEL_USE_PHONE` | `ON` | Enable `format_phone` and `extract_phones` |
 | `XSEL_USE_LIBPHONENUMBER` | `OFF` | Use Google `libphonenumber` instead of the built-in light RE2 phone engine |
+| `XSEL_FETCH_LIBPHONENUMBER` | `AUTO` | Fetch `libphonenumber` from source: `AUTO`, `ON`, or `OFF` |
 | `XSEL_BUILD_WASM` | `OFF` | Build the `xsel2` WebAssembly module |
 
 ---
@@ -117,8 +122,8 @@ See [DSL & Pipeline Steps Reference](dsl-and-steps.md) for full parameter signat
 
 | Area | Constraint / Behavior |
 | --- | --- |
-| **Network & JS Execution** | `xsel2` is an offline, static extraction engine. It does not perform HTTP requests or execute JavaScript in a browser/V8 runtime (optional `QuickJS` integration is a possibility down the line). |
-| **DOM & XPath** | `libxml2` parses HTML leniently by default; compiling with `-DLXML2_QUERY_HTML5=ON` enables `lexbor` HTML5 parsing to construct the `libxml2` DOM tree (a full `lexbor` replacement of the `libxml2` tree is a possibility down the line). `xpath3` requires `-DXSEL_USE_XPATH3=ON` (default). |
+| **Network & JS Execution** | `xsel2` is an offline extraction engine (no live HTTP requests). When built with `-DXSEL_USE_QUICKJS=ON` (default), `exec_scripts` and `eval_js` run inside a sandboxed QuickJS session with DOM shims and offline `fetch` mocks (`js_mock_fetch`). |
+| **DOM & XPath** | Choose between `libxml2` and `lexbor` via `-DLXML2_QUERY_BACKEND=LIBXML2\|LEXBOR` (or `-DLXML2_QUERY_HTML5=ON` for `lexbor` HTML5 parsing into a `libxml2` tree). `xpath3` requires `-DXSEL_USE_XPATH3=ON` (default). |
 | **JS / JSON Digger** | `js_block` / `parse_js` heuristically tokenize object/array literals (`MAX_PARSE_DEPTH = 512`). Arbitrary JS control flow, function calls, and dynamic expressions are not evaluated. |
 | **JSON & CSV** | `MAX_JSON_DEPTH = 512` in `xsel::common`; `json_parse` defaults to `max_nesting_depth = 1024`. |
 | **Regex (`re2`)** | Linear-time matching with no lookahead, lookbehind, or backreferences. Default is case-sensitive (`flags=""`). |
