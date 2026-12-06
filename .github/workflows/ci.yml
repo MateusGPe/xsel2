@@ -89,14 +89,13 @@ jobs:
               -DLXML2_QUERY_CSS_RE2=ON
           - name: full
             cmake_flags: >-
-              -DLXML2_QUERY_BACKEND=LIBXML2
-              -DXSEL_FETCH_LIBXML2=ON
+              -DLXML2_QUERY_BACKEND=LEXBOR
               -DXSEL_USE_XPATH3=ON
               -DXSEL_USE_QUICKJS=ON
               -DXSEL_USE_AES=ON
               -DXSEL_USE_PHONE=ON
               -DXSEL_USE_LIBPHONENUMBER=ON
-              -DLXML2_QUERY_HTML5=ON
+              -DLXML2_QUERY_HTML5=OFF
               -DLXML2_QUERY_CSS_RE2=ON
 
     runs-on: ${{ matrix.target.os }}

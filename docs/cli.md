@@ -47,7 +47,7 @@ GitHub release archives ship three `xsel2` CLI variants (renamed in `0.8.0` from
 | --- | --- | --- | --- |
 | `lite` | `libxml2` | Off | XPath 3.1, minimal dependencies |
 | `lexbor` | `Lexbor` (HTML5) | On | XPath 3.1, RE2 CSS |
-| `full` | `libxml2` | On | HTML5, RE2 CSS, XPath 3.1, AES-128, `libphonenumber` |
+| `full` | `Lexbor` (HTML5) | On | RE2 CSS, XPath 3.1, AES-128, `libphonenumber` |
 
 ### Options
 
