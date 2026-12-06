@@ -475,6 +475,10 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
   if(BUILD_TESTING)
     file(GLOB_RECURSE XSEL_CPP_TEST_SOURCES CONFIGURE_DEPENDS
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
+    if(NOT XSEL_USE_QUICKJS)
+      list(FILTER XSEL_CPP_TEST_SOURCES EXCLUDE REGEX
+        ".*/tests/steps/(test_js_debug|test_quickjs_session|test_steps_quickjs)\\.cpp$")
+    endif()
     add_executable(xsel_tests ${XSEL_CPP_TEST_SOURCES})
     target_compile_features(xsel_tests PRIVATE cxx_std_20)
     target_compile_options(xsel_tests PRIVATE ${XSEL_WARN_FLAGS})

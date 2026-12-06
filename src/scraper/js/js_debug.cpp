@@ -1,4 +1,8 @@
 #include "scraper/js/js_debug.hpp"
+#ifndef XSEL_USE_QUICKJS
+#include "scraper/js/js_session.hpp"
+#include <stdexcept>
+#endif
 #include <algorithm>
 
 namespace scraper::js {
@@ -123,5 +127,13 @@ void JsDebugStore::clear() {
   report_ = JsDebugReport{};
   seq_ = 0;
 }
+
+#ifndef XSEL_USE_QUICKJS
+std::shared_ptr<JsSession> make_js_session(lxq::NativeDocPtr,
+                                           const JsConfig &) {
+  throw std::runtime_error(
+      "QuickJS support is disabled in this build (XSEL_USE_QUICKJS=OFF)");
+}
+#endif
 
 } // namespace scraper::js

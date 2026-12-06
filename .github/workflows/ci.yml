@@ -17,6 +17,22 @@ on:
 
 jobs:
   build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - name: libxml2
+            cmake_flags: >-
+              -DLXML2_QUERY_BACKEND=LIBXML2
+              -DXSEL_USE_QUICKJS=ON
+          - name: lexbor
+            cmake_flags: >-
+              -DLXML2_QUERY_BACKEND=LEXBOR
+              -DXSEL_USE_QUICKJS=ON
+          - name: lite
+            cmake_flags: >-
+              -DLXML2_QUERY_BACKEND=LIBXML2
+              -DXSEL_USE_QUICKJS=OFF
     runs-on: ubuntu-latest
 
     steps:
@@ -25,15 +41,19 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxml2-dev python3-dev
+          if [ "${{ matrix.variant.name }}" = "lexbor" ]; then
+            sudo apt-get install -y python3-dev
+          else
+            sudo apt-get install -y libxml2-dev python3-dev
+          fi
 
-      - name: Configure
-        run: cmake --preset debug
+      - name: Configure (${{ matrix.variant.name }})
+        run: cmake --preset debug -B build ${{ matrix.variant.cmake_flags }}
 
-      - name: Build
+      - name: Build (${{ matrix.variant.name }})
         run: cmake --build build --parallel
 
-      - name: Test
+      - name: Test (${{ matrix.variant.name }})
         run: ctest --test-dir build --output-on-failure
 
   build-cli-release:
@@ -53,23 +73,26 @@ jobs:
           - os: windows-latest
             platform: windows-amd64
         variant:
-          - name: libxml2-only
+          - name: lite
             cmake_flags: >-
               -DLXML2_QUERY_BACKEND=LIBXML2
               -DXSEL_FETCH_LIBXML2=ON
               -DXSEL_USE_XPATH3=ON
+              -DXSEL_USE_QUICKJS=OFF
               -DLXML2_QUERY_HTML5=OFF
               -DLXML2_QUERY_CSS_RE2=OFF
           - name: lexbor
             cmake_flags: >-
               -DLXML2_QUERY_BACKEND=LEXBOR
               -DXSEL_USE_XPATH3=ON
-              -DLXML2_QUERY_CSS_RE2=OFF
+              -DXSEL_USE_QUICKJS=ON
+              -DLXML2_QUERY_CSS_RE2=ON
           - name: full
             cmake_flags: >-
               -DLXML2_QUERY_BACKEND=LIBXML2
               -DXSEL_FETCH_LIBXML2=ON
               -DXSEL_USE_XPATH3=ON
+              -DXSEL_USE_QUICKJS=ON
               -DXSEL_USE_AES=ON
               -DXSEL_USE_PHONE=ON
               -DXSEL_USE_LIBPHONENUMBER=ON

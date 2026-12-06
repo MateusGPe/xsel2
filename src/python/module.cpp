@@ -293,6 +293,11 @@ PYBIND11_MODULE(_scraperpy, m) {
 #else
   m.attr("__version__") = "0.7.1rc1";
 #endif
+#ifdef XSEL_USE_QUICKJS
+  m.attr("HAS_QUICKJS") = true;
+#else
+  m.attr("HAS_QUICKJS") = false;
+#endif
 
   py::enum_<scraper::QueryAllStep::Type>(m, "Value")
       .value("Text", scraper::QueryAllStep::Type::Text)

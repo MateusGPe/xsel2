@@ -424,6 +424,10 @@ def test_phone_steps():
     assert out["primary"] == "(415) 555-0199"
 
 
+@pytest.mark.skipif(
+    not getattr(sp, "HAS_QUICKJS", True),
+    reason="Built without QuickJS (XSEL_USE_QUICKJS=OFF)",
+)
 def test_quickjs_steps():
     html = """
     <html><body>
@@ -448,6 +452,10 @@ def test_quickjs_steps():
     assert out["state"] == {"ok": True, "items": [10, 20]}
 
 
+@pytest.mark.skipif(
+    not getattr(sp, "HAS_QUICKJS", True),
+    reason="Built without QuickJS (XSEL_USE_QUICKJS=OFF)",
+)
 def test_quickjs_debug_and_mocks():
     html = """
     <html><body>

@@ -537,7 +537,21 @@ def test_cli_tdd_edge_cases(tmp_path):
     assert json.loads(out_json.read_text(encoding="utf-8"))["matches"]["text"] == "Hello"
 
 
+def _has_quickjs(tmp_path) -> bool:
+    dsl_file = tmp_path / "_qjs_probe.dsl"
+    dsl_file.write_text('s = Scraper() | eval_js("1+1", "v")\n', encoding="utf-8")
+    probe = subprocess.run(
+        [str(XSEL_BIN), "-d", str(dsl_file), "--html", "<p/>", "--strict-js"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return probe.returncode == 0
+
+
 def test_cli_js_debug_and_mock(tmp_path):
+    if not _has_quickjs(tmp_path):
+        pytest.skip("Built without QuickJS (XSEL_USE_QUICKJS=OFF)")
     dsl_file = tmp_path / "js_debug.dsl"
     dsl_file.write_text(
         's = Scraper() | exec_scripts("script") | eval_js("navigator.userAgent", "ua")\n',
@@ -576,6 +590,8 @@ def test_cli_js_debug_and_mock(tmp_path):
 
 
 def test_cli_batch_metrics_and_js_debug(tmp_path):
+    if not _has_quickjs(tmp_path):
+        pytest.skip("Built without QuickJS (XSEL_USE_QUICKJS=OFF)")
     dsl_file = tmp_path / "batch_js.dsl"
     dsl_file.write_text(
         's = Scraper() | exec_scripts("script") | $("h1") | text() -> "title"\n',
