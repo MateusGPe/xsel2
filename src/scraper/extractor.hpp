@@ -25,6 +25,8 @@ struct ExtractionOptions {
   bool strict_js = false;
   size_t max_scan_bytes = 0;
   size_t max_digger_tokens = 0;
+  js::JsConfig js_config;
+  std::shared_ptr<js::JsSession> *js_session = nullptr;
 
   [[nodiscard]] ExecutionContext make_context() const noexcept {
     ExecutionContext ctx;
@@ -32,6 +34,8 @@ struct ExtractionOptions {
     ctx.strict_js = strict_js;
     ctx.max_scan_bytes = max_scan_bytes;
     ctx.max_digger_tokens = max_digger_tokens;
+    ctx.js_config = js_config;
+    ctx.js_session = js_session;
     return ctx;
   }
 
@@ -40,6 +44,8 @@ struct ExtractionOptions {
     strict_js = ctx.strict_js;
     max_scan_bytes = ctx.max_scan_bytes;
     max_digger_tokens = ctx.max_digger_tokens;
+    js_config = ctx.js_config;
+    js_session = ctx.js_session;
   }
 };
 

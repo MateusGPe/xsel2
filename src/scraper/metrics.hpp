@@ -26,7 +26,11 @@ namespace scraper {
   X(xpath_misses)                                                              \
   X(xpath_errors)                                                              \
   X(dict_key_misses)                                                           \
-  X(step_errors)
+  X(step_errors)                                                               \
+  X(js_eval_attempts)                                                          \
+  X(js_eval_errors)                                                            \
+  X(js_scripts_executed)                                                       \
+  X(js_dom_mutations)
 
 /**
  * Operational counters and byte-scan metrics collected during document

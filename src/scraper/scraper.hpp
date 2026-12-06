@@ -6,6 +6,7 @@
 #include "scraper/steps/dom_steps.hpp"
 #include "scraper/steps/extraction_steps.hpp"
 #include "scraper/steps/json_steps.hpp"
+#include "scraper/steps/js_steps.hpp"
 #include "scraper/steps/metadata_steps.hpp"
 #include "scraper/steps/regex_steps.hpp"
 #include "scraper/steps/text_steps.hpp"
@@ -85,6 +86,43 @@ public:
     return max_digger_tokens_;
   }
 
+  void set_js_memory_limit(size_t bytes) noexcept {
+    js_config_.limits.memory_limit_bytes = bytes;
+  }
+  [[nodiscard]] size_t js_memory_limit() const noexcept {
+    return js_config_.limits.memory_limit_bytes;
+  }
+
+  void set_js_max_stack(size_t bytes) noexcept {
+    js_config_.limits.max_stack_bytes = bytes;
+  }
+  [[nodiscard]] size_t js_max_stack() const noexcept {
+    return js_config_.limits.max_stack_bytes;
+  }
+
+  void set_js_timeout_ms(size_t ms) noexcept {
+    js_config_.limits.timeout_ms = ms;
+  }
+  [[nodiscard]] size_t js_timeout_ms() const noexcept {
+    return js_config_.limits.timeout_ms;
+  }
+
+  void set_js_url(std::string url) { js_config_.url = std::move(url); }
+  [[nodiscard]] const std::string &js_url() const noexcept {
+    return js_config_.url;
+  }
+
+  void set_js_browser_shims(bool enabled) noexcept {
+    js_config_.enable_browser_shims = enabled;
+  }
+  [[nodiscard]] bool js_browser_shims() const noexcept {
+    return js_config_.enable_browser_shims;
+  }
+
+  [[nodiscard]] const js::JsConfig &js_config() const noexcept {
+    return js_config_;
+  }
+
   [[nodiscard]] const std::vector<std::shared_ptr<Extractor>> &
   get_extractors() const noexcept {
     return extractors_;
@@ -118,6 +156,7 @@ protected:
   bool strict_js_ = false;
   size_t max_scan_bytes_ = 0;
   size_t max_digger_tokens_ = 0;
+  js::JsConfig js_config_;
 };
 
 template <typename Derived> class ScraperBuilderBase : public Scraper {
@@ -949,6 +988,18 @@ public:
         finalize_steps_.push_back(other_fins[i]);
       }
     }
+    return self();
+  }
+
+  Derived &ExecScripts(std::string_view selector = "script",
+                       bool ignore_errors = false) {
+    add_step(std::make_shared<ExecScriptsStep>(selector, ignore_errors));
+    return self();
+  }
+
+  Derived &EvalJs(std::string_view code, std::string_view key = "",
+                  InsertOptions insert_opts = {}) {
+    add_step(std::make_shared<EvalJsStep>(code, key, insert_opts));
     return self();
   }
 

@@ -1,10 +1,12 @@
 #pragma once
 
+#include "scraper/js/js_session.hpp"
 #include "scraper/metrics.hpp"
 #include <absl/container/flat_hash_map.h>
 #include <cstddef>
 #include <jsoncons/json.hpp>
 #include <lxml2-query.h>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -23,6 +25,18 @@ struct ExecutionContext {
   bool strict_js = false;
   size_t max_scan_bytes = 0;
   size_t max_digger_tokens = 0;
+  js::JsConfig js_config;
+  std::shared_ptr<js::JsSession> *js_session = nullptr;
+  std::shared_ptr<js::JsSession> owned_js_session;
+
+  [[nodiscard]] js::JsSession &ensure_js_session(lxq::NativeDocPtr doc) {
+    std::shared_ptr<js::JsSession> &slot =
+        js_session != nullptr ? *js_session : owned_js_session;
+    if (!slot) {
+      slot = js::make_js_session(doc, js_config);
+    }
+    return *slot;
+  }
 
   void inc(size_t ExtractionMetrics::*field, size_t delta = 1) noexcept {
     if (metrics != nullptr && field != nullptr) {

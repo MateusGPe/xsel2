@@ -33,6 +33,7 @@ if(NOT LXML2_QUERY_BACKEND STREQUAL "LIBXML2" AND NOT LXML2_QUERY_BACKEND STREQU
   message(FATAL_ERROR "Invalid LXML2_QUERY_BACKEND='${LXML2_QUERY_BACKEND}'. Expected LIBXML2 or LEXBOR.")
 endif()
 option(XSEL_USE_XPATH3 "Enable XPath3Step using lxml2-query XPath 3.1 engine" ON)
+option(XSEL_USE_QUICKJS "Enable embedded QuickJS runtime for DOM-aware JS execution" ON)
 option(XSEL_USE_AES "Enable decrypt_aes128 step using header-only AES-128-CBC" ON)
 option(XSEL_USE_PHONE "Enable format_phone and extract_phones steps" ON)
 option(XSEL_USE_LIBPHONENUMBER "Use Google libphonenumber instead of built-in light phone engine" OFF)
@@ -222,6 +223,21 @@ if(TARGET lxml2-query)
     $<$<CXX_COMPILER_ID:MSVC>:/w>)
 endif()
 
+if(XSEL_USE_QUICKJS)
+  CPMAddPackage(
+    NAME quickjs
+    GITHUB_REPOSITORY quickjs-ng/quickjs
+    GIT_TAG v0.18.0
+    GIT_SHALLOW TRUE
+    SYSTEM ON
+    OPTIONS
+      "BUILD_SHARED_LIBS OFF"
+      "QJS_BUILD_CLI OFF"
+      "QJS_BUILD_EXAMPLES OFF"
+      "QJS_ENABLE_ASAN OFF"
+      "QJS_ENABLE_UBSAN OFF")
+endif()
+
 if(BUILD_TESTING AND NOT DEFINED SCRAPERPY_VERSION_INFO)
   CPMAddPackage(
     NAME Catch2
@@ -285,7 +301,9 @@ add_library(scraper STATIC
   src/scraper/steps/json_steps.cpp
   src/scraper/steps/metadata_steps.cpp
   src/scraper/steps/type_steps.cpp
-  src/scraper/steps/url_steps.cpp)
+  src/scraper/steps/url_steps.cpp
+  src/scraper/steps/js_steps.cpp
+  src/scraper/js/dom_mut.cpp)
 
 if(XSEL_USE_PHONE)
   target_sources(scraper PRIVATE src/scraper/steps/phone_backend.cpp)
@@ -372,6 +390,11 @@ if(XSEL_USE_XPATH3)
 endif()
 if(XSEL_USE_AES)
   target_compile_definitions(scraper PUBLIC XSEL_USE_AES)
+endif()
+if(XSEL_USE_QUICKJS)
+  target_sources(scraper PRIVATE src/scraper/js/quickjs_session.cpp)
+  target_compile_definitions(scraper PUBLIC XSEL_USE_QUICKJS)
+  target_link_libraries(scraper PRIVATE qjs)
 endif()
 target_link_libraries(scraper PUBLIC
   xsel_common

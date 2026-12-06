@@ -422,3 +422,27 @@ def test_phone_steps():
     )
     assert out["phones"] == ["+14155552671", "+5511987654321"]
     assert out["primary"] == "(415) 555-0199"
+
+
+def test_quickjs_steps():
+    html = """
+    <html><body>
+      <div id="root"></div>
+      <script>
+        window.__STATE__ = { ok: true, items: [10, 20] };
+        const span = document.createElement("span");
+        span.className = "js-out";
+        span.textContent = "Hydrated";
+        document.getElementById("root").appendChild(span);
+      </script>
+    </body></html>
+    """
+    out = (
+        sp.ScraperPy()
+        .exec_scripts("script")
+        .find("span.js-out").set("label")
+        .eval_js("window.__STATE__", "state")
+        .from_string(html)
+    )
+    assert out["label"] == "Hydrated"
+    assert out["state"] == {"ok": True, "items": [10, 20]}

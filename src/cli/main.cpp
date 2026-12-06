@@ -53,6 +53,9 @@ struct CliOptions {
   bool strict_js = false;
   size_t max_scan_bytes = 0;
   size_t max_digger_tokens = 0;
+  size_t js_timeout_ms = 0;
+  size_t js_memory_mb = 0;
+  std::string js_url;
 };
 
 struct BatchResult {
@@ -195,6 +198,14 @@ CliOptions parse_args(const std::vector<std::string_view> &args) {
     } else if (arg == "--max-digger-tokens") {
       opts.max_digger_tokens = static_cast<size_t>(
           parse_non_negative_int(require_flag_value(args, i), arg));
+    } else if (arg == "--js-timeout-ms") {
+      opts.js_timeout_ms = static_cast<size_t>(
+          parse_non_negative_int(require_flag_value(args, i), arg));
+    } else if (arg == "--js-memory-mb") {
+      opts.js_memory_mb = static_cast<size_t>(
+          parse_non_negative_int(require_flag_value(args, i), arg));
+    } else if (arg == "--js-url") {
+      opts.js_url = require_flag_value(args, i);
     } else {
       throw std::runtime_error("Unknown flag: " + std::string(arg));
     }
@@ -266,6 +277,15 @@ void configure_builder(scraper::ScraperBuilder &b, const CliOptions &opts) {
   }
   if (opts.max_digger_tokens > 0) {
     b.set_max_digger_tokens(opts.max_digger_tokens);
+  }
+  if (opts.js_timeout_ms > 0) {
+    b.set_js_timeout_ms(opts.js_timeout_ms);
+  }
+  if (opts.js_memory_mb > 0) {
+    b.set_js_memory_limit(opts.js_memory_mb * 1024ULL * 1024ULL);
+  }
+  if (!opts.js_url.empty()) {
+    b.set_js_url(opts.js_url);
   }
 }
 

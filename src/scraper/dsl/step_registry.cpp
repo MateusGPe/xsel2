@@ -929,6 +929,16 @@ get_method_registry() {
       {"parse_devalue", parse_format_step<&ScraperBuilder::ParseDevalue>},
       {"parse_rsc", parse_format_step<&ScraperBuilder::ParseRsc>},
       {"parse_m3u8", parse_format_step<&ScraperBuilder::ParseM3u8>},
+      {"exec_scripts",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.ExecScripts(opt_str(args, 0, "selector", "script"),
+                       opt_bool(args, 1, "ignore_errors", false));
+       }},
+      {"eval_js",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         b.EvalJs(as_str(require_arg(args, 0, "code", name)),
+                  opt_str(args, 1, "key", ""));
+       }},
 #ifdef XSEL_USE_AES
       {"decrypt_aes128",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {

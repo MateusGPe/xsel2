@@ -381,6 +381,32 @@ PYBIND11_MODULE(_scraperpy, m) {
           [](ScraperPy &self, size_t max_tokens) {
             self.set_max_digger_tokens(max_tokens);
           })
+      .def("set_js_timeout_ms",
+           [](ScraperPy &self, size_t ms) { self.set_js_timeout_ms(ms); },
+           py::arg("ms"))
+      .def("set_js_memory_limit",
+           [](ScraperPy &self, size_t bytes) {
+             self.set_js_memory_limit(bytes);
+           },
+           py::arg("bytes"))
+      .def("set_js_url",
+           [](ScraperPy &self, std::string url) {
+             self.set_js_url(std::move(url));
+           },
+           py::arg("url"))
+      .def("set_js_browser_shims",
+           [](ScraperPy &self, bool enabled) {
+             self.set_js_browser_shims(enabled);
+           },
+           py::arg("enabled") = true)
+      .def("exec_scripts", &ScraperPy::ExecScripts,
+           py::arg("selector") = "script", py::arg("ignore_errors") = false,
+           py::return_value_policy::reference_internal)
+      .def("eval_js",
+           [](ScraperPy &self, std::string_view code, std::string_view key)
+               -> ScraperPy & { return self.EvalJs(code, key); },
+           py::arg("code"), py::arg("key") = "",
+           py::return_value_policy::reference_internal)
       .def("select", &ScraperPy::Select, py::arg("selector"),
            py::arg("key") = "", py::return_value_policy::reference_internal)
       .def("text", &ScraperPy::Text, py::arg("own_text") = false,

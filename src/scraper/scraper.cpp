@@ -25,7 +25,8 @@ Scraper::Scraper(const Scraper &other)
       errors_(other.errors_), in_block_(other.in_block_),
       last_metrics_(other.last_metrics_), strict_js_(other.strict_js_),
       max_scan_bytes_(other.max_scan_bytes_),
-      max_digger_tokens_(other.max_digger_tokens_) {}
+      max_digger_tokens_(other.max_digger_tokens_),
+      js_config_(other.js_config_) {}
 
 Scraper &Scraper::operator=(const Scraper &other) {
   if (this != &other) {
@@ -38,6 +39,7 @@ Scraper &Scraper::operator=(const Scraper &other) {
     strict_js_ = other.strict_js_;
     max_scan_bytes_ = other.max_scan_bytes_;
     max_digger_tokens_ = other.max_digger_tokens_;
+    js_config_ = other.js_config_;
   }
   return *this;
 }
@@ -109,6 +111,11 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
   if (local_opts.max_digger_tokens == 0) {
     local_opts.max_digger_tokens = max_digger_tokens_;
   }
+  local_opts.js_config = js_config_;
+  std::shared_ptr<js::JsSession> doc_js_session;
+  if (local_opts.js_session == nullptr) {
+    local_opts.js_session = &doc_js_session;
+  }
   for (auto &ext : extractors_) {
     ext->extract(selection, data, error_prefix, error_stream, local_opts);
     if (aborted) {
@@ -137,6 +144,10 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
       }
     }
     preprocess_key_value(data);
+  }
+
+  if (doc_js_session != nullptr && local_opts.metrics != nullptr) {
+    local_opts.metrics->js_dom_mutations += doc_js_session->dom_mutation_count();
   }
 }
 
