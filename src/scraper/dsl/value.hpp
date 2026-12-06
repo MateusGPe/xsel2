@@ -13,6 +13,9 @@
 namespace scraper::dsl {
 
 inline constexpr int MAX_DSL_DEPTH = 256;
+inline constexpr size_t MAX_DSL_TOTAL_STEPS = 100'000;
+inline constexpr size_t MAX_DSL_EXTRACTORS = 10'000;
+inline constexpr size_t MAX_DSL_INTERPOLATED_LEN = 16ULL * 1024 * 1024;
 
 struct DslValue {
   struct Identifier {

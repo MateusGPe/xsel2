@@ -240,3 +240,103 @@ TEST_CASE("QuickJsSession: pragmatic browser shims and event flushing",
   REQUIRE(res.value["microRan"].as<bool>() == true);
   REQUIRE(doc.FindFirst("#out")->Text() == "ready");
 }
+
+TEST_CASE("QuickJsSession security: sparse array DoS, deep json_to_js, malformed URL, tamper-proof hooks, mock timeout",
+          "[js][quickjs][security]") {
+  Document doc;
+  REQUIRE(doc.parseMemory("<html><body><div id='x'>hi</div></body></html>"));
+
+  SECTION("malformed percent-encoding in JsConfig::url does not crash init") {
+    JsConfig cfg;
+    cfg.url = "https://example.com/?q=%E0%A4%A&bad=%ZZ";
+    auto sess = make_js_session(doc.getNativeDoc(), cfg);
+    auto res = sess->eval("location.searchParams.get('q')");
+    REQUIRE(res.value.is_string());
+  }
+
+  SECTION("sparse array with huge length throws instead of OOM") {
+    JsConfig cfg;
+    auto sess = make_js_session(doc.getNativeDoc(), cfg);
+    REQUIRE_THROWS(sess->eval("const a = []; a.length = 0xFFFFFFFF; a;"));
+  }
+
+  SECTION("deeply nested json_to_js dict throws instead of stack overflow") {
+    JsConfig cfg;
+    auto sess = make_js_session(doc.getNativeDoc(), cfg);
+    jsoncons::json deep = 1;
+    for (int i = 0; i < 100; ++i) {
+      jsoncons::json obj = jsoncons::json::object();
+      obj["k"] = std::move(deep);
+      deep = std::move(obj);
+    }
+    JsEvalBindings b;
+    b.dict = &deep;
+    REQUIRE_THROWS(sess->eval("dict", b));
+  }
+
+  SECTION("internal __xsel_* hooks are non-writable") {
+    JsConfig cfg;
+    auto sess = make_js_session(doc.getNativeDoc(), cfg);
+    auto res = sess->eval(
+        "globalThis.__xsel_flush_events = 123;"
+        "globalThis.__xsel_add_fetch_mock = 123;"
+        "typeof globalThis.__xsel_flush_events === 'function' && "
+        "typeof globalThis.__xsel_add_fetch_mock === 'function'");
+    REQUIRE(res.value.as<bool>() == true);
+  }
+
+  SECTION("apply_mock respects timeout_ms") {
+    JsConfig cfg;
+    cfg.limits.timeout_ms = 50;
+    auto sess = make_js_session(doc.getNativeDoc(), cfg);
+    scraper::js::MockFnSpec spec{"window.spin", "(() => { while (true) {} })()"};
+    REQUIRE_THROWS(sess->apply_mock(spec));
+  }
+}
+
+TEST_CASE("QuickJsSession UAF prevention and Proxy unwrapping",
+          "[js][quickjs][security]") {
+  SECTION("removing node invalidates all JS references to it") {
+    Document doc;
+    REQUIRE(doc.parseMemory("<html><body><div id='x'>hi</div></body></html>"));
+    auto sess = make_js_session(doc.getNativeDoc());
+    REQUIRE_THROWS_AS(
+        sess->eval("const a = document.getElementById('x');"
+                   "const b = document.getElementById('x');"
+                   "a.remove(); b.tagName;"),
+        std::runtime_error);
+  }
+
+  SECTION("innerHTML clear invalidates descendant JS references") {
+    Document doc;
+    REQUIRE(doc.parseMemory(
+        "<html><body><div id='p'><span id='c'>hi</span></div></body></html>"));
+    auto sess = make_js_session(doc.getNativeDoc());
+    REQUIRE_THROWS_AS(
+        sess->eval("const c = document.getElementById('c');"
+                   "document.getElementById('p').innerHTML = '';"
+                   "c.tagName;"),
+        std::runtime_error);
+  }
+
+  SECTION("removeChild and Document.prototype.querySelector work under trace_missing_access") {
+    Document doc;
+    REQUIRE(doc.parseMemory(
+        "<html><body><div id='p'><span id='c'>hi</span></div></body></html>"));
+    JsConfig cfg;
+    cfg.debug.trace_missing_access = true;
+    auto sess = make_js_session(doc.getNativeDoc(), cfg);
+    auto r = sess->eval(
+        "const proto = Object.getPrototypeOf(document.__xsel_target__ || document);"
+        "const el = proto.querySelector.call(document, '#c');"
+        "el ? el.tagName : null");
+    REQUIRE(r.value.as_string() == "SPAN");
+
+    REQUIRE_THROWS_AS(
+        sess->eval("const p = document.getElementById('p');"
+                   "const c1 = document.getElementById('c');"
+                   "const c2 = document.getElementById('c');"
+                   "p.removeChild(c1); c2.tagName;"),
+        std::runtime_error);
+  }
+}

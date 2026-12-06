@@ -129,6 +129,7 @@ Token Lexer::next_token() {
   if (c == '"' || c == '\'') {
     const char quote = advance();
     std::string val;
+    std::vector<size_t> escaped_dollar_offsets;
     while (pos_ < src_.size() && peek() != quote) {
       if (peek() == '\\') {
         advance();
@@ -145,8 +146,8 @@ Token Lexer::next_token() {
             val += '\r';
             break;
           case '$':
-            // Preserve escaped \$ so interpolate_string() keeps literal '$'
-            val.push_back('\0');
+            // Record escaped \$ offset so interpolate_string() keeps literal '$'
+            escaped_dollar_offsets.push_back(val.size());
             val.push_back('$');
             break;
           default:
@@ -163,7 +164,9 @@ Token Lexer::next_token() {
                                std::to_string(tok_line));
     }
     advance();
-    return {Token::Type::STRING, std::move(val), tok_line, tok_col};
+    Token tok{Token::Type::STRING, std::move(val), tok_line, tok_col,
+              std::move(escaped_dollar_offsets)};
+    return tok;
   }
 
   if (std::isdigit(static_cast<unsigned char>(c)) ||

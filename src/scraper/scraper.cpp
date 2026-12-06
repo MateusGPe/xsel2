@@ -26,7 +26,9 @@ Scraper::Scraper(const Scraper &other)
       last_metrics_(other.last_metrics_), strict_js_(other.strict_js_),
       max_scan_bytes_(other.max_scan_bytes_),
       max_digger_tokens_(other.max_digger_tokens_),
-      js_config_(other.js_config_) {}
+      js_config_(other.js_config_), js_mocks_(other.js_mocks_),
+      js_spies_(other.js_spies_),
+      last_js_debug_report_(other.last_js_debug_report_) {}
 
 Scraper &Scraper::operator=(const Scraper &other) {
   if (this != &other) {
@@ -40,6 +42,9 @@ Scraper &Scraper::operator=(const Scraper &other) {
     max_scan_bytes_ = other.max_scan_bytes_;
     max_digger_tokens_ = other.max_digger_tokens_;
     js_config_ = other.js_config_;
+    js_mocks_ = other.js_mocks_;
+    js_spies_ = other.js_spies_;
+    last_js_debug_report_ = other.last_js_debug_report_;
   }
   return *this;
 }
@@ -111,9 +116,21 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
   if (local_opts.max_digger_tokens == 0) {
     local_opts.max_digger_tokens = max_digger_tokens_;
   }
-  local_opts.js_config = js_config_;
-  local_opts.js_mocks = &js_mocks_;
-  local_opts.js_spies = &js_spies_;
+  if (local_opts.js_config.url.empty()) {
+    local_opts.js_config.url = js_config_.url;
+  }
+  if (local_opts.js_config.trace_sink == nullptr) {
+    local_opts.js_config.trace_sink = js_config_.trace_sink;
+  }
+  if (!local_opts.js_config.debug.enabled && js_config_.debug.enabled) {
+    local_opts.js_config.debug = js_config_.debug;
+  }
+  if (local_opts.js_mocks == nullptr) {
+    local_opts.js_mocks = &js_mocks_;
+  }
+  if (local_opts.js_spies == nullptr) {
+    local_opts.js_spies = &js_spies_;
+  }
   std::shared_ptr<js::JsSession> doc_js_session;
   if (local_opts.js_session == nullptr) {
     local_opts.js_session = &doc_js_session;
@@ -148,12 +165,14 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
     preprocess_key_value(data);
   }
 
-  if (doc_js_session != nullptr) {
+  std::shared_ptr<js::JsSession> active_session =
+      local_opts.js_session != nullptr ? *local_opts.js_session : nullptr;
+  if (active_session != nullptr) {
     if (local_opts.metrics != nullptr) {
       local_opts.metrics->js_dom_mutations +=
-          doc_js_session->dom_mutation_count();
+          active_session->dom_mutation_count();
     }
-    last_js_debug_report_ = doc_js_session->debug_report();
+    last_js_debug_report_ = active_session->debug_report();
   } else {
     last_js_debug_report_ = js::JsDebugReport{};
   }
@@ -161,7 +180,16 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
 
 jsoncons::json Scraper::scrape_from_string(std::string_view content) {
   Document doc;
-  doc.parseMemory(content);
+  if (!doc.parseMemory(content)) {
+    std::runtime_error err("Failed to parse HTML/XML content from string");
+    ExtractionOptions opts{error_policy_, &errors_, nullptr, &last_metrics_,
+                           strict_js_, max_scan_bytes_, max_digger_tokens_};
+    if (error_policy_ == ErrorPolicy::LogAndContinue) {
+      errors_.clear();
+    }
+    handle_step_error(err, "string_content", "parse", std::cerr, opts);
+    return jsoncons::json::object();
+  }
   jsoncons::json result = jsoncons::json::object();
   scrape_document(doc, result, "string_content");
   return result;
@@ -170,8 +198,11 @@ jsoncons::json Scraper::scrape_from_string(std::string_view content) {
 jsoncons::json Scraper::scrape_from_file(std::string_view filename) {
   Document doc;
   if (!doc.parse(filename)) {
-    std::cerr << "[xsel2] Warning: Failed to open or parse file: " << filename
-              << '\n';
+    std::runtime_error err("Failed to open or parse file: " +
+                           std::string(filename));
+    ExtractionOptions opts{error_policy_, &errors_, nullptr, &last_metrics_,
+                           strict_js_, max_scan_bytes_, max_digger_tokens_};
+    handle_step_error(err, filename, "parse_file", std::cerr, opts);
     return jsoncons::json::object();
   }
   jsoncons::json result = jsoncons::json::object();

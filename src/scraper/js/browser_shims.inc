@@ -37,6 +37,10 @@ R"XSEL_SHIMS(
     };
   }
 
+  function safeDecodeURIComponent(s) {
+    try { return decodeURIComponent(s); } catch (_) { return s; }
+  }
+
   class XselURLSearchParams {
     constructor(init) {
       this._entries = [];
@@ -45,8 +49,8 @@ R"XSEL_SHIMS(
         if (q) {
           for (const part of q.split("&")) {
             const idx = part.indexOf("=");
-            const k = decodeURIComponent((idx >= 0 ? part.slice(0, idx) : part).replace(/\+/g, " "));
-            const v = idx >= 0 ? decodeURIComponent(part.slice(idx + 1).replace(/\+/g, " ")) : "";
+            const k = safeDecodeURIComponent((idx >= 0 ? part.slice(0, idx) : part).replace(/\+/g, " "));
+            const v = idx >= 0 ? safeDecodeURIComponent(part.slice(idx + 1).replace(/\+/g, " ")) : "";
             this._entries.push([k, v]);
           }
         }
@@ -150,10 +154,19 @@ R"XSEL_SHIMS(
     global.console = { log: noop, warn: noop, error: noop, info: noop, debug: noop };
   }
 
+  function defineInternalHook(name, fn) {
+    Object.defineProperty(global, name, {
+      value: fn,
+      writable: false,
+      configurable: false,
+      enumerable: false
+    });
+  }
+
   const mediaMocks = new Map();
-  global.__xsel_add_media_mock = function(query, matches) {
+  defineInternalHook("__xsel_add_media_mock", function(query, matches) {
     mediaMocks.set(String(query), !!matches);
-  };
+  });
   if (typeof global.matchMedia !== "function") {
     global.matchMedia = function(query) {
       const q = String(query);
@@ -214,7 +227,7 @@ R"XSEL_SHIMS(
   if (typeof global.MutationObserver !== "function") {
     global.MutationObserver = XselMutationObserver;
   }
-  global.__xsel_notify_mutation = function(rec) {
+  defineInternalHook("__xsel_notify_mutation", function(rec) {
     if (mutationObservers.length === 0 || !rec) return;
     const type = rec.op === "setAttribute" || rec.op === "removeAttribute"
       ? "attributes"
@@ -245,17 +258,17 @@ R"XSEL_SHIMS(
         }
       }
     }
-  };
+  });
 
   const fetchRoutes = [];
-  global.__xsel_add_fetch_mock = function(pattern, status, body, headers) {
+  defineInternalHook("__xsel_add_fetch_mock", function(pattern, status, body, headers) {
     fetchRoutes.push({
       pattern: String(pattern),
       status: Number(status) || 200,
       body: String(body ?? ""),
       headers: headers && typeof headers === "object" ? headers : {}
     });
-  };
+  });
   if (typeof global.fetch !== "function") {
     global.fetch = function(input) {
       const url = typeof input === "string" ? input : (input && input.url ? String(input.url) : String(input));
@@ -338,7 +351,7 @@ R"XSEL_SHIMS(
     if (typeof fn === "function") microtasks.push(fn);
   };
 
-  global.__xsel_flush_events = function() {
+  defineInternalHook("__xsel_flush_events", function() {
     if (global.document) global.document.readyState = "complete";
     for (const ev of ["DOMContentLoaded", "load"]) {
       const list = listeners.get(ev);
@@ -359,6 +372,6 @@ R"XSEL_SHIMS(
         t.fn();
       }
     }
-  };
+  });
 })(globalThis);
 )XSEL_SHIMS"

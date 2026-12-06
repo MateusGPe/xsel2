@@ -573,3 +573,34 @@ def test_cli_js_debug_and_mock(tmp_path):
         "--strict-js",
     ])
     assert strict_res.returncode != 0
+
+
+def test_cli_batch_metrics_and_js_debug(tmp_path):
+    dsl_file = tmp_path / "batch_js.dsl"
+    dsl_file.write_text(
+        's = Scraper() | exec_scripts("script") | $("h1") | text() -> "title"\n',
+        encoding="utf-8",
+    )
+    f1 = tmp_path / "a.html"
+    f2 = tmp_path / "b.html"
+    missing = tmp_path / "missing.html"
+    f1.write_text("<html><body><h1>A</h1><script>console.log('1')</script></body></html>", encoding="utf-8")
+    f2.write_text("<html><body><h1>B</h1><script>console.log('2')</script></body></html>", encoding="utf-8")
+
+    metrics_file = tmp_path / "metrics.json"
+    trace_file = tmp_path / "batch_trace.json"
+    res = run_cli([
+        "-d", str(dsl_file),
+        "--batch", str(f1), str(missing), str(f2),
+        "-j", "1",
+        "--metrics-file", str(metrics_file),
+        "--js-debug",
+        "--js-trace-file", str(trace_file),
+    ])
+    assert res.returncode != 0  # missing.html causes non-zero exit
+    m = json.loads(metrics_file.read_text(encoding="utf-8"))
+    # Only 2 valid files ran -> selector_attempts must be 2 (not 3 or quadratic)
+    assert m["selector_attempts"] == 2
+    assert trace_file.exists()
+    trace = json.loads(trace_file.read_text(encoding="utf-8"))
+    assert len(trace["console_logs"]) == 2

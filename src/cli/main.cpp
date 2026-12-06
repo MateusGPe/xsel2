@@ -338,37 +338,43 @@ void configure_builder(scraper::ScraperBuilder &b, const CliOptions &opts) {
   }
 }
 
-void emit_js_debug_if_requested(const CliOptions &opts,
-                                const ScraperTemplate &tpl) {
-  if (!opts.js_debug && opts.js_trace_file.empty()) {
-    return;
-  }
+void append_js_debug_report(scraper::js::JsDebugReport &dst,
+                          const scraper::js::JsDebugReport &src) {
+  dst.calls.insert(dst.calls.end(), src.calls.begin(), src.calls.end());
+  dst.mutations.insert(dst.mutations.end(), src.mutations.begin(),
+                       src.mutations.end());
+  dst.missing_accesses.insert(dst.missing_accesses.end(),
+                              src.missing_accesses.begin(),
+                              src.missing_accesses.end());
+  dst.console_logs.insert(dst.console_logs.end(), src.console_logs.begin(),
+                          src.console_logs.end());
+  dst.mocked_paths.insert(dst.mocked_paths.end(), src.mocked_paths.begin(),
+                          src.mocked_paths.end());
+  dst.dropped_entries += src.dropped_entries;
+}
+
+scraper::js::JsDebugReport collect_js_debug_report(const ScraperTemplate &tpl) {
   scraper::js::JsDebugReport merged;
-  auto append_rep = [&](const scraper::js::JsDebugReport &r) {
-    merged.calls.insert(merged.calls.end(), r.calls.begin(), r.calls.end());
-    merged.mutations.insert(merged.mutations.end(), r.mutations.begin(),
-                            r.mutations.end());
-    merged.missing_accesses.insert(merged.missing_accesses.end(),
-                                   r.missing_accesses.begin(),
-                                   r.missing_accesses.end());
-    merged.console_logs.insert(merged.console_logs.end(),
-                               r.console_logs.begin(), r.console_logs.end());
-    merged.mocked_paths.insert(merged.mocked_paths.end(),
-                               r.mocked_paths.begin(), r.mocked_paths.end());
-    merged.dropped_entries += r.dropped_entries;
-  };
   if (tpl.use_selector) {
-    append_rep(tpl.selector_builder.js_debug_report());
+    append_js_debug_report(merged, tpl.selector_builder.js_debug_report());
   } else if (!tpl.scraper_name.empty()) {
     auto it = tpl.dsl_scrapers.find(tpl.scraper_name);
     if (it != tpl.dsl_scrapers.end()) {
-      append_rep(it->second.js_debug_report());
+      append_js_debug_report(merged, it->second.js_debug_report());
     }
   } else {
     for (const auto &[name, builder] : tpl.dsl_scrapers) {
       (void)name;
-      append_rep(builder.js_debug_report());
+      append_js_debug_report(merged, builder.js_debug_report());
     }
+  }
+  return merged;
+}
+
+void emit_js_debug_report(const CliOptions &opts,
+                          const scraper::js::JsDebugReport &merged) {
+  if (!opts.js_debug && opts.js_trace_file.empty()) {
+    return;
   }
   const std::string json_str = merged.to_json().to_string();
   if (!opts.js_trace_file.empty()) {
@@ -384,6 +390,14 @@ void emit_js_debug_if_requested(const CliOptions &opts,
               << " missing=" << merged.missing_accesses.size()
               << " console=" << merged.console_logs.size() << '\n';
   }
+}
+
+void emit_js_debug_if_requested(const CliOptions &opts,
+                                const ScraperTemplate &tpl) {
+  if (!opts.js_debug && opts.js_trace_file.empty()) {
+    return;
+  }
+  emit_js_debug_report(opts, collect_js_debug_report(tpl));
 }
 
 void emit_metrics_if_requested(const CliOptions &opts,
@@ -534,11 +548,14 @@ int run_batch(const CliOptions &opts, const ScraperTemplate &tpl) {
   std::vector<BatchResult> results(n);
   std::atomic<size_t> next_idx{0};
   scraper::ExtractionMetrics total_metrics;
+  scraper::js::JsDebugReport total_js_debug;
   std::mutex metrics_mu;
+  const bool want_js_debug = opts.js_debug || !opts.js_trace_file.empty();
 
   auto worker = [&]() {
     ScraperTemplate local_tpl = tpl;
     scraper::ExtractionMetrics worker_metrics;
+    scraper::js::JsDebugReport worker_js_debug;
     while (true) {
       const size_t idx = next_idx.fetch_add(1, std::memory_order_relaxed);
       if (idx >= n) {
@@ -549,13 +566,20 @@ int run_batch(const CliOptions &opts, const ScraperTemplate &tpl) {
       try {
         const std::string html = read_file_strict(path);
         results[idx].data = local_tpl.run(html);
+        worker_metrics.add(local_tpl.collect_metrics());
+        if (want_js_debug) {
+          append_js_debug_report(worker_js_debug,
+                                 collect_js_debug_report(local_tpl));
+        }
       } catch (const std::exception &e) {
         results[idx].error = e.what();
       }
-      worker_metrics.add(local_tpl.collect_metrics());
     }
     std::lock_guard<std::mutex> lock(metrics_mu);
     total_metrics.add(worker_metrics);
+    if (want_js_debug) {
+      append_js_debug_report(total_js_debug, worker_js_debug);
+    }
   };
 
   if (num_workers == 1) {
@@ -573,6 +597,9 @@ int run_batch(const CliOptions &opts, const ScraperTemplate &tpl) {
 
   const int rc = write_batch_results(opts, results);
   emit_metrics_if_requested(opts, total_metrics);
+  if (want_js_debug) {
+    emit_js_debug_report(opts, total_js_debug);
+  }
   return rc;
 }
 

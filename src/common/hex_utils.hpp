@@ -47,6 +47,7 @@ namespace xsel::common {
     hex.remove_prefix(2);
   }
   if (hex.size() % 2 != 0) {
+    out.clear();
     return false;
   }
   out.clear();

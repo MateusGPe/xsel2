@@ -38,9 +38,10 @@ namespace xsel::python {
     return py::str(sv.data(), sv.size());
   }
   if (val.is_array()) {
-    py::list list;
+    py::list list(val.size());
+    py::ssize_t idx = 0;
     for (const auto &el : val.array_range()) {
-      list.append(json_to_python(el, depth + 1));
+      list[idx++] = json_to_python(el, depth + 1);
     }
     return list;
   }
@@ -70,20 +71,35 @@ namespace xsel::python {
     return jsoncons::json(obj.cast<bool>());
   }
   if (py::isinstance<py::int_>(obj)) {
-    try {
-      return jsoncons::json(obj.cast<int64_t>());
-    } catch (const py::cast_error &) {
-      return jsoncons::json(obj.cast<uint64_t>());
+    int overflow = 0;
+    const long long sv = PyLong_AsLongLongAndOverflow(obj.ptr(), &overflow);
+    if (overflow == 0 && !PyErr_Occurred()) {
+      return jsoncons::json(static_cast<int64_t>(sv));
     }
+    if (overflow > 0) {
+      PyErr_Clear();
+      const unsigned long long uv = PyLong_AsUnsignedLongLong(obj.ptr());
+      if (!PyErr_Occurred()) {
+        return jsoncons::json(static_cast<uint64_t>(uv));
+      }
+    }
+    PyErr_Clear();
+    throw std::overflow_error("Python integer out of 64-bit range");
   }
   if (py::isinstance<py::float_>(obj)) {
-    return jsoncons::json(obj.cast<double>());
+    return jsoncons::json(PyFloat_AsDouble(obj.ptr()));
   }
   if (py::isinstance<py::str>(obj)) {
-    return jsoncons::json(obj.cast<std::string>());
+    Py_ssize_t sz = 0;
+    const char *p = PyUnicode_AsUTF8AndSize(obj.ptr(), &sz);
+    if (p == nullptr) {
+      throw py::error_already_set();
+    }
+    return jsoncons::json(std::string_view(p, static_cast<size_t>(sz)));
   }
   if (py::isinstance<py::list>(obj) || py::isinstance<py::tuple>(obj)) {
     jsoncons::json arr = jsoncons::json::array();
+    arr.reserve(py::len(obj));
     for (const auto &item : obj) {
       arr.push_back(python_to_json(item, depth + 1));
     }
@@ -92,11 +108,18 @@ namespace xsel::python {
   if (py::isinstance<py::dict>(obj)) {
     jsoncons::json out = jsoncons::json::object();
     for (const auto &item : py::reinterpret_borrow<py::dict>(obj)) {
-      std::string key = py::isinstance<py::str>(item.first)
-                            ? item.first.cast<std::string>()
-                            : py::str(item.first).cast<std::string>();
-      out.insert_or_assign(std::move(key),
-                           python_to_json(item.second, depth + 1));
+      if (PyUnicode_Check(item.first.ptr())) {
+        Py_ssize_t sz = 0;
+        const char *p = PyUnicode_AsUTF8AndSize(item.first.ptr(), &sz);
+        if (p == nullptr) {
+          throw py::error_already_set();
+        }
+        out.insert_or_assign(std::string_view(p, static_cast<size_t>(sz)),
+                             python_to_json(item.second, depth + 1));
+      } else {
+        out.insert_or_assign(py::str(item.first).cast<std::string>(),
+                             python_to_json(item.second, depth + 1));
+      }
     }
     return out;
   }

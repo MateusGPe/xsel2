@@ -26,7 +26,9 @@ private:
 
   void advance_token();
   void expect(Token::Type type, std::string_view msg);
-  [[nodiscard]] std::string interpolate_string(const std::string &raw) const;
+  [[nodiscard]] std::string
+  interpolate_string(const std::string &raw,
+                     const std::vector<size_t> &escaped_dollars = {}) const;
   [[nodiscard]] DslValue parse_arg(int depth = 0);
   [[nodiscard]] DslArgList parse_arg_list(int depth = 0);
   void apply_method(ScraperBuilder &builder, std::string_view name,

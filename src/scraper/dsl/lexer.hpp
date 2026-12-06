@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
+#include <vector>
 
 namespace scraper::dsl {
 
@@ -38,6 +40,7 @@ struct Token {
   std::string value;
   int line{1};
   int column{1};
+  std::vector<size_t> escaped_dollar_offsets;
 };
 
 class Lexer {

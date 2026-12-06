@@ -172,6 +172,16 @@ public:
     finalize_steps_ = std::move(steps);
   }
 
+  [[nodiscard]] const std::vector<js::JsMockSpec> &
+  get_js_mocks() const noexcept {
+    return js_mocks_;
+  }
+
+  [[nodiscard]] const std::vector<std::string> &
+  get_js_spies() const noexcept {
+    return js_spies_;
+  }
+
   void set_in_block(bool v) noexcept { in_block_ = v; }
   [[nodiscard]] bool in_block() const noexcept { return in_block_; }
 
@@ -1022,6 +1032,10 @@ public:
         finalize_steps_.push_back(other_fins[i]);
       }
     }
+    const auto &other_mocks = other.get_js_mocks();
+    js_mocks_.insert(js_mocks_.end(), other_mocks.begin(), other_mocks.end());
+    const auto &other_spies = other.get_js_spies();
+    js_spies_.insert(js_spies_.end(), other_spies.begin(), other_spies.end());
     return self();
   }
 

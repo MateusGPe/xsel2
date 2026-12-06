@@ -21,13 +21,17 @@ void DslParser::expect(Token::Type type, std::string_view msg) {
   advance_token();
 }
 
-std::string DslParser::interpolate_string(const std::string &raw) const {
+std::string DslParser::interpolate_string(
+    const std::string &raw, const std::vector<size_t> &escaped_dollars) const {
   std::string out;
   out.reserve(raw.size());
+  size_t esc_idx = 0;
   for (size_t i = 0; i < raw.size(); ++i) {
-    if (raw[i] == '\0' && i + 1 < raw.size() && raw[i + 1] == '$') {
+    while (esc_idx < escaped_dollars.size() && escaped_dollars[esc_idx] < i) {
+      ++esc_idx;
+    }
+    if (esc_idx < escaped_dollars.size() && escaped_dollars[esc_idx] == i) {
       out.push_back('$');
-      ++i;
       continue;
     }
     if (raw[i] == '$' && i + 1 < raw.size() && raw[i + 1] == '{') {
@@ -42,14 +46,44 @@ std::string DslParser::interpolate_string(const std::string &raw) const {
         throw std::runtime_error("Undefined variable in string interpolation: " +
                                  std::string(var_name));
       }
-      out += it->second.to_string();
+      const std::string expanded = it->second.to_string();
+      if (out.size() + expanded.size() > MAX_DSL_INTERPOLATED_LEN) {
+        throw std::runtime_error(
+            "String interpolation exceeds maximum allowed length");
+      }
+      out += expanded;
       i = close;
       continue;
+    }
+    if (out.size() + 1 > MAX_DSL_INTERPOLATED_LEN) {
+      throw std::runtime_error(
+          "String interpolation exceeds maximum allowed length");
     }
     out.push_back(raw[i]);
   }
   return out;
 }
+
+namespace {
+
+void check_builder_budget(const ScraperBuilder &builder) {
+  const auto &exts = builder.get_extractors();
+  if (exts.size() > MAX_DSL_EXTRACTORS) {
+    throw std::runtime_error(
+        "DSL scraper exceeds maximum extractor budget");
+  }
+  size_t total_steps = builder.get_finalize_steps().size();
+  for (const auto &ext : exts) {
+    if (ext) {
+      total_steps += ext->steps().size();
+      if (total_steps > MAX_DSL_TOTAL_STEPS) {
+        throw std::runtime_error("DSL scraper exceeds maximum step budget");
+      }
+    }
+  }
+}
+
+} // namespace
 
 DslValue DslParser::parse_arg(int depth) {
   if (depth > MAX_DSL_DEPTH) {
@@ -57,7 +91,8 @@ DslValue DslParser::parse_arg(int depth) {
   }
 
   if (current_.type == Token::Type::STRING) {
-    DslValue v(interpolate_string(current_.value));
+    DslValue v(interpolate_string(current_.value,
+                                  current_.escaped_dollar_offsets));
     advance_token();
     return v;
   }
@@ -117,7 +152,8 @@ DslValue DslParser::parse_arg(int depth) {
            current_.type != Token::Type::END_OF_FILE) {
       std::string key;
       if (current_.type == Token::Type::STRING) {
-        key = interpolate_string(current_.value);
+        key = interpolate_string(current_.value,
+                                 current_.escaped_dollar_offsets);
         advance_token();
       } else if (current_.type == Token::Type::IDENTIFIER) {
         key = current_.value;
@@ -264,6 +300,12 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       parse_chain(sub, sub_depth, true, true);
       expect(Token::Type::RBRACE,
              "Expected '}' after " + std::string(label) + " block");
+      if (!sub.get_finalize_steps().empty() ||
+          sub.get_extractors().size() > 1) {
+        throw std::runtime_error(
+            "'finalize' or multi-extractor 'include' is not allowed inside a " +
+            std::string(label) + " block");
+      }
       return sub.get_extractors().front()->steps();
     };
 
@@ -406,6 +448,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       for (const auto &step : it->second) {
         builder.AddStep(step);
       }
+      check_builder_budget(builder);
       continue;
     }
 
@@ -419,10 +462,12 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
                                  scraper_name + "'");
       }
       builder.Include(it->second);
+      check_builder_budget(builder);
       continue;
     }
 
     apply_method(builder, method, args);
+    check_builder_budget(builder);
 
     if (method == "select" && current_.type == Token::Type::LBRACE) {
       advance_token();
@@ -482,6 +527,12 @@ DslParser::parse(const std::string &dsl_source) {
         temp.set_in_block(true);
         parse_chain(temp, 0, true, true);
         expect(Token::Type::RBRACE, "Expected '}' after pipe block");
+        if (!temp.get_finalize_steps().empty() ||
+            temp.get_extractors().size() > 1) {
+          throw std::runtime_error(
+              "'finalize' or multi-extractor 'include' is not allowed inside "
+              "a pipe block");
+        }
         pipes_.insert_or_assign(pipe_name,
                                 temp.get_extractors().front()->steps());
         if (current_.type == Token::Type::SEMICOLON) {
@@ -552,11 +603,17 @@ DslParser::parse_file(const std::string &filepath) {
     throw std::runtime_error("Failed to open DSL file: " + filepath);
   }
   const auto sz = file.tellg();
+  if (sz < 0) {
+    throw std::runtime_error("Failed to determine size of DSL file: " +
+                             filepath);
+  }
   std::string content;
   if (sz > 0) {
     content.resize(static_cast<size_t>(sz));
     file.seekg(0, std::ios::beg);
-    file.read(content.data(), sz);
+    if (!file.read(content.data(), sz) && !file.eof()) {
+      throw std::runtime_error("Failed to read DSL file: " + filepath);
+    }
     content.resize(static_cast<size_t>(file.gcount()));
   }
   return parse(content);

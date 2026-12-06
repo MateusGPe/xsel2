@@ -127,7 +127,13 @@ struct JsStr {
 
 /// Converts a `jsoncons::json` value into a QuickJS `JSValue`.
 [[nodiscard]] inline JSValue json_to_js(JSContext *ctx,
-                                        const jsoncons::json &j) {
+                                        const jsoncons::json &j,
+                                        int depth = 0) {
+  constexpr int kMaxDepth = 64;
+  if (depth > kMaxDepth) {
+    return JS_ThrowRangeError(ctx,
+                              "JSON to JS conversion exceeded max depth (64)");
+  }
   if (j.is_null()) {
     return JS_NULL;
   }
@@ -158,7 +164,7 @@ struct JsStr {
     }
     uint32_t idx = 0;
     for (const auto &el : j.array_range()) {
-      JSValue child = json_to_js(ctx, el);
+      JSValue child = json_to_js(ctx, el, depth + 1);
       if (JS_IsException(child)) {
         return JS_EXCEPTION;
       }
@@ -175,7 +181,7 @@ struct JsStr {
       return JS_EXCEPTION;
     }
     for (const auto &kv : j.object_range()) {
-      JSValue val = json_to_js(ctx, kv.value());
+      JSValue val = json_to_js(ctx, kv.value(), depth + 1);
       if (JS_IsException(val)) {
         return JS_EXCEPTION;
       }
@@ -219,13 +225,24 @@ struct JsStr {
   }
   if (JS_IsString(val)) {
     JsStr s(ctx, val);
+    if (!s) {
+      throw std::runtime_error("Failed to convert JS string");
+    }
     return jsoncons::json(s.view());
   }
   if (JS_IsArray(val)) {
-    jsoncons::json arr = jsoncons::json::array();
+    constexpr int64_t kMaxArrayLength = 1'000'000;
     JsValueGuard len_val(ctx, JS_GetPropertyStr(ctx, val, "length"));
     int64_t len = 0;
-    JS_ToInt64(ctx, &len, len_val.val);
+    if (JS_ToInt64(ctx, &len, len_val.val) < 0 || len < 0) {
+      throw std::runtime_error("Invalid JS array length");
+    }
+    if (len > kMaxArrayLength) {
+      throw std::runtime_error(
+          "JS array length exceeds maximum allowed size (1000000)");
+    }
+    jsoncons::json arr = jsoncons::json::array();
+    arr.reserve(static_cast<size_t>(len));
     for (int64_t i = 0; i < len; ++i) {
       JsValueGuard el(ctx,
                       JS_GetPropertyUint32(ctx, val, static_cast<uint32_t>(i)));
@@ -242,6 +259,9 @@ struct JsStr {
       for (uint32_t i = 0; i < count; ++i) {
         JsValueGuard key_val(ctx, JS_AtomToString(ctx, props[i].atom));
         JsStr key_s(ctx, key_val.val);
+        if (!key_s) {
+          continue;
+        }
         JsValueGuard prop_val(ctx, JS_GetProperty(ctx, val, props[i].atom));
         if (!JS_IsUndefined(prop_val.val) && !JS_IsFunction(ctx, prop_val.val)) {
           obj.insert_or_assign(key_s.view(),
@@ -253,6 +273,9 @@ struct JsStr {
     return obj;
   }
   JsStr fallback(ctx, val);
+  if (!fallback) {
+    throw std::runtime_error("Failed to convert JS value to string");
+  }
   return jsoncons::json(fallback.view());
 }
 

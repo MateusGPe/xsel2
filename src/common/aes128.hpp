@@ -193,7 +193,16 @@ inline std::string aes128_cbc_decrypt(std::string_view ciphertext,
         "decrypt_aes128: ciphertext length must be a multiple of 16 bytes");
   }
 
-  const auto rk = aes_detail::expand_key_128(key);
+  auto rk = aes_detail::expand_key_128(key);
+  struct KeyClearGuard {
+    std::array<uint8_t, 176> &buf;
+    ~KeyClearGuard() {
+      volatile uint8_t *p = buf.data();
+      for (size_t i = 0; i < buf.size(); ++i) {
+        p[i] = 0;
+      }
+    }
+  } rk_guard{rk};
   std::string out(ciphertext.size(), '\0');
   std::array<uint8_t, 16> prev = iv;
 

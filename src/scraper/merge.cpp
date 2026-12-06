@@ -243,9 +243,7 @@ void merge_into(jsoncons::json &dest, jsoncons::json &&other, InsertMode mode,
   if (dest.is_object() && other.is_object()) {
     if (mode == InsertMode::Merge || has_no_common_key(dest, other)) {
       for (auto &kv : other.object_range()) {
-        assign_key_with_mode(dest, kv.key(), std::move(kv.value()),
-                             mode == InsertMode::Merge ? InsertMode::Merge
-                                                       : mode,
+        assign_key_with_mode(dest, kv.key(), std::move(kv.value()), mode,
                              depth + 1);
       }
     } else {

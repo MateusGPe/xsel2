@@ -66,25 +66,32 @@ void Extractor::extract(QueryResult &selection, jsoncons::json &dest,
 void Extractor::extract(QueryResult &selection, jsoncons::json &dest,
                         std::string_view err_prefix, std::ostream &stream,
                         const ExtractionOptions &opts) {
-  QueryResult sel = selection;
+  QueryResult found;
+  QueryResult *sel_ptr = &selection;
 
   if (selector_ != nullptr) {
     if (opts.metrics != nullptr) {
       ++opts.metrics->selector_attempts;
     }
-    sel = sel.Find(selector_);
-    if (sel.size() == 0) {
+    found = selection.Find(selector_);
+    if (found.size() == 0) {
       if (opts.metrics != nullptr) {
         ++opts.metrics->selector_misses;
       }
       return;
     }
+    sel_ptr = &found;
   }
 
-  for (const auto &sel_node : sel) {
+  ExecutionContext ctx = opts.make_context();
+  std::vector<std::string> values;
+
+  for (const auto &sel_node : *sel_ptr) {
     jsoncons::json item = jsoncons::json::null();
-    std::vector<std::string> values;
-    ExecutionContext ctx = opts.make_context();
+    values.clear();
+    ctx.slots.clear();
+    ctx.skip_item = false;
+    ctx.abort_scraper = false;
 
     for (const auto &step : steps_) {
       try {

@@ -278,17 +278,18 @@ get_method_registry() {
                                          ? find_arg(args, 0, "mapping")
                                          : &require_arg(args, 0, "from", name);
          if (via_mapping_kw || first_arg->is_object()) {
-           const jsoncons::json j = as_json_document(*first_arg);
-           if (!j.is_object()) {
+           if (!first_arg->is_object()) {
              throw std::runtime_error("replace: mapping must be an object");
            }
            absl::flat_hash_map<std::string, std::string> mapping;
-           for (const auto &kv : j.object_range()) {
-             if (!kv.value().is_string()) {
+           const auto &obj = first_arg->get_object();
+           mapping.reserve(obj.size());
+           for (const auto &[k, v] : obj) {
+             if (!v.is_string()) {
                throw std::runtime_error(
                    "replace: mapping values must be strings");
              }
-             mapping.emplace(kv.key(), kv.value().as_string());
+             mapping.emplace(k, v.get_string());
            }
            b.Replace(mapping);
            return;
@@ -578,18 +579,31 @@ get_method_registry() {
       {"to_bool", to_typed_step<&ScraperBuilder::ToBool>},
       {"cast_keys",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
-         const auto &obj = require_arg(args, 0, "schema", name);
-         const jsoncons::json j = as_json_document(obj);
-         if (!j.is_object()) {
-           throw std::runtime_error("cast_keys: schema must be an object");
-         }
+         const auto &arg = require_arg(args, 0, "schema", name);
          absl::flat_hash_map<std::string, ValueType> schema;
-         for (const auto &kv : j.object_range()) {
-           if (!kv.value().is_string()) {
-             throw std::runtime_error(
-                 "cast_keys: schema values must be type name strings");
+         if (arg.is_object()) {
+           const auto &obj = arg.get_object();
+           schema.reserve(obj.size());
+           for (const auto &[k, v] : obj) {
+             if (!v.is_string()) {
+               throw std::runtime_error(
+                   "cast_keys: schema values must be type name strings");
+             }
+             schema.emplace(k, parse_value_type_name(v.get_string()));
            }
-           schema.emplace(kv.key(), parse_value_type_name(kv.value().as_string_view()));
+         } else {
+           const jsoncons::json j = as_json_document(arg);
+           if (!j.is_object()) {
+             throw std::runtime_error("cast_keys: schema must be an object");
+           }
+           for (const auto &kv : j.object_range()) {
+             if (!kv.value().is_string()) {
+               throw std::runtime_error(
+                   "cast_keys: schema values must be type name strings");
+             }
+             schema.emplace(kv.key(),
+                            parse_value_type_name(kv.value().as_string_view()));
+           }
          }
          b.CastKeys(std::move(schema));
        }},
@@ -849,15 +863,15 @@ get_method_registry() {
        }},
       {"map_values",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
-         const jsoncons::json j =
-             as_json_document(require_arg(args, 0, "mapping", name));
-         if (!j.is_object()) {
+         const auto &arg = require_arg(args, 0, "mapping", name);
+         if (!arg.is_object()) {
            throw std::runtime_error("map_values: mapping must be an object");
          }
          absl::flat_hash_map<std::string, std::string> mapping;
-         mapping.reserve(j.size());
-         for (const auto &kv : j.object_range()) {
-           mapping.emplace(kv.key(), xsel::common::json_to_string(kv.value()));
+         const auto &obj = arg.get_object();
+         mapping.reserve(obj.size());
+         for (const auto &[k, v] : obj) {
+           mapping.emplace(k, v.is_string() ? v.get_string() : v.to_string());
          }
          std::optional<std::string> def;
          if (const DslValue *dv = find_arg(args, 1, "default_val");

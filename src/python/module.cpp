@@ -19,12 +19,14 @@ public:
   Document doc;
 
   static std::shared_ptr<DocumentPy> from_string(const std::string &html) {
+    py::gil_scoped_release release;
     auto d = std::make_shared<DocumentPy>();
     d->doc.parseMemory(html);
     return d;
   }
 
   static std::shared_ptr<DocumentPy> from_file(const std::string &path) {
+    py::gil_scoped_release release;
     auto d = std::make_shared<DocumentPy>();
     if (!d->doc.parse(path)) {
       throw std::runtime_error("Failed to open or parse HTML file: " + path);
@@ -38,17 +40,30 @@ public:
   using scraper::ScraperBuilderBase<ScraperPy>::ScraperBuilderBase;
 
   py::object from_string_py(const std::string &content) {
-    return xsel::python::json_to_python(scrape_from_string(content));
+    jsoncons::json res;
+    {
+      py::gil_scoped_release release;
+      res = scrape_from_string(content);
+    }
+    return xsel::python::json_to_python(res);
   }
 
   py::object from_file_py(const std::string &filename) {
-    return xsel::python::json_to_python(scrape_from_file(filename));
+    jsoncons::json res;
+    {
+      py::gil_scoped_release release;
+      res = scrape_from_file(filename);
+    }
+    return xsel::python::json_to_python(res);
   }
 
   py::object from_document_py(DocumentPy &doc_py) {
     jsoncons::json result = jsoncons::json::object();
-    if (doc_py.doc.isValid()) {
-      scrape_document(doc_py.doc, result, "document");
+    {
+      py::gil_scoped_release release;
+      if (doc_py.doc.isValid()) {
+        scrape_document(doc_py.doc, result, "document");
+      }
     }
     return xsel::python::json_to_python(result);
   }
@@ -314,12 +329,16 @@ PYBIND11_MODULE(_scraperpy, m) {
           "search",
           [](const AhoCorasick &ac, const std::string &text) {
             AhoCorasick::MatchList matches;
-            ac.Find(text, matches);
-            py::list out;
+            {
+              py::gil_scoped_release release;
+              ac.Find(text, matches);
+            }
+            py::list out(matches.size());
+            py::ssize_t idx = 0;
             for (const auto &match : matches) {
-              out.append(py::make_tuple(match.start, match.start + match.length,
-                                        text.substr(match.start, match.length),
-                                        match.pattern_id));
+              out[idx++] = py::make_tuple(
+                  match.start, match.start + match.length,
+                  text.substr(match.start, match.length), match.pattern_id);
             }
             return out;
           },
@@ -1055,8 +1074,12 @@ PYBIND11_MODULE(_scraperpy, m) {
   m.def(
       "parse_js",
       [](const std::string &source, bool simplify) {
-        return xsel::python::json_to_python(
-            digger::parse_object(source, simplify));
+        jsoncons::json res;
+        {
+          py::gil_scoped_release release;
+          res = digger::parse_object(source, simplify);
+        }
+        return xsel::python::json_to_python(res);
       },
       py::arg("source"), py::arg("simplify") = true);
 
@@ -1066,14 +1089,20 @@ PYBIND11_MODULE(_scraperpy, m) {
          bool allow_trailing_comma, bool allow_inf_and_nan,
          bool lossless_number, int max_nesting_depth, bool lenient,
          bool simplify) {
-        if (lenient) {
-          return xsel::python::json_to_python(
-              digger::parse_object(text, simplify));
+        jsoncons::json res;
+        {
+          py::gil_scoped_release release;
+          if (lenient) {
+            res = digger::parse_object(text, simplify);
+          } else {
+            res = xsel::query::parse_json(
+                text, make_json_parse_options(
+                          allow_comments, allow_trailing_comma,
+                          allow_inf_and_nan, lossless_number,
+                          max_nesting_depth));
+          }
         }
-        return xsel::python::json_to_python(xsel::query::parse_json(
-            text, make_json_parse_options(allow_comments, allow_trailing_comma,
-                                          allow_inf_and_nan, lossless_number,
-                                          max_nesting_depth)));
+        return xsel::python::json_to_python(res);
       },
       py::arg("text"), py::arg("allow_comments") = false,
       py::arg("allow_trailing_comma") = false,
@@ -1085,8 +1114,12 @@ PYBIND11_MODULE(_scraperpy, m) {
       "jmespath_eval",
       [](py::object data, const std::string &expr) {
         const jsoncons::json doc = xsel::python::python_to_json(data);
-        return xsel::python::json_to_python(
-            xsel::query::evaluate_jmespath(doc, expr));
+        jsoncons::json res;
+        {
+          py::gil_scoped_release release;
+          res = xsel::query::evaluate_jmespath(doc, expr);
+        }
+        return xsel::python::json_to_python(res);
       },
       py::arg("data"), py::arg("expr"));
 
@@ -1094,8 +1127,12 @@ PYBIND11_MODULE(_scraperpy, m) {
       "jsonpath_query",
       [](py::object data, const std::string &expr) {
         const jsoncons::json doc = xsel::python::python_to_json(data);
-        return xsel::python::json_to_python(
-            xsel::query::evaluate_jsonpath(doc, expr));
+        jsoncons::json res;
+        {
+          py::gil_scoped_release release;
+          res = xsel::query::evaluate_jsonpath(doc, expr);
+        }
+        return xsel::python::json_to_python(res);
       },
       py::arg("data"), py::arg("expr"));
 
@@ -1105,7 +1142,11 @@ PYBIND11_MODULE(_scraperpy, m) {
         const jsoncons::json doc = xsel::python::python_to_json(data);
         const jsoncons::json s = xsel::python::python_to_json(schema);
         std::vector<std::string> errors;
-        const bool ok = xsel::query::validate_json_schema(doc, s, &errors);
+        bool ok = false;
+        {
+          py::gil_scoped_release release;
+          ok = xsel::query::validate_json_schema(doc, s, &errors);
+        }
         return py::make_tuple(ok, errors);
       },
       py::arg("data"), py::arg("schema"));
@@ -1113,8 +1154,12 @@ PYBIND11_MODULE(_scraperpy, m) {
   m.def(
       "parse_dsl_string",
       [](const std::string &dsl_content) {
-        scraper::dsl::DslParser parser;
-        auto parsed = parser.parse(dsl_content);
+        absl::flat_hash_map<std::string, scraper::ScraperBuilder> parsed;
+        {
+          py::gil_scoped_release release;
+          scraper::dsl::DslParser parser;
+          parsed = parser.parse(dsl_content);
+        }
         return scrapers_to_py_dict(parsed);
       },
       py::arg("dsl_content"));
@@ -1122,8 +1167,12 @@ PYBIND11_MODULE(_scraperpy, m) {
   m.def(
       "load_scrapers",
       [](const std::string &filepath) {
-        scraper::dsl::DslParser parser;
-        auto parsed = parser.parse_file(filepath);
+        absl::flat_hash_map<std::string, scraper::ScraperBuilder> parsed;
+        {
+          py::gil_scoped_release release;
+          scraper::dsl::DslParser parser;
+          parsed = parser.parse_file(filepath);
+        }
         return scrapers_to_py_dict(parsed);
       },
       py::arg("filepath"));
@@ -1131,16 +1180,32 @@ PYBIND11_MODULE(_scraperpy, m) {
   m.def(
       "scrape_many",
       [](const py::dict &scrapers, const std::string &html) {
-        Document doc;
-        doc.parseMemory(html);
-        py::dict out;
+        struct Task {
+          py::handle key_obj;
+          std::string name;
+          ScraperPy *scraper;
+          jsoncons::json result;
+        };
+        std::vector<Task> tasks;
+        tasks.reserve(scrapers.size());
         for (const auto &item : scrapers) {
-          ScraperPy &s = item.second.cast<ScraperPy &>();
-          jsoncons::json res = jsoncons::json::object();
+          tasks.push_back(Task{item.first, item.first.cast<std::string>(),
+                               &item.second.cast<ScraperPy &>(),
+                               jsoncons::json::object()});
+        }
+        {
+          py::gil_scoped_release release;
+          Document doc;
+          doc.parseMemory(html);
           if (doc.isValid()) {
-            s.scrape_document(doc, res, item.first.cast<std::string>());
+            for (auto &t : tasks) {
+              t.scraper->scrape_document(doc, t.result, t.name);
+            }
           }
-          out[item.first] = xsel::python::json_to_python(res);
+        }
+        py::dict out;
+        for (const auto &t : tasks) {
+          out[t.key_obj] = xsel::python::json_to_python(t.result);
         }
         return out;
       },

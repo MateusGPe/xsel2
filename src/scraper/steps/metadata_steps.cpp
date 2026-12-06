@@ -7,6 +7,7 @@
 #include <absl/strings/ascii.h>
 #include <absl/strings/match.h>
 #include <cctype>
+#include <charconv>
 #include <vector>
 
 namespace scraper {
@@ -417,7 +418,10 @@ jsoncons::json parse_mf2_item(lxq::NativeNodePtr root,
   jsoncons::json children = jsoncons::json::array();
 
   if (depth < kMaxMf2Depth) {
-    auto walk = [&](auto &self, lxq::NativeNodePtr el) -> void {
+    auto walk = [&](auto &self, lxq::NativeNodePtr el, int walk_depth) -> void {
+      if (walk_depth > kMaxMf2Depth) {
+        return;
+      }
       for (lxq::NativeNodePtr c = lxq::dom::firstChild(el); c != nullptr;
            c = lxq::dom::nextSibling(c)) {
         if (!is_element(c)) {
@@ -474,10 +478,10 @@ jsoncons::json parse_mf2_item(lxq::NativeNodePtr root,
           }
         }
 
-        self(self, c);
+        self(self, c, walk_depth + 1);
       }
     };
-    walk(walk, root);
+    walk(walk, root, 0);
   }
 
   item.insert_or_assign("properties", std::move(props));
@@ -605,8 +609,9 @@ void MicroformatsStep::apply(Node node, std::vector<std::string> &values,
     rel_urls.insert_or_assign(resolved, std::move(url_info));
   };
 
-  auto walk_top = [&](auto &self, lxq::NativeNodePtr el) -> void {
-    if (!is_element(el)) {
+  auto walk_top = [&](auto &self, lxq::NativeNodePtr el,
+                      int walk_depth) -> void {
+    if (!is_element(el) || walk_depth > kMaxMf2Depth) {
       return;
     }
     collect_rels(el);
@@ -634,12 +639,12 @@ void MicroformatsStep::apply(Node node, std::vector<std::string> &values,
     for (lxq::NativeNodePtr c = lxq::dom::firstChild(el); c != nullptr;
          c = lxq::dom::nextSibling(c)) {
       if (is_element(c)) {
-        self(self, c);
+        self(self, c, walk_depth + 1);
       }
     }
   };
 
-  walk_top(walk_top, node.getRaw());
+  walk_top(walk_top, node.getRaw(), 0);
 
   if (absl::EqualsIgnoreCase(format_, "common")) {
     jsoncons::json common_items = jsoncons::json::array();
@@ -736,13 +741,7 @@ void add_rdfa_prop(jsoncons::json &obj, std::string_view key,
   add_or_append_json(obj, key, std::move(val));
 }
 
-std::string maybe_resolve_rdfa(std::string_view val, bool resolve_urls,
-                               std::string_view base_url) {
-  if (!resolve_urls || base_url.empty() || val.empty()) {
-    return std::string(val);
-  }
-  return resolve_url_against(val, base_url);
-}
+// uses xml_helpers::maybe_resolve_url
 
 jsoncons::json rdfa_node_to_common(const jsoncons::json &node) {
   if (node.is_object()) {
@@ -836,16 +835,16 @@ void RdfaStep::apply(Node node, std::vector<std::string> &values,
       } else if ((tag_equals_ci(target, "a") || tag_equals_ci(target, "link") ||
                   tag_equals_ci(target, "area")) &&
                  has_attr(target, "href") && !has_typeof) {
-        raw = maybe_resolve_rdfa(trim_ws(get_attr_str(target, "href")),
+        raw = maybe_resolve_url(trim_ws(get_attr_str(target, "href")),
                                  resolve_urls_, base_url_);
       } else if ((tag_equals_ci(target, "img") || tag_equals_ci(target, "audio") ||
                   tag_equals_ci(target, "video") ||
                   tag_equals_ci(target, "source")) &&
                  has_attr(target, "src") && !has_typeof) {
-        raw = maybe_resolve_rdfa(trim_ws(get_attr_str(target, "src")),
+        raw = maybe_resolve_url(trim_ws(get_attr_str(target, "src")),
                                  resolve_urls_, base_url_);
       } else if (has_resource && !has_typeof) {
-        raw = maybe_resolve_rdfa(trim_ws(get_attr_str(target, "resource")),
+        raw = maybe_resolve_url(trim_ws(get_attr_str(target, "resource")),
                                  resolve_urls_, base_url_);
       } else {
         raw = normalize_ws_text(lxq::dom::nodeContent(target));
@@ -867,10 +866,10 @@ void RdfaStep::apply(Node node, std::vector<std::string> &values,
       jsoncons::json new_node = jsoncons::json::object();
       std::string id;
       if (has_about) {
-        id = maybe_resolve_rdfa(trim_ws(get_attr_str(el, "about")),
+        id = maybe_resolve_url(trim_ws(get_attr_str(el, "about")),
                                 resolve_urls_, base_url_);
       } else if (has_resource) {
-        id = maybe_resolve_rdfa(trim_ws(get_attr_str(el, "resource")),
+        id = maybe_resolve_url(trim_ws(get_attr_str(el, "resource")),
                                 resolve_urls_, base_url_);
       } else {
         id = "_:b" + std::to_string(blank_counter++);
@@ -919,10 +918,10 @@ void RdfaStep::apply(Node node, std::vector<std::string> &values,
     if ((has_rel || has_rev) && current_subj) {
       std::string target_iri;
       if (has_resource) {
-        target_iri = maybe_resolve_rdfa(trim_ws(get_attr_str(el, "resource")),
+        target_iri = maybe_resolve_url(trim_ws(get_attr_str(el, "resource")),
                                         resolve_urls_, base_url_);
       } else if (has_attr(el, "href")) {
-        target_iri = maybe_resolve_rdfa(trim_ws(get_attr_str(el, "href")),
+        target_iri = maybe_resolve_url(trim_ws(get_attr_str(el, "href")),
                                         resolve_urls_, base_url_);
       }
       if (!target_iri.empty()) {
@@ -985,22 +984,13 @@ std::optional<int> parse_int_strict(std::string_view s) {
     return std::nullopt;
   }
   int v = 0;
-  size_t i = 0;
-  bool neg = false;
-  if (s[0] == '-') {
-    neg = true;
-    i = 1;
-  }
-  if (i >= s.size()) {
+  const char *begin = s.data();
+  const char *end = begin + s.size();
+  auto [ptr, ec] = std::from_chars(begin, end, v);
+  if (ec != std::errc{} || ptr != end) {
     return std::nullopt;
   }
-  for (; i < s.size(); ++i) {
-    if (!std::isdigit(static_cast<unsigned char>(s[i]))) {
-      return std::nullopt;
-    }
-    v = v * 10 + (s[i] - '0');
-  }
-  return neg ? -v : v;
+  return v;
 }
 
 std::optional<std::pair<double, double>> parse_lat_lon(std::string_view raw,
@@ -1056,13 +1046,7 @@ jsoncons::json parse_robots_directives(std::string_view content) {
   return dirs;
 }
 
-std::string maybe_res(std::string_view val, bool resolve_urls,
-                      std::string_view base_url) {
-  if (!resolve_urls || base_url.empty() || val.empty()) {
-    return std::string(val);
-  }
-  return resolve_url_against(val, base_url);
-}
+// uses xml_helpers::maybe_resolve_url
 
 void classify_link_into_obj(jsoncons::json &links_obj,
                             const jsoncons::json &link_item) {
@@ -1246,7 +1230,7 @@ jsoncons::json build_spec_meta(const RawMetaInput &in, bool resolve_urls,
                              std::string val, bool is_url_field) {
     if (sub.empty() || sub == "url") {
       jsoncons::json item = jsoncons::json::object();
-      item.insert_or_assign("url", maybe_res(val, resolve_urls, base_url));
+      item.insert_or_assign("url", maybe_resolve_url(val, resolve_urls, base_url));
       arr.push_back(std::move(item));
     } else {
       if (arr.empty()) {
@@ -1260,7 +1244,7 @@ jsoncons::json build_spec_meta(const RawMetaInput &in, bool resolve_urls,
           cur.insert_or_assign(sub, std::move(val));
         }
       } else if (is_url_field) {
-        cur.insert_or_assign(sub, maybe_res(val, resolve_urls, base_url));
+        cur.insert_or_assign(sub, maybe_resolve_url(val, resolve_urls, base_url));
       } else {
         cur.insert_or_assign(sub, std::move(val));
       }
@@ -1289,7 +1273,7 @@ jsoncons::json build_spec_meta(const RawMetaInput &in, bool resolve_urls,
       } else if (sub == "locale:alternate") {
         push_str_or_array(og_obj, "locale_alternate", std::move(val), true);
       } else if (sub == "url") {
-        og_obj.insert_or_assign("url", maybe_res(val, resolve_urls, base_url));
+        og_obj.insert_or_assign("url", maybe_resolve_url(val, resolve_urls, base_url));
       } else {
         og_obj.insert_or_assign(sub, std::move(val));
       }
@@ -1340,7 +1324,7 @@ jsoncons::json build_spec_meta(const RawMetaInput &in, bool resolve_urls,
         }
       } else if (sub == "image" || sub == "image:src") {
         tw_obj.insert_or_assign("image",
-                                maybe_res(val, resolve_urls, base_url));
+                                maybe_resolve_url(val, resolve_urls, base_url));
       } else {
         std::string s(sub);
         for (char &c : s) {
@@ -1368,7 +1352,7 @@ jsoncons::json build_spec_meta(const RawMetaInput &in, bool resolve_urls,
                          k_lower == "citation_keywords");
       push_str_or_array(
           hw_obj, k_lower,
-          k_lower == "citation_pdf_url" ? maybe_res(val, resolve_urls, base_url)
+          k_lower == "citation_pdf_url" ? maybe_resolve_url(val, resolve_urls, base_url)
                                         : std::move(val),
           repeatable);
     }

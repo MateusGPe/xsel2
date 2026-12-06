@@ -340,3 +340,38 @@ TEST_CASE("Expanded TDD: DslParser nested conditionals, variable shadowing, and 
   // Unterminated block comment is treated as comment to EOF
   CHECK_NOTHROW(parser.parse("/* unterminated comment\ns = Scraper();"));
 }
+
+TEST_CASE("DslParser security bounds and NUL-dollar preservation",
+          "[dsl][security][edge]") {
+  scraper::dsl::DslParser parser;
+
+  // Literal NUL + '$' is preserved (not corrupted as escaped \$)
+  std::string dsl_with_nul =
+      std::string("s = Scraper() | $(\"div\") | text() | prepend(\"a\0$b\") | set(\"k\");", 62);
+  auto scrapers = parser.parse(dsl_with_nul);
+  const auto res = scrapers.at("s").scrape_from_string("<div>x</div>");
+  REQUIRE(res["k"].as_string() == std::string("a\0$bx", 5));
+
+  // Exponential include() amplification is rejected
+  std::string amp_include = "s0 = Scraper() | $(\"a\") | text() -> \"x\";\n";
+  for (int i = 1; i <= 20; ++i) {
+    amp_include += "s" + std::to_string(i) + " = Scraper() | include(s" +
+                   std::to_string(i - 1) + ") | include(s" +
+                   std::to_string(i - 1) + ");\n";
+  }
+  CHECK_THROWS_AS(parser.parse(amp_include), std::runtime_error);
+
+  // Exponential let interpolation amplification is rejected
+  std::string amp_let = "let s0 = \"" + std::string(1024, 'a') + "\";\n";
+  for (int i = 1; i <= 18; ++i) {
+    amp_let += "let s" + std::to_string(i) + " = \"${s" +
+               std::to_string(i - 1) + "}${s" + std::to_string(i - 1) +
+               "}\";\n";
+  }
+  CHECK_THROWS_AS(parser.parse(amp_let), std::runtime_error);
+
+  // finalize inside pipe or brace block is rejected rather than silently dropped
+  CHECK_THROWS_AS(
+      parser.parse(R"(pipe p { finalize { set("k", "v") } })"),
+      std::runtime_error);
+}

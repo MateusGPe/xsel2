@@ -467,3 +467,80 @@ TEST_CASE("Expanded TDD: steps edge cases for meta, table, dates, numbers, visib
   }
 #endif
 }
+
+TEST_CASE("Steps security & edge fixes: recursion bounds, integer overflow, and metrics",
+          "[steps][security][tdd]") {
+  // 1. ParseDevalueStep rejects deep recursion (> MAX_JSON_DEPTH)
+  {
+    jsoncons::json pool = jsoncons::json::array();
+    for (int i = 0; i < 600; ++i) {
+      jsoncons::json obj = jsoncons::json::object();
+      obj["next"] = i + 1;
+      pool.push_back(std::move(obj));
+    }
+    pool.push_back("leaf");
+    std::vector<std::string> vals = {pool.to_string()};
+    jsoncons::json dict = jsoncons::json::object();
+    CHECK_THROWS_AS(scraper::ParseDevalueStep("").apply(dummy_node(), vals, dict),
+                    std::runtime_error);
+  }
+
+  // 2. VisibleTextStep & MicroformatsStep handle deep DOM nesting without stack overflow
+  {
+    std::string html;
+    html.reserve(300 * 11 + 16);
+    for (int i = 0; i < 300; ++i) {
+      html += "<div>";
+    }
+    html += "deep";
+    for (int i = 0; i < 300; ++i) {
+      html += "</div>";
+    }
+    Document doc;
+    REQUIRE(doc.parseMemory(html));
+    auto root = doc.getNativeRoot();
+    std::vector<std::string> vals;
+    jsoncons::json dict = jsoncons::json::object();
+    CHECK_NOTHROW(scraper::VisibleTextStep().apply(Node(root), vals, dict));
+    CHECK_NOTHROW(
+        scraper::MicroformatsStep("mf2").apply(Node(root), vals, dict));
+  }
+
+  // 3. ExtractMetaStep & VisibleTextStep handle integer overflow without UB
+  {
+    Document doc;
+    REQUIRE(doc.parseMemory(
+        R"(<head><meta property="og:image" content="https://ex.com/a.jpg">
+           <meta property="og:image:width" content="99999999999999999999"></head>
+           <body><div style="display:flex"><span style="order:99999999999999999999">x</span></div></body>)"));
+    std::vector<std::string> vals;
+    jsoncons::json dict = jsoncons::json::object();
+    CHECK_NOTHROW(
+        scraper::ExtractMetaStep("meta").apply(Node(doc.getNativeRoot()), vals, dict));
+    CHECK_NOTHROW(
+        scraper::VisibleTextStep().apply(Node(doc.getNativeRoot()), vals, dict));
+  }
+
+  // 4. FindFirstStep AdjacentText miss increments selector_misses
+  {
+    Document doc;
+    REQUIRE(doc.parseMemory("<div><span id='a'>1</span><p>2</p></div>"));
+    auto span = *doc.Find("#a")[0];
+    std::vector<std::string> vals;
+    jsoncons::json dict = jsoncons::json::object();
+    scraper::ExtractionMetrics metrics;
+    scraper::ExecutionContext ctx;
+    ctx.metrics = &metrics;
+    scraper::FindFirstStep(".missing", scraper::QueryAllStep::Type::AdjacentText)
+        .apply(span, vals, dict, ctx);
+    CHECK(metrics.selector_misses == 1);
+  }
+
+  // 5. ReplaceManyStep with only empty key is a safe no-op
+  {
+    std::vector<std::string> vals = {"hello"};
+    jsoncons::json dict = jsoncons::json::object();
+    scraper::ReplaceManyStep({{"", "x"}}).apply(dummy_node(), vals, dict);
+    CHECK(vals == std::vector<std::string>{"hello"});
+  }
+}

@@ -9,6 +9,10 @@ namespace scraper::js::dom_mut {
 
 namespace {
 
+const lxb_char_t *lxb_cstr(std::string_view sv) noexcept {
+  return reinterpret_cast<const lxb_char_t *>(sv.empty() ? "" : sv.data());
+}
+
 bool is_element_node(lxq::NativeNodePtr node) noexcept {
   return node != nullptr && node->type == LXB_DOM_NODE_TYPE_ELEMENT;
 }
@@ -28,9 +32,8 @@ bool set_attribute(lxq::NativeNodePtr node, std::string_view name,
   }
   auto *el = lxb_dom_interface_element(node);
   return lxb_dom_element_set_attribute(
-             el, reinterpret_cast<const lxb_char_t *>(name.data()), name.size(),
-             reinterpret_cast<const lxb_char_t *>(value.data()),
-             value.size()) != nullptr;
+             el, lxb_cstr(name), name.size(),
+             lxb_cstr(value), value.size()) != nullptr;
 }
 
 bool remove_attribute(lxq::NativeNodePtr node, std::string_view name) {
@@ -52,7 +55,7 @@ bool set_text_content(lxq::NativeDocPtr doc, lxq::NativeNodePtr node,
       node->type == LXB_DOM_NODE_TYPE_CDATA_SECTION) {
     return lxb_dom_character_data_replace(
                lxb_dom_interface_character_data(node),
-               reinterpret_cast<const lxb_char_t *>(text.data()), text.size(),
+               lxb_cstr(text), text.size(),
                0, lxb_dom_interface_character_data(node)->data.length) ==
            LXB_STATUS_OK;
   }
@@ -77,8 +80,7 @@ bool set_inner_html(lxq::NativeDocPtr doc, lxq::NativeNodePtr node,
   }
   auto *el = lxb_html_interface_element(node);
   return lxb_html_element_inner_html_set(
-             el, reinterpret_cast<const lxb_char_t *>(html.data()),
-             html.size()) != nullptr;
+             el, lxb_cstr(html), html.size()) != nullptr;
 }
 
 lxq::NativeNodePtr create_element(lxq::NativeDocPtr doc, std::string_view tag) {
@@ -97,8 +99,7 @@ lxq::NativeNodePtr create_text_node(lxq::NativeDocPtr doc,
     return nullptr;
   }
   lxb_dom_text_t *txt = lxb_dom_document_create_text_node(
-      &doc->dom_document, reinterpret_cast<const lxb_char_t *>(text.data()),
-      text.size());
+      &doc->dom_document, lxb_cstr(text), text.size());
   return txt != nullptr ? lxb_dom_interface_node(txt) : nullptr;
 }
 
@@ -184,7 +185,10 @@ bool set_text_content(lxq::NativeDocPtr doc, lxq::NativeNodePtr node,
     return false;
   }
   if (node->type == XML_TEXT_NODE || node->type == XML_CDATA_SECTION_NODE) {
-    xmlNodeSetContentLen(node, BAD_CAST text.data(),
+    if (text.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+      return false;
+    }
+    xmlNodeSetContentLen(node, BAD_CAST(text.empty() ? "" : text.data()),
                          static_cast<int>(text.size()));
     return true;
   }

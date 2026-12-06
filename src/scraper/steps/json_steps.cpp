@@ -191,8 +191,28 @@ void StructuredParseStep::apply(Node, std::vector<std::string> &values,
 
 namespace {
 
+bool try_get_devalue_index(const jsoncons::json &v, int64_t &out_idx) {
+  if (v.is_int64()) {
+    out_idx = v.as<int64_t>();
+    return true;
+  }
+  if (v.is_uint64()) {
+    const uint64_t u = v.as<uint64_t>();
+    if (u > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+      throw std::runtime_error("parse_devalue: index out of range");
+    }
+    out_idx = static_cast<int64_t>(u);
+    return true;
+  }
+  return false;
+}
+
 jsoncons::json resolve_devalue_index(const jsoncons::json &pool, int64_t idx,
-                                     std::vector<bool> &visiting) {
+                                     std::vector<bool> &visiting,
+                                     int depth = 0) {
+  if (depth > xsel::common::MAX_JSON_DEPTH) {
+    throw std::runtime_error("parse_devalue: maximum recursion depth exceeded");
+  }
   if (idx < 0) {
     // devalue special negative indices: -1 undefined, -2 NaN, -3 Infinity,
     // -4 -Infinity, -5 -0, -6 hole
@@ -219,10 +239,11 @@ jsoncons::json resolve_devalue_index(const jsoncons::json &pool, int64_t idx,
   if (val.is_object()) {
     jsoncons::json obj = jsoncons::json::object();
     for (const auto &kv : val.object_range()) {
-      if (kv.value().is_int64() || kv.value().is_uint64()) {
+      int64_t child_idx = 0;
+      if (try_get_devalue_index(kv.value(), child_idx)) {
         obj.insert_or_assign(
             kv.key(),
-            resolve_devalue_index(pool, kv.value().as<int64_t>(), visiting));
+            resolve_devalue_index(pool, child_idx, visiting, depth + 1));
       } else {
         obj.insert_or_assign(kv.key(), kv.value());
       }
@@ -233,17 +254,19 @@ jsoncons::json resolve_devalue_index(const jsoncons::json &pool, int64_t idx,
   if (val.is_array()) {
     if (!val.empty() && val[0].is_string()) {
       const std::string tag = val[0].as_string();
+      int64_t ref_idx = 0;
       if ((tag == "ShallowReactive" || tag == "Reactive" || tag == "Ref" ||
            tag == "ShallowRef") &&
-          val.size() >= 2 && (val[1].is_int64() || val[1].is_uint64())) {
-        return resolve_devalue_index(pool, val[1].as<int64_t>(), visiting);
+          val.size() >= 2 && try_get_devalue_index(val[1], ref_idx)) {
+        return resolve_devalue_index(pool, ref_idx, visiting, depth + 1);
       }
       if (tag == "Set") {
         jsoncons::json arr = jsoncons::json::array();
         for (size_t i = 1; i < val.size(); ++i) {
-          if (val[i].is_int64() || val[i].is_uint64()) {
+          int64_t elem_idx = 0;
+          if (try_get_devalue_index(val[i], elem_idx)) {
             arr.push_back(
-                resolve_devalue_index(pool, val[i].as<int64_t>(), visiting));
+                resolve_devalue_index(pool, elem_idx, visiting, depth + 1));
           } else {
             arr.push_back(val[i]);
           }
@@ -253,15 +276,16 @@ jsoncons::json resolve_devalue_index(const jsoncons::json &pool, int64_t idx,
       if (tag == "Map") {
         jsoncons::json obj = jsoncons::json::object();
         for (size_t i = 1; i + 1 < val.size(); i += 2) {
-          jsoncons::json k = (val[i].is_int64() || val[i].is_uint64())
-                                 ? resolve_devalue_index(
-                                       pool, val[i].as<int64_t>(), visiting)
+          int64_t k_idx = 0;
+          jsoncons::json k = try_get_devalue_index(val[i], k_idx)
+                                 ? resolve_devalue_index(pool, k_idx, visiting,
+                                                         depth + 1)
                                  : val[i];
-          jsoncons::json v =
-              (val[i + 1].is_int64() || val[i + 1].is_uint64())
-                  ? resolve_devalue_index(pool, val[i + 1].as<int64_t>(),
-                                          visiting)
-                  : val[i + 1];
+          int64_t v_idx = 0;
+          jsoncons::json v = try_get_devalue_index(val[i + 1], v_idx)
+                                 ? resolve_devalue_index(pool, v_idx, visiting,
+                                                         depth + 1)
+                                 : val[i + 1];
           std::string key_str =
               k.is_string() ? k.as_string() : k.to_string();
           obj.insert_or_assign(std::move(key_str), std::move(v));
@@ -276,9 +300,10 @@ jsoncons::json resolve_devalue_index(const jsoncons::json &pool, int64_t idx,
 
     jsoncons::json arr = jsoncons::json::array();
     for (const auto &elem : val.array_range()) {
-      if (elem.is_int64() || elem.is_uint64()) {
+      int64_t elem_idx = 0;
+      if (try_get_devalue_index(elem, elem_idx)) {
         arr.push_back(
-            resolve_devalue_index(pool, elem.as<int64_t>(), visiting));
+            resolve_devalue_index(pool, elem_idx, visiting, depth + 1));
       } else {
         arr.push_back(elem);
       }
@@ -383,7 +408,10 @@ jsoncons::json parse_rsc_record(std::string_view payload) {
 jsoncons::json resolve_rsc_refs(
     const jsoncons::json &val,
     const absl::flat_hash_map<std::string, jsoncons::json> &chunks,
-    absl::flat_hash_set<std::string> &visiting) {
+    absl::flat_hash_set<std::string> &visiting, int depth = 0) {
+  if (depth > xsel::common::MAX_JSON_DEPTH) {
+    throw std::runtime_error("parse_rsc: maximum recursion depth exceeded");
+  }
   if (val.is_string()) {
     const std::string &s = val.as_string();
     if (s.size() >= 2 && s[0] == '$') {
@@ -395,7 +423,8 @@ jsoncons::json resolve_rsc_refs(
       auto it = chunks.find(ref);
       if (it != chunks.end() && visiting.find(ref) == visiting.end()) {
         visiting.emplace(ref);
-        auto resolved = resolve_rsc_refs(it->second, chunks, visiting);
+        auto resolved =
+            resolve_rsc_refs(it->second, chunks, visiting, depth + 1);
         visiting.erase(ref);
         return resolved;
       }
@@ -405,15 +434,15 @@ jsoncons::json resolve_rsc_refs(
   if (val.is_array()) {
     jsoncons::json arr = jsoncons::json::array();
     for (const auto &el : val.array_range()) {
-      arr.push_back(resolve_rsc_refs(el, chunks, visiting));
+      arr.push_back(resolve_rsc_refs(el, chunks, visiting, depth + 1));
     }
     return arr;
   }
   if (val.is_object()) {
     jsoncons::json obj = jsoncons::json::object();
     for (const auto &kv : val.object_range()) {
-      obj.insert_or_assign(kv.key(),
-                           resolve_rsc_refs(kv.value(), chunks, visiting));
+      obj.insert_or_assign(
+          kv.key(), resolve_rsc_refs(kv.value(), chunks, visiting, depth + 1));
     }
     return obj;
   }

@@ -68,6 +68,14 @@ inline std::string resolve_url_against(std::string_view url,
   return xsel::common::resolve_uri(url, base_url);
 }
 
+inline std::string maybe_resolve_url(std::string_view url, bool resolve_urls,
+                                     std::string_view base_url) {
+  if (!resolve_urls || base_url.empty() || url.empty()) {
+    return std::string(url);
+  }
+  return resolve_url_against(url, base_url);
+}
+
 inline std::string normalize_header_key(std::string_view raw) {
   std::string out;
   out.reserve(raw.size());

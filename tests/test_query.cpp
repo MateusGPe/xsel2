@@ -391,3 +391,25 @@ TEST_CASE("Expanded TDD: json_query special keys, CSV CRLF/quotes, and schema co
   CHECK_FALSE(xsel::query::validate_json_schema(jsoncons::json::parse(R"({"val": 5})"), schema));
   CHECK_FALSE(xsel::query::validate_json_schema(jsoncons::json::parse(R"({"val": "a"})"), schema));
 }
+
+TEST_CASE("json_query depth bounds prevent stack overflow on deep JSON/schemas",
+          "[query][security]") {
+  jsoncons::json deep = "x";
+  for (int i = 0; i < 600; ++i) {
+    jsoncons::json arr = jsoncons::json::array();
+    arr.push_back(std::move(deep));
+    deep = std::move(arr);
+  }
+  CHECK_THROWS_AS(xsel::query::encode_csv(deep), std::runtime_error);
+
+  jsoncons::json deep_schema = jsoncons::json::object();
+  deep_schema["type"] = "string";
+  for (int i = 0; i < 600; ++i) {
+    jsoncons::json wrapper = jsoncons::json::object();
+    wrapper["items"] = std::move(deep_schema);
+    deep_schema = std::move(wrapper);
+  }
+  CHECK_THROWS_AS(
+      xsel::query::validate_json_schema(jsoncons::json("a"), deep_schema),
+      std::runtime_error);
+}

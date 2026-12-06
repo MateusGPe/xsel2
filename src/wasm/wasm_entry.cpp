@@ -114,8 +114,13 @@ std::string run_dsl(const std::string &html, const std::string &dsl,
                     const std::string &scraper_name, bool compact) {
   const auto start = std::chrono::steady_clock::now();
   try {
+    const std::string &effective_dsl =
+        (dsl_arg.find('=') != std::string::npos ||
+         dsl_arg.find("Scraper") != std::string::npos)
+            ? dsl_arg
+            : dsl;
     scraper::dsl::DslParser parser;
-    auto scrapers = parser.parse(dsl);
+    auto scrapers = parser.parse(effective_dsl);
     const jsoncons::json out =
         xsel::cli::run_dsl_scrapers(scrapers, scraper_name, html);
     return make_envelope(true, xsel::cli::format_json(out, compact), "",
@@ -153,7 +158,7 @@ std::string run_cli(const std::string &command_line, const std::string &html,
                                elapsed_since(start));
     }
 
-    size_t idx = (tokens[0] == "xsel2" || tokens[0] == "./build/xsel2") ? 1 : 0;
+    size_t idx = (!tokens[0].empty() && tokens[0][0] != '-') ? 1 : 0;
     if (idx >= tokens.size()) {
       return make_cli_envelope(false, "", cli_usage_text(), 1,
                                elapsed_since(start));
@@ -223,8 +228,13 @@ std::string run_cli(const std::string &command_line, const std::string &html,
                                0, elapsed_since(start));
     }
 
+    const std::string &effective_dsl =
+        (dsl_arg.find('=') != std::string::npos ||
+         dsl_arg.find("Scraper") != std::string::npos)
+            ? dsl_arg
+            : dsl;
     scraper::dsl::DslParser parser;
-    auto scrapers = parser.parse(dsl);
+    auto scrapers = parser.parse(effective_dsl);
     const jsoncons::json out =
         xsel::cli::run_dsl_scrapers(scrapers, scraper_name, effective_html);
     return make_cli_envelope(true, xsel::cli::format_json(out, compact), "", 0,

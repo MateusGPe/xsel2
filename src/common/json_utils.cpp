@@ -322,16 +322,38 @@ std::string next_unique_key(const jsoncons::json &obj, std::string_view base) {
   std::string candidate;
   candidate.reserve(base.size() + 21);
   char buf[24];
-  for (size_t idx = 0;; ++idx) {
+  auto make_candidate = [&](size_t idx) -> std::string_view {
     const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), idx);
     (void)ec;
     candidate.assign(base);
     candidate.push_back('_');
     candidate.append(buf, ptr);
-    if (!obj.contains(candidate)) {
+    return candidate;
+  };
+  for (size_t idx = 0; idx < 8; ++idx) {
+    if (!obj.contains(make_candidate(idx))) {
       return candidate;
     }
   }
+  size_t lo = 8;
+  size_t hi = 16;
+  while (obj.contains(make_candidate(hi))) {
+    lo = hi + 1;
+    if (hi > std::numeric_limits<size_t>::max() / 2) {
+      break;
+    }
+    hi *= 2;
+  }
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+    if (obj.contains(make_candidate(mid))) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  make_candidate(lo);
+  return candidate;
 }
 
 std::string json_to_string(const jsoncons::json &val) {

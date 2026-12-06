@@ -375,23 +375,33 @@ std::array<uint8_t, 32> sha256_bytes(std::string_view data) {
                                0x1f83d9abu, 0x5be0cd19u};
 
   const uint64_t bit_len = static_cast<uint64_t>(data.size()) * 8ULL;
-  std::vector<uint8_t> msg(data.begin(), data.end());
-  msg.push_back(0x80u);
-  while ((msg.size() % 64u) != 56u) {
-    msg.push_back(0x00u);
+  const size_t full_blocks = data.size() / 64u;
+  const size_t rem = data.size() % 64u;
+  // Tail is at most 2 blocks (128 bytes): remaining bytes + 0x80 + padding + 8-byte len
+  uint8_t tail[128]{};
+  if (rem > 0) {
+    std::memcpy(tail, data.data() + full_blocks * 64u, rem);
   }
-  for (int i = 7; i >= 0; --i) {
-    msg.push_back(static_cast<uint8_t>((bit_len >> (i * 8)) & 0xFFu));
+  tail[rem] = 0x80u;
+  const size_t tail_len = (rem < 56u) ? 64u : 128u;
+  for (int i = 0; i < 8; ++i) {
+    tail[tail_len - 8u + static_cast<size_t>(i)] =
+        static_cast<uint8_t>((bit_len >> ((7 - i) * 8)) & 0xFFu);
   }
 
-  for (size_t offset = 0; offset < msg.size(); offset += 64u) {
+  const size_t total_blocks = full_blocks + tail_len / 64u;
+  for (size_t blk = 0; blk < total_blocks; ++blk) {
+    const uint8_t *block =
+        (blk < full_blocks)
+            ? reinterpret_cast<const uint8_t *>(data.data() + blk * 64u)
+            : (tail + (blk - full_blocks) * 64u);
     std::array<uint32_t, 64> W{};
     for (size_t t = 0; t < 16u; ++t) {
-      const size_t j = offset + t * 4u;
-      W[t] = (static_cast<uint32_t>(msg[j]) << 24) |
-             (static_cast<uint32_t>(msg[j + 1]) << 16) |
-             (static_cast<uint32_t>(msg[j + 2]) << 8) |
-             static_cast<uint32_t>(msg[j + 3]);
+      const size_t j = t * 4u;
+      W[t] = (static_cast<uint32_t>(block[j]) << 24) |
+             (static_cast<uint32_t>(block[j + 1]) << 16) |
+             (static_cast<uint32_t>(block[j + 2]) << 8) |
+             static_cast<uint32_t>(block[j + 3]);
     }
     for (size_t t = 16u; t < 64u; ++t) {
       const uint32_t s0 = rotr(W[t - 15], 7) ^ rotr(W[t - 15], 18) ^ (W[t - 15] >> 3);

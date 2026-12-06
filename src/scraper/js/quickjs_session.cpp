@@ -2,6 +2,7 @@
 #include "scraper/js/js_session.hpp"
 #include "scraper/js/quickjs_debug.hpp"
 #include "scraper/js/quickjs_helpers.hpp"
+#include <absl/container/flat_hash_map.h>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -20,10 +21,13 @@ const char kBrowserShimsJs[] =
 #include "scraper/js/browser_shims.inc"
     ;
 
+constexpr size_t kMaxDomMutations = 100'000;
+
 struct SessionState {
   lxq::NativeDocPtr doc = nullptr;
   size_t mutation_count = 0;
   JsDebugStore debug_store;
+  absl::flat_hash_map<lxq::NativeNodePtr, JSValue> node_wrappers;
 #if !defined(LXQ_BACKEND_LEXBOR)
   std::vector<lxq::NativeNodePtr> unattached_nodes;
 #endif
@@ -33,14 +37,27 @@ JSClassID g_node_class_id = 0;
 JSClassID g_doc_class_id = 0;
 std::once_flag g_classes_once;
 
+void node_finalizer(JSRuntime *rt, JSValue val) {
+  auto *st = static_cast<SessionState *>(JS_GetRuntimeOpaque(rt));
+  auto *raw =
+      static_cast<lxq::NativeNodePtr>(JS_GetOpaque(val, g_node_class_id));
+  if (st != nullptr && raw != nullptr) {
+    auto it = st->node_wrappers.find(raw);
+    if (it != st->node_wrappers.end() &&
+        JS_VALUE_GET_PTR(it->second) == JS_VALUE_GET_PTR(val)) {
+      st->node_wrappers.erase(it);
+    }
+  }
+}
+
 void ensure_classes_registered(JSRuntime *rt) {
   std::call_once(g_classes_once, [rt]() {
     JS_NewClassID(rt, &g_node_class_id);
     JS_NewClassID(rt, &g_doc_class_id);
   });
   if (!JS_IsRegisteredClass(rt, g_node_class_id)) {
-    static const JSClassDef kNodeDef = {"XselNode", nullptr, nullptr, nullptr,
-                                        nullptr};
+    static const JSClassDef kNodeDef = {"XselNode", node_finalizer, nullptr,
+                                        nullptr, nullptr};
     JS_NewClass(rt, g_node_class_id, &kNodeDef);
   }
   if (!JS_IsRegisteredClass(rt, g_doc_class_id)) {
@@ -52,6 +69,11 @@ void ensure_classes_registered(JSRuntime *rt) {
 
 SessionState *get_state(JSContext *ctx) noexcept {
   return static_cast<SessionState *>(JS_GetContextOpaque(ctx));
+}
+
+bool is_tracing_mutations(JSContext *ctx) noexcept {
+  auto *st = get_state(ctx);
+  return st != nullptr && st->debug_store.config().trace_dom_mutations;
 }
 
 std::string describe_node(lxq::NativeNodePtr raw) {
@@ -69,6 +91,53 @@ std::string describe_node(lxq::NativeNodePtr raw) {
   return out;
 }
 
+bool check_mutation_budget(JSContext *ctx) {
+  auto *st = get_state(ctx);
+  if (st != nullptr && st->mutation_count >= kMaxDomMutations) {
+    JS_ThrowRangeError(ctx, "DOM mutation limit exceeded (100000)");
+    return false;
+  }
+  return true;
+}
+
+void invalidate_node_tree(SessionState *st, lxq::NativeNodePtr root,
+                          bool include_root) {
+  if (st == nullptr || root == nullptr || st->node_wrappers.empty()) {
+    return;
+  }
+  std::vector<lxq::NativeNodePtr> stack;
+  if (include_root) {
+    stack.push_back(root);
+  } else {
+#if defined(LXQ_BACKEND_LEXBOR)
+    for (lxq::NativeNodePtr c = root->first_child; c != nullptr; c = c->next) {
+      stack.push_back(c);
+    }
+#else
+    for (lxq::NativeNodePtr c = root->children; c != nullptr; c = c->next) {
+      stack.push_back(c);
+    }
+#endif
+  }
+  while (!stack.empty()) {
+    lxq::NativeNodePtr cur = stack.back();
+    stack.pop_back();
+    if (auto it = st->node_wrappers.find(cur); it != st->node_wrappers.end()) {
+      JS_SetOpaque(it->second, nullptr);
+      st->node_wrappers.erase(it);
+    }
+#if defined(LXQ_BACKEND_LEXBOR)
+    for (lxq::NativeNodePtr c = cur->first_child; c != nullptr; c = c->next) {
+      stack.push_back(c);
+    }
+#else
+    for (lxq::NativeNodePtr c = cur->children; c != nullptr; c = c->next) {
+      stack.push_back(c);
+    }
+#endif
+  }
+}
+
 void note_dom_mutation(JSContext *ctx, std::string_view op,
                        std::string_view target_desc, std::string_view name = {},
                        std::string_view old_val = {},
@@ -81,36 +150,58 @@ void note_dom_mutation(JSContext *ctx, std::string_view op,
   }
 }
 
-lxq::NativeNodePtr unwrap_node(JSContext *ctx, JSValueConst val) noexcept {
-  auto *p = static_cast<lxq::NativeNodePtr>(
-      JS_GetOpaque2(ctx, val, g_node_class_id));
+template <typename Ptr>
+Ptr unwrap_class_or_proxy(JSContext *ctx, JSValueConst val,
+                          JSClassID class_id) noexcept {
+  auto *p = static_cast<Ptr>(JS_GetOpaque(val, class_id));
   if (p == nullptr && JS_IsObject(val)) {
     JSValue raw_target = JS_GetPropertyStr(ctx, val, "__xsel_target__");
     if (!JS_IsUndefined(raw_target) && !JS_IsException(raw_target)) {
-      p = static_cast<lxq::NativeNodePtr>(
-          JS_GetOpaque2(ctx, raw_target, g_node_class_id));
+      p = static_cast<Ptr>(JS_GetOpaque(raw_target, class_id));
     }
     JS_FreeValue(ctx, raw_target);
   }
   return p;
 }
 
+lxq::NativeNodePtr unwrap_node(JSContext *ctx, JSValueConst val) noexcept {
+  auto *p = unwrap_class_or_proxy<lxq::NativeNodePtr>(ctx, val, g_node_class_id);
+  if (p == nullptr) {
+    JS_ThrowTypeError(ctx, "DOM node has been removed or invalidated");
+  }
+  return p;
+}
+
 lxq::NativeDocPtr unwrap_doc(JSContext *ctx, JSValueConst val) noexcept {
-  return static_cast<lxq::NativeDocPtr>(
-      JS_GetOpaque2(ctx, val, g_doc_class_id));
+  auto *p = unwrap_class_or_proxy<lxq::NativeDocPtr>(ctx, val, g_doc_class_id);
+  if (p == nullptr) {
+    JS_ThrowTypeError(ctx, "Invalid Document receiver");
+  }
+  return p;
 }
 
 JSValue wrap_node(JSContext *ctx, lxq::NativeNodePtr node) {
   if (node == nullptr) {
     return JS_NULL;
   }
-  JSValue obj = JS_NewObjectClass(ctx, g_node_class_id);
-  if (JS_IsException(obj)) {
-    return obj;
+  auto *st = get_state(ctx);
+  JSValue obj = JS_UNDEFINED;
+  if (st != nullptr) {
+    if (auto it = st->node_wrappers.find(node); it != st->node_wrappers.end()) {
+      obj = JS_DupValue(ctx, it->second);
+    }
   }
-  JS_SetOpaque(obj, node);
-  if (auto *st = get_state(ctx);
-      st != nullptr && st->debug_store.config().trace_missing_access) {
+  if (JS_IsUndefined(obj)) {
+    obj = JS_NewObjectClass(ctx, g_node_class_id);
+    if (JS_IsException(obj)) {
+      return obj;
+    }
+    JS_SetOpaque(obj, node);
+    if (st != nullptr) {
+      st->node_wrappers.emplace(node, obj);
+    }
+  }
+  if (st != nullptr && st->debug_store.config().trace_missing_access) {
     return qjs_debug::maybe_wrap_node_proxy(ctx, st->debug_store, obj);
   }
   return obj;
@@ -127,8 +218,13 @@ JSValue wrap_query_result(JSContext *ctx, const QueryResult &qr) {
   }
   uint32_t idx = 0;
   for (const auto &n : qr) {
-    JS_DefinePropertyValueUint32(ctx, arr, idx++, wrap_node(ctx, n.getRaw()),
-                                 JS_PROP_C_W_E);
+    JSValue wrapped = wrap_node(ctx, n.getRaw());
+    if (JS_IsException(wrapped) ||
+        JS_DefinePropertyValueUint32(ctx, arr, idx++, wrapped,
+                                     JS_PROP_C_W_E) < 0) {
+      JS_FreeValue(ctx, arr);
+      return JS_EXCEPTION;
+    }
   }
   return arr;
 }
@@ -188,8 +284,9 @@ JSValue js_node_class_name_get(JSContext *ctx, JSValueConst this_val) {
   return to_js_str_or_empty(ctx, Node(raw).Attribute("class"));
 }
 
-JSValue js_node_id_set(JSContext *ctx, JSValueConst this_val,
-                       JSValueConst val) {
+template <const char *AttrName>
+JSValue js_node_attr_prop_set(JSContext *ctx, JSValueConst this_val,
+                              JSValueConst val) {
   lxq::NativeNodePtr raw = unwrap_node(ctx, this_val);
   if (!raw) {
     return JS_EXCEPTION;
@@ -198,29 +295,22 @@ JSValue js_node_id_set(JSContext *ctx, JSValueConst this_val,
   if (!s) {
     return JS_EXCEPTION;
   }
-  std::string old_id = Node(raw).Attribute("id").value_or(std::string{});
-  std::string desc = describe_node(raw);
-  dom_mut::set_attribute(raw, "id", s.view());
-  note_dom_mutation(ctx, "setAttribute", desc, "id", old_id, s.view());
+  if (!check_mutation_budget(ctx)) {
+    return JS_EXCEPTION;
+  }
+  std::string old_v;
+  std::string desc;
+  if (is_tracing_mutations(ctx)) {
+    old_v = Node(raw).Attribute(AttrName).value_or(std::string{});
+    desc = describe_node(raw);
+  }
+  dom_mut::set_attribute(raw, AttrName, s.view());
+  note_dom_mutation(ctx, "setAttribute", desc, AttrName, old_v, s.view());
   return JS_UNDEFINED;
 }
 
-JSValue js_node_class_name_set(JSContext *ctx, JSValueConst this_val,
-                               JSValueConst val) {
-  lxq::NativeNodePtr raw = unwrap_node(ctx, this_val);
-  if (!raw) {
-    return JS_EXCEPTION;
-  }
-  detail::JsStr s(ctx, val);
-  if (!s) {
-    return JS_EXCEPTION;
-  }
-  std::string old_cls = Node(raw).Attribute("class").value_or(std::string{});
-  std::string desc = describe_node(raw);
-  dom_mut::set_attribute(raw, "class", s.view());
-  note_dom_mutation(ctx, "setAttribute", desc, "class", old_cls, s.view());
-  return JS_UNDEFINED;
-}
+inline constexpr char kAttrId[] = "id";
+inline constexpr char kAttrClass[] = "class";
 
 JSValue js_node_text_content_set(JSContext *ctx, JSValueConst this_val,
                                  JSValueConst val) {
@@ -232,8 +322,12 @@ JSValue js_node_text_content_set(JSContext *ctx, JSValueConst this_val,
   if (!s) {
     return JS_EXCEPTION;
   }
+  if (!check_mutation_budget(ctx)) {
+    return JS_EXCEPTION;
+  }
   auto *st = get_state(ctx);
-  std::string desc = describe_node(raw);
+  std::string desc = is_tracing_mutations(ctx) ? describe_node(raw) : std::string{};
+  invalidate_node_tree(st, raw, /*include_root=*/false);
   dom_mut::set_text_content(st->doc, raw, s.view());
   note_dom_mutation(ctx, "textContent", desc, {}, {}, s.view());
   return JS_UNDEFINED;
@@ -249,8 +343,12 @@ JSValue js_node_inner_html_set(JSContext *ctx, JSValueConst this_val,
   if (!s) {
     return JS_EXCEPTION;
   }
+  if (!check_mutation_budget(ctx)) {
+    return JS_EXCEPTION;
+  }
   auto *st = get_state(ctx);
-  std::string desc = describe_node(raw);
+  std::string desc = is_tracing_mutations(ctx) ? describe_node(raw) : std::string{};
+  invalidate_node_tree(st, raw, /*include_root=*/false);
   dom_mut::set_inner_html(st->doc, raw, s.view());
   note_dom_mutation(ctx, "innerHTML", desc, {}, {}, s.view());
   return JS_UNDEFINED;
@@ -454,8 +552,15 @@ JSValue js_node_set_attr(JSContext *ctx, JSValueConst this_val, int argc,
   if (!name || !val) {
     return JS_EXCEPTION;
   }
-  std::string old_v = Node(raw).Attribute(name.view()).value_or(std::string{});
-  std::string desc = describe_node(raw);
+  if (!check_mutation_budget(ctx)) {
+    return JS_EXCEPTION;
+  }
+  std::string old_v;
+  std::string desc;
+  if (is_tracing_mutations(ctx)) {
+    old_v = Node(raw).Attribute(name.view()).value_or(std::string{});
+    desc = describe_node(raw);
+  }
   dom_mut::set_attribute(raw, name.view(), val.view());
   note_dom_mutation(ctx, "setAttribute", desc, name.view(), old_v, val.view());
   return JS_UNDEFINED;
@@ -474,8 +579,15 @@ JSValue js_node_remove_attr(JSContext *ctx, JSValueConst this_val, int argc,
   if (!name) {
     return JS_EXCEPTION;
   }
-  std::string old_v = Node(raw).Attribute(name.view()).value_or(std::string{});
-  std::string desc = describe_node(raw);
+  if (!check_mutation_budget(ctx)) {
+    return JS_EXCEPTION;
+  }
+  std::string old_v;
+  std::string desc;
+  if (is_tracing_mutations(ctx)) {
+    old_v = Node(raw).Attribute(name.view()).value_or(std::string{});
+    desc = describe_node(raw);
+  }
   dom_mut::remove_attribute(raw, name.view());
   note_dom_mutation(ctx, "removeAttribute", desc, name.view(), old_v, {});
   return JS_UNDEFINED;
@@ -491,8 +603,12 @@ JSValue js_node_append_child(JSContext *ctx, JSValueConst this_val, int argc,
   if (!parent || !child) {
     return JS_EXCEPTION;
   }
-  std::string parent_desc = describe_node(parent);
-  std::string child_desc = describe_node(child);
+  if (!check_mutation_budget(ctx)) {
+    return JS_EXCEPTION;
+  }
+  const bool trace = is_tracing_mutations(ctx);
+  std::string parent_desc = trace ? describe_node(parent) : std::string{};
+  std::string child_desc = trace ? describe_node(child) : std::string{};
   if (dom_mut::append_child(parent, child)) {
     auto *st = get_state(ctx);
 #if !defined(LXQ_BACKEND_LEXBOR)
@@ -514,10 +630,14 @@ JSValue js_node_remove_child(JSContext *ctx, JSValueConst this_val, int argc,
   if (!parent || !child) {
     return JS_EXCEPTION;
   }
-  std::string parent_desc = describe_node(parent);
-  std::string child_desc = describe_node(child);
+  if (!check_mutation_budget(ctx)) {
+    return JS_EXCEPTION;
+  }
+  const bool trace = is_tracing_mutations(ctx);
+  std::string parent_desc = trace ? describe_node(parent) : std::string{};
+  std::string child_desc = trace ? describe_node(child) : std::string{};
+  invalidate_node_tree(get_state(ctx), child, /*include_root=*/true);
   if (dom_mut::remove_child(parent, child)) {
-    JS_SetOpaque(argv[0], nullptr);
     note_dom_mutation(ctx, "removeChild", parent_desc, {}, child_desc, {});
   }
   return JS_UNDEFINED;
@@ -529,9 +649,12 @@ JSValue js_node_remove(JSContext *ctx, JSValueConst this_val, int,
   if (!raw) {
     return JS_EXCEPTION;
   }
-  std::string desc = describe_node(raw);
+  if (!check_mutation_budget(ctx)) {
+    return JS_EXCEPTION;
+  }
+  std::string desc = is_tracing_mutations(ctx) ? describe_node(raw) : std::string{};
+  invalidate_node_tree(get_state(ctx), raw, /*include_root=*/true);
   if (dom_mut::remove_node(raw)) {
-    JS_SetOpaque(this_val, nullptr);
     note_dom_mutation(ctx, "remove", desc);
   }
   return JS_UNDEFINED;
@@ -540,8 +663,10 @@ JSValue js_node_remove(JSContext *ctx, JSValueConst this_val, int,
 const JSCFunctionListEntry kNodeProtoFuncs[] = {
     JS_CGETSET_DEF("tagName", js_node_tag_name, nullptr),
     JS_CGETSET_DEF("nodeName", js_node_tag_name, nullptr),
-    JS_CGETSET_DEF("id", node_str_getter<&Node::Id>, js_node_id_set),
-    JS_CGETSET_DEF("className", js_node_class_name_get, js_node_class_name_set),
+    JS_CGETSET_DEF("id", node_str_getter<&Node::Id>,
+                   js_node_attr_prop_set<kAttrId>),
+    JS_CGETSET_DEF("className", js_node_class_name_get,
+                   js_node_attr_prop_set<kAttrClass>),
     JS_CGETSET_DEF("textContent", node_str_getter<&Node::Text>,
                    js_node_text_content_set),
     JS_CGETSET_DEF("innerText", node_str_getter<&Node::OwnText>,
@@ -686,6 +811,9 @@ JSValue js_doc_create_element(JSContext *ctx, JSValueConst this_val, int argc,
   if (!doc) {
     return JS_EXCEPTION;
   }
+  if (!check_mutation_budget(ctx)) {
+    return JS_EXCEPTION;
+  }
   detail::JsStr tag(ctx, argv[0]);
   if (!tag) {
     return JS_EXCEPTION;
@@ -709,6 +837,9 @@ JSValue js_doc_create_text_node(JSContext *ctx, JSValueConst this_val,
   if (!doc) {
     return JS_EXCEPTION;
   }
+  if (!check_mutation_budget(ctx)) {
+    return JS_EXCEPTION;
+  }
   detail::JsStr txt(ctx, argv[0]);
   if (!txt) {
     return JS_EXCEPTION;
@@ -725,12 +856,18 @@ JSValue js_doc_create_text_node(JSContext *ctx, JSValueConst this_val,
 
 JSValue js_doc_element(JSContext *ctx, JSValueConst this_val) {
   lxq::NativeDocPtr doc = unwrap_doc(ctx, this_val);
+  if (!doc) {
+    return JS_EXCEPTION;
+  }
   return wrap_node(ctx, doc_root_node(doc));
 }
 
 JSValue js_doc_find_tag(JSContext *ctx, JSValueConst this_val,
                         std::string_view tag) {
   lxq::NativeDocPtr doc = unwrap_doc(ctx, this_val);
+  if (!doc) {
+    return JS_EXCEPTION;
+  }
   lxq::NativeNodePtr root = doc_root_node(doc);
   if (!root) {
     return JS_NULL;
@@ -785,6 +922,30 @@ int interrupt_handler(JSContext *, void *opaque) {
   return 0;
 }
 
+const std::vector<uint8_t> &get_compiled_browser_shims() {
+  static const std::vector<uint8_t> kBytecode = []() {
+    detail::JsRuntimeGuard rt;
+    detail::JsContextGuard ctx(rt.rt);
+    detail::JsValueGuard compiled(
+        ctx.ctx, JS_Eval(ctx.ctx, kBrowserShimsJs, sizeof(kBrowserShimsJs) - 1,
+                         "<browser_shims>",
+                         JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY));
+    if (JS_IsException(compiled.val)) {
+      throw std::runtime_error(detail::format_js_exception(ctx.ctx));
+    }
+    size_t len = 0;
+    uint8_t *buf =
+        JS_WriteObject(ctx.ctx, &len, compiled.val, JS_WRITE_OBJ_BYTECODE);
+    if (buf == nullptr) {
+      throw std::runtime_error("Failed to serialize browser_shims bytecode");
+    }
+    std::vector<uint8_t> out(buf, buf + len);
+    js_free(ctx.ctx, buf);
+    return out;
+  }();
+  return kBytecode;
+}
+
 class QuickJsSession final : public JsSession {
 public:
   QuickJsSession(lxq::NativeDocPtr doc, const JsConfig &config)
@@ -799,6 +960,7 @@ public:
       JS_SetMaxStackSize(rt_.rt, config_.limits.max_stack_bytes);
     }
     JS_SetInterruptHandler(rt_.rt, &interrupt_handler, &deadline_);
+    JS_SetRuntimeOpaque(rt_.rt, &state_);
     JS_SetContextOpaque(ctx_.ctx, &state_);
 
     ensure_classes_registered(rt_.rt);
@@ -829,10 +991,15 @@ public:
       JS_SetPropertyStr(
           ctx_.ctx, global.val, "__XSEL_URL__",
           JS_NewStringLen(ctx_.ctx, config_.url.data(), config_.url.size()));
+      const auto &bytecode = get_compiled_browser_shims();
+      detail::JsValueGuard fn(
+          ctx_.ctx, JS_ReadObject(ctx_.ctx, bytecode.data(), bytecode.size(),
+                                  JS_READ_OBJ_BYTECODE));
+      if (JS_IsException(fn.val)) {
+        throw std::runtime_error(detail::format_js_exception(ctx_.ctx));
+      }
       detail::JsValueGuard shims_res(
-          ctx_.ctx,
-          JS_Eval(ctx_.ctx, kBrowserShimsJs, sizeof(kBrowserShimsJs) - 1,
-                  "<browser_shims>", JS_EVAL_TYPE_GLOBAL));
+          ctx_.ctx, JS_EvalFunction(ctx_.ctx, fn.release()));
       if (JS_IsException(shims_res.val)) {
         throw std::runtime_error(detail::format_js_exception(ctx_.ctx));
       }
@@ -854,10 +1021,7 @@ public:
   JsEvalResult eval(std::string_view code, const JsEvalBindings &bindings,
                     std::string_view filename) override {
     set_deadline();
-    struct DeadlineReset {
-      std::chrono::steady_clock::time_point &d;
-      ~DeadlineReset() { d = std::chrono::steady_clock::time_point::max(); }
-    } reset{deadline_};
+    DeadlineReset reset{deadline_};
 
     detail::JsValueGuard global(ctx_.ctx, JS_GetGlobalObject(ctx_.ctx));
     bind_eval_context(global.val, bindings);
@@ -889,10 +1053,7 @@ public:
                "globalThis.__xsel_flush_events();",
                {}, "<flush_events>");
     set_deadline();
-    struct DeadlineReset {
-      std::chrono::steady_clock::time_point &d;
-      ~DeadlineReset() { d = std::chrono::steady_clock::time_point::max(); }
-    } reset{deadline_};
+    DeadlineReset reset{deadline_};
     JSContext *job_ctx = nullptr;
     for (int i = 0; i < 1024 && JS_IsJobPending(rt_.rt); ++i) {
       int rc = JS_ExecutePendingJob(rt_.rt, &job_ctx);
@@ -911,6 +1072,8 @@ public:
   }
 
   void apply_mock(const JsMockSpec &spec) override {
+    set_deadline();
+    DeadlineReset reset{deadline_};
     qjs_debug::apply_mock_spec(ctx_.ctx, state_.debug_store, spec);
   }
 
@@ -925,6 +1088,11 @@ public:
   void clear_debug_report() override { state_.debug_store.clear(); }
 
 private:
+  struct DeadlineReset {
+    std::chrono::steady_clock::time_point &d;
+    ~DeadlineReset() { d = std::chrono::steady_clock::time_point::max(); }
+  };
+
   void set_deadline() noexcept {
     if (config_.limits.timeout_ms > 0) {
       deadline_ = std::chrono::steady_clock::now() +

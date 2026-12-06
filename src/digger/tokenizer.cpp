@@ -49,7 +49,9 @@ TokenParser::token_vector TokenParser::parse(std::string_view source,
     *limit_exceeded = false;
   }
   token_vector tokens;
-  tokens.reserve(source.size() / 4);
+  const size_t est = source.size() / 4;
+  tokens.reserve(max_tokens > 0 ? std::min(est, max_tokens)
+                                : std::min<size_t>(est, 4096));
   Token tok;
   while (next_token(tok)) {
     if (max_tokens > 0 && tokens.size() >= max_tokens) {
@@ -157,10 +159,8 @@ void TokenParser::handle_number_token(Token &out_token) {
       }
     }
   }
-  if (pos_ < source_.size() &&
-      (is_identifier_char(source_[pos_]) || source_[pos_] == '.')) {
-    while (pos_ < source_.size() &&
-           (is_identifier_char(source_[pos_]) || source_[pos_] == '.')) {
+  if (pos_ < source_.size() && is_identifier_char(source_[pos_])) {
+    while (pos_ < source_.size() && is_identifier_char(source_[pos_])) {
       ++pos_;
     }
     out_token.type = TokenType::Identifier;

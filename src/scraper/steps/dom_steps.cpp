@@ -257,6 +257,7 @@ void FindFirstStep::apply(Node node, std::vector<std::string> &values,
         return;
       }
     }
+    ctx.inc(&ExtractionMetrics::selector_misses);
     if (required_) {
       throw std::runtime_error("find(" + selector_->toString() +
                                "): no match.");

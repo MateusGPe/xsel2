@@ -161,6 +161,9 @@ constexpr std::string_view trim_ws_sv(T &&) noexcept = delete;
         if (i + 1 < src.size()) {
           ++i;
         } else {
+          if (preserve_newlines && i < src.size() && src[i] == '\n') {
+            out.push_back('\n');
+          }
           break;
         }
       } else {

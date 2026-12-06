@@ -280,6 +280,8 @@ TEST_CASE("hex helpers reject odd length, non-hex digits, and short input",
           "[common][hex][edge]") {
   std::string out = "stale";
   CHECK_FALSE(xsel::common::hex_decode("abc", out));
+  CHECK(out.empty()); // odd-length decode clears output
+  out = "stale";
   CHECK_FALSE(xsel::common::hex_decode("zz", out));
   CHECK(out.empty()); // failed decodes clear the output
   out = "stale";
@@ -381,6 +383,7 @@ TEST_CASE("string_utils, utf, hex_utils, and number_parse additional edge cases"
   using namespace xsel::common;
   CHECK(strip_c_comments("a /* b */\n// c\nd", false, true) == "a /* b */\n\nd");
   CHECK(strip_c_comments("a /* b */\n// c\nd", true, false) == "a \n// c\nd");
+  CHECK(strip_c_comments("a /* unterminated\n", true, false, true) == "a \n");
   CHECK(strip_c_comments("a / b") == "a / b");
   CHECK(strip_c_comments("\"abc\\") == "\"abc\\");
 

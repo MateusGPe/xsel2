@@ -226,7 +226,9 @@ void parse_object_into(std::string_view source, jsoncons::json &out,
   TokenParser::token_vector tokens;
   bool limit_exceeded = false;
   if (opts.simplify) {
-    tokens.reserve(source.size() / 4);
+    const size_t est = source.size() / 4;
+    tokens.reserve(opts.max_tokens > 0 ? std::min(est, opts.max_tokens)
+                                         : std::min<size_t>(est, 4096));
     SimplifyState state;
     state.max_tokens = opts.max_tokens;
     tokenize_and_simplify(source, tokens, 0, &state);

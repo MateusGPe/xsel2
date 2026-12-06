@@ -1,4 +1,5 @@
 #include "query/json_query.hpp"
+#include "common/json_utils.hpp"
 #include "common/string_utils.hpp"
 #include <cstdint>
 #include <jsoncons_ext/csv/csv.hpp>
@@ -21,7 +22,11 @@ jsoncons::csv::csv_options make_csv_options(const CsvOptions &opts) {
   return copts;
 }
 
-bool contains_line_break(const jsoncons::json &val) {
+bool contains_line_break(const jsoncons::json &val, int depth = 0) {
+  if (depth > xsel::common::MAX_JSON_DEPTH) {
+    throw std::runtime_error(
+        "encode_csv: JSON nesting depth exceeds maximum allowed depth");
+  }
   if (val.is_string()) {
     const auto sv = val.as_string_view();
     return sv.find('\n') != std::string_view::npos ||
@@ -29,7 +34,7 @@ bool contains_line_break(const jsoncons::json &val) {
   }
   if (val.is_array()) {
     for (const auto &elem : val.array_range()) {
-      if (contains_line_break(elem)) {
+      if (contains_line_break(elem, depth + 1)) {
         return true;
       }
     }
@@ -38,7 +43,7 @@ bool contains_line_break(const jsoncons::json &val) {
       const auto key = kv.key();
       if (key.find('\n') != std::string_view::npos ||
           key.find('\r') != std::string_view::npos ||
-          contains_line_break(kv.value())) {
+          contains_line_break(kv.value(), depth + 1)) {
         return true;
       }
     }
@@ -51,7 +56,11 @@ bool is_valid_json_schema_type_name(std::string_view t) {
          t == "number" || t == "string" || t == "integer";
 }
 
-void validate_schema_keywords(const jsoncons::json &schema) {
+void validate_schema_keywords(const jsoncons::json &schema, int depth = 0) {
+  if (depth > xsel::common::MAX_JSON_DEPTH) {
+    throw std::runtime_error(
+        "JSON Schema error: schema nesting depth exceeds maximum allowed depth");
+  }
   if (!schema.is_object()) {
     return;
   }
@@ -77,20 +86,20 @@ void validate_schema_keywords(const jsoncons::json &schema) {
     if (auto it = schema.find(map_kw);
         it != end_it && it->value().is_object()) {
       for (const auto &kv : it->value().object_range()) {
-        validate_schema_keywords(kv.value());
+        validate_schema_keywords(kv.value(), depth + 1);
       }
     }
   }
   for (const char *sub_kw : {"items", "additionalProperties", "not"}) {
     if (auto it = schema.find(sub_kw); it != end_it) {
-      validate_schema_keywords(it->value());
+      validate_schema_keywords(it->value(), depth + 1);
     }
   }
   for (const char *arr_kw : {"allOf", "anyOf", "oneOf"}) {
     if (auto it = schema.find(arr_kw);
         it != end_it && it->value().is_array()) {
       for (const auto &elem : it->value().array_range()) {
-        validate_schema_keywords(elem);
+        validate_schema_keywords(elem, depth + 1);
       }
     }
   }

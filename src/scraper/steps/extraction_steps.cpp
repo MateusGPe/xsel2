@@ -10,6 +10,7 @@
 #include <absl/strings/str_join.h>
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <vector>
@@ -267,13 +268,7 @@ lxq::NativeNodePtr doc_root_element(lxq::NativeNodePtr n) {
   return cur;
 }
 
-std::string maybe_resolve(std::string_view url, bool resolve_urls,
-                          std::string_view base_url) {
-  if (!resolve_urls || base_url.empty() || url.empty()) {
-    return std::string(url);
-  }
-  return resolve_url_against(url, base_url);
-}
+using xml_helpers::maybe_resolve_url;
 
 void add_microdata_prop(jsoncons::json &obj, std::string_view prop,
                         jsoncons::json val) {
@@ -306,7 +301,7 @@ jsoncons::json extract_microdata_item(lxq::NativeNodePtr item_node, lxq::NativeN
   std::string itemid = trim_ws(get_attr_str(item_node, "itemid"));
   if (!itemid.empty()) {
     item.insert_or_assign("@id",
-                          maybe_resolve(itemid, resolve_urls, base_url));
+                          maybe_resolve_url(itemid, resolve_urls, base_url));
   }
 
   auto extract_prop_value = [&](lxq::NativeNodePtr el) -> jsoncons::json {
@@ -321,16 +316,16 @@ jsoncons::json extract_microdata_item(lxq::NativeNodePtr item_node, lxq::NativeN
         tag_equals_ci(el, "iframe") || tag_equals_ci(el, "img") ||
         tag_equals_ci(el, "source") || tag_equals_ci(el, "track") ||
         tag_equals_ci(el, "video")) {
-      return jsoncons::json(maybe_resolve(trim_ws(get_attr_str(el, "src")),
+      return jsoncons::json(maybe_resolve_url(trim_ws(get_attr_str(el, "src")),
                                           resolve_urls, base_url));
     }
     if (tag_equals_ci(el, "a") || tag_equals_ci(el, "area") ||
         tag_equals_ci(el, "link")) {
-      return jsoncons::json(maybe_resolve(trim_ws(get_attr_str(el, "href")),
+      return jsoncons::json(maybe_resolve_url(trim_ws(get_attr_str(el, "href")),
                                           resolve_urls, base_url));
     }
     if (tag_equals_ci(el, "object")) {
-      return jsoncons::json(maybe_resolve(trim_ws(get_attr_str(el, "data")),
+      return jsoncons::json(maybe_resolve_url(trim_ws(get_attr_str(el, "data")),
                                           resolve_urls, base_url));
     }
     if (tag_equals_ci(el, "data") || tag_equals_ci(el, "meter")) {
@@ -665,9 +660,12 @@ void parse_css_pseudo_rules(std::string_view css,
   }
 }
 
+constexpr int kMaxVisibleTextDepth = 128;
+
 void collect_style_pseudo_rules(lxq::NativeNodePtr root,
-                                std::vector<PseudoRule> &rules) {
-  if (!root) {
+                                std::vector<PseudoRule> &rules,
+                                int depth = 0) {
+  if (!root || depth > kMaxVisibleTextDepth) {
     return;
   }
   if (tag_equals_ci(root, "style")) {
@@ -678,7 +676,7 @@ void collect_style_pseudo_rules(lxq::NativeNodePtr root,
   }
   for (lxq::NativeNodePtr c = lxq::dom::firstChild(root); c != nullptr;
        c = lxq::dom::nextSibling(c)) {
-    collect_style_pseudo_rules(c, rules);
+    collect_style_pseudo_rules(c, rules, depth + 1);
   }
 }
 
@@ -799,7 +797,12 @@ InlineStyle parse_inline_style(lxq::NativeNodePtr node) {
     } else if (prop == "unicode-bidi" && val == "bidi-override") {
       has_bidi_override = true;
     } else if (prop == "order") {
-      st.order = std::atoi(val.c_str());
+      int parsed_order = 0;
+      auto [ptr, ec] =
+          std::from_chars(val.data(), val.data() + val.size(), parsed_order);
+      if (ec == std::errc{}) {
+        st.order = parsed_order;
+      }
     }
   }
   st.rtl_bidi = has_rtl && has_bidi_override;
@@ -807,8 +810,9 @@ InlineStyle parse_inline_style(lxq::NativeNodePtr node) {
 }
 
 std::string extract_visible_node(lxq::NativeNodePtr node,
-                                 const std::vector<PseudoRule> &rules) {
-  if (!node) {
+                                 const std::vector<PseudoRule> &rules,
+                                 int depth = 0) {
+  if (!node || depth > kMaxVisibleTextDepth) {
     return {};
   }
   if (is_text_or_cdata(node)) {
@@ -851,11 +855,11 @@ std::string extract_visible_node(lxq::NativeNodePtr node,
       if (is_element(c)) {
         const InlineStyle cst = parse_inline_style(c);
         if (!cst.hidden) {
-          children.push_back(
-              FlexChild{cst.order, idx++, extract_visible_node(c, rules)});
+          children.push_back(FlexChild{
+              cst.order, idx++, extract_visible_node(c, rules, depth + 1)});
         }
       } else if (is_text_or_cdata(c)) {
-        std::string t = extract_visible_node(c, rules);
+        std::string t = extract_visible_node(c, rules, depth + 1);
         if (has_non_whitespace(t)) {
           children.push_back(FlexChild{0, idx++, std::move(t)});
         }
@@ -871,7 +875,7 @@ std::string extract_visible_node(lxq::NativeNodePtr node,
   } else {
     for (lxq::NativeNodePtr c = lxq::dom::firstChild(node); c != nullptr;
          c = lxq::dom::nextSibling(c)) {
-      body += extract_visible_node(c, rules);
+      body += extract_visible_node(c, rules, depth + 1);
     }
   }
 

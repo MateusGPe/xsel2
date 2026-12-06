@@ -238,42 +238,9 @@ JSValue js_native_add_mocked_path(JSContext *ctx, JSValueConst, int argc,
   return JS_UNDEFINED;
 }
 
-void ensure_call_wrapper(JSContext *ctx, JsDebugStore &store) {
-  detail::JsValueGuard global(ctx, JS_GetGlobalObject(ctx));
-  detail::JsValueGuard existing(
-      ctx, JS_GetPropertyStr(ctx, global.val, "__xsel_wrap_call"));
-  if (JS_IsFunction(ctx, existing.val)) {
-    return;
-  }
-  register_store_fn(ctx, global.val, "__xsel_native_record_call",
-                    &js_native_record_call, 5, store);
-  eval_void(ctx, R"JS(
-    (function(global) {
-      if (typeof global.__xsel_wrap_call !== "function") {
-        global.__xsel_wrap_call = function(path, origFn) {
-          if (typeof origFn !== "function") return origFn;
-          if (origFn.__xsel_spied) return origFn;
-          const wrapped = function(...args) {
-            try {
-              const res = origFn.apply(this, args);
-              global.__xsel_native_record_call(path, args, res, false, "");
-              return res;
-            } catch (err) {
-              const msg = err && err.message ? String(err.message) : String(err);
-              global.__xsel_native_record_call(path, args, undefined, true, msg);
-              throw err;
-            }
-          };
-          wrapped.__xsel_spied = true;
-          return wrapped;
-        };
-      }
-    })(globalThis);
-  )JS",
-            "<debug_call_wrapper>");
-}
-
 } // namespace
+
+void ensure_call_wrapper(JSContext *ctx, JsDebugStore &store);
 
 void apply_mock_spec(JSContext *ctx, JsDebugStore &store,
                      const JsMockSpec &spec) {

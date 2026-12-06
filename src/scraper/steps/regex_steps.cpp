@@ -204,20 +204,23 @@ void FilterStep::apply(Node, std::vector<std::string> &values,
 
 ReplaceManyStep::ReplaceManyStep(
     const absl::flat_hash_map<std::string, std::string> &mapping) {
-  replacements_.resize(mapping.size());
+  bool any_added = false;
   for (const auto &[from, to] : mapping) {
     if (from.empty()) {
       continue;
     }
     const uint32_t id = ac_.AddPattern(from);
     if (id != AhoCorasick::kInvalidPattern) {
+      any_added = true;
       if (id >= replacements_.size()) {
         replacements_.resize(id + 1);
       }
       replacements_[id] = to;
     }
   }
-  ac_.Compile();
+  if (any_added) {
+    ac_.Compile();
+  }
 }
 
 void ReplaceManyStep::apply(Node, std::vector<std::string> &values,
