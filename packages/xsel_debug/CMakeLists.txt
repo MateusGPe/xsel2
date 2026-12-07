@@ -19,7 +19,7 @@ if(TARGET pybind11::module)
   target_link_libraries(_scraperpy_debug PRIVATE xsel_debug)
 endif()
 
-if(NOT DEFINED SCRAPERPY_VERSION_INFO)
+if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
   find_package(Threads REQUIRED)
   add_executable(xsel2-dbg src/cli_dbg_main.cpp)
   target_compile_features(xsel2-dbg PRIVATE cxx_std_20)

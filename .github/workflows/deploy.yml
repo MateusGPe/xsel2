@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - "docs-site/**"
+      - "src/**"
+      - "packages/xsel_debug/**"
+      - "scripts/build_wasm.sh"
+      - "CMakeLists.txt"
   workflow_dispatch:
 
 permissions:

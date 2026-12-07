@@ -69,6 +69,108 @@ public:
   }
 };
 
+class PyBlockContext {
+public:
+  enum class Kind {
+    Tee,
+    Each,
+    WhenExists,
+    UnlessExists,
+    WhenMatch,
+    Finalize,
+  };
+
+  PyBlockContext(py::object parent_obj, ScraperPy &parent, Kind kind,
+                 std::string arg1 = "", std::string arg2 = "",
+                 bool negate = false,
+                 std::optional<std::string> flags = std::nullopt)
+      : parent_obj_(std::move(parent_obj)), parent_(&parent), kind_(kind),
+        arg1_(std::move(arg1)), arg2_(std::move(arg2)), negate_(negate),
+        flags_(std::move(flags)), sub_(std::make_unique<ScraperPy>()) {
+    sub_->set_in_block(kind_ != Kind::Finalize);
+  }
+
+  ScraperPy &enter() { return *sub_; }
+
+  bool exit(const py::object &exc_type, const py::object & /*exc_val*/,
+            const py::object & /*exc_tb*/) {
+    if (exc_type.is_none()) {
+      commit();
+    }
+    return false;
+  }
+
+  void commit() {
+    if (committed_) {
+      return;
+    }
+    committed_ = true;
+
+    const auto &exts = sub_->get_extractors();
+    if (exts.size() > 1) {
+      throw std::runtime_error(
+          "Cannot call select() inside a block (use find() or each() instead).");
+    }
+
+    std::vector<std::shared_ptr<scraper::Step>> steps;
+    if (!exts.empty() && exts.front()) {
+      const auto &ext_steps = exts.front()->steps();
+      steps.insert(steps.end(), ext_steps.begin(), ext_steps.end());
+    }
+    const auto &fin_steps = sub_->get_finalize_steps();
+    steps.insert(steps.end(), fin_steps.begin(), fin_steps.end());
+
+    switch (kind_) {
+    case Kind::Tee:
+      parent_->Tee(std::move(steps));
+      break;
+    case Kind::Each:
+      parent_->Each(arg1_, arg2_, std::move(steps));
+      break;
+    case Kind::WhenExists:
+      parent_->WhenExists(arg1_, std::move(steps), negate_);
+      break;
+    case Kind::UnlessExists:
+      parent_->UnlessExists(arg1_, std::move(steps));
+      break;
+    case Kind::WhenMatch:
+      parent_->WhenMatch(arg1_, std::move(steps), negate_, flags_);
+      break;
+    case Kind::Finalize:
+      parent_->Finalize(std::move(steps));
+      break;
+    }
+  }
+
+private:
+  py::object parent_obj_;
+  ScraperPy *parent_;
+  Kind kind_;
+  std::string arg1_;
+  std::string arg2_;
+  bool negate_;
+  std::optional<std::string> flags_;
+  std::unique_ptr<ScraperPy> sub_;
+  bool committed_ = false;
+};
+
+py::object run_or_open_block(const py::object &self_obj,
+                             PyBlockContext::Kind kind, const py::object &fn,
+                             std::string arg1 = "", std::string arg2 = "",
+                             bool negate = false,
+                             std::optional<std::string> flags = std::nullopt) {
+  auto &self = self_obj.cast<ScraperPy &>();
+  auto ctx = std::make_unique<PyBlockContext>(
+      self_obj, self, kind, std::move(arg1), std::move(arg2), negate,
+      std::move(flags));
+  if (fn.is_none()) {
+    return py::cast(std::move(ctx));
+  }
+  fn(py::cast(&ctx->enter(), py::return_value_policy::reference));
+  ctx->commit();
+  return self_obj;
+}
+
 std::vector<std::string> py_str_or_list(const py::object &obj) {
   if (obj.is_none()) {
     return {};
@@ -362,6 +464,12 @@ PYBIND11_MODULE(_scraperpy, m) {
       .value("LogAndContinue", scraper::ErrorPolicy::LogAndContinue)
       .value("ThrowOnError", scraper::ErrorPolicy::ThrowOnError)
       .value("CollectErrors", scraper::ErrorPolicy::CollectErrors);
+
+  py::class_<PyBlockContext>(m, "_BlockContext")
+      .def("__enter__", &PyBlockContext::enter,
+           py::return_value_policy::reference_internal)
+      .def("__exit__", &PyBlockContext::exit, py::arg("exc_type"),
+           py::arg("exc_val"), py::arg("exc_tb"));
 
   py::class_<ScraperPy>(m, "ScraperPy")
       .def(py::init<>())
@@ -1120,6 +1228,61 @@ PYBIND11_MODULE(_scraperpy, m) {
             return self.Include(other);
           },
           py::arg("other"), py::return_value_policy::reference_internal)
+      .def(
+          "tee",
+          [](const py::object &self_obj, const py::object &fn) -> py::object {
+            return run_or_open_block(self_obj, PyBlockContext::Kind::Tee, fn);
+          },
+          py::arg("fn") = py::none())
+      .def(
+          "each",
+          [](const py::object &self_obj, const std::string &selector,
+             const py::object &fn, const std::string &key) -> py::object {
+            return run_or_open_block(self_obj, PyBlockContext::Kind::Each, fn,
+                                     selector, key);
+          },
+          py::arg("selector"), py::arg("fn") = py::none(), py::arg("key") = "")
+      .def(
+          "when_exists",
+          [](const py::object &self_obj, const std::string &selector,
+             const py::object &fn, bool negate) -> py::object {
+            return run_or_open_block(self_obj, PyBlockContext::Kind::WhenExists,
+                                     fn, selector, "", negate);
+          },
+          py::arg("selector"), py::arg("fn") = py::none(),
+          py::arg("negate") = false)
+      .def(
+          "unless_exists",
+          [](const py::object &self_obj, const std::string &selector,
+             const py::object &fn) -> py::object {
+            return run_or_open_block(
+                self_obj, PyBlockContext::Kind::UnlessExists, fn, selector);
+          },
+          py::arg("selector"), py::arg("fn") = py::none())
+      .def(
+          "when_match",
+          [](const py::object &self_obj, const std::string &pattern,
+             const py::object &fn, bool negate,
+             const std::optional<std::string> &flags) -> py::object {
+            return run_or_open_block(self_obj, PyBlockContext::Kind::WhenMatch,
+                                     fn, pattern, "", negate, flags);
+          },
+          py::arg("pattern"), py::arg("fn") = py::none(),
+          py::arg("negate") = false, py::arg("flags") = std::nullopt)
+      .def(
+          "finalize",
+          [](const py::object &self_obj, const py::object &fn) -> py::object {
+            return run_or_open_block(self_obj, PyBlockContext::Kind::Finalize,
+                                     fn);
+          },
+          py::arg("fn") = py::none())
+      .def(
+          "use",
+          [](const py::object &self_obj, const py::function &fn) -> py::object {
+            fn(self_obj);
+            return self_obj;
+          },
+          py::arg("fn"))
       .def("unescape_html", &ScraperPy::UnescapeHtml,
            py::return_value_policy::reference_internal)
       .def("parse_srcset", &ScraperPy::ParseSrcset, py::arg("mode") = "largest",

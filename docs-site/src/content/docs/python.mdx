@@ -247,6 +247,46 @@ valid, errors = scraperpy.json_schema_validate(doc, {
 
 ---
 
+## Block-Scoped Control Flow & Composition
+
+`ScraperPy` supports block-scoped constructs using either **context managers** (`with s.tee() as b:`) or **callbacks** (`s.tee(lambda b: ...)`):
+
+```python
+import scraperpy
+
+s = scraperpy.ScraperPy()
+s.select("div.card")
+
+# Branch values without modifying the outer pipeline
+with s.tee() as b:
+    b.find("a.link").attr("href").url_part("host").set("domain")
+
+# Nested sub-extractor
+with s.each("ul.tags li", key="tags") as b:
+    b.text().squish().set("label")
+
+# Conditional blocks (callback or context manager)
+s.when_exists(".badge", lambda b: b.find(".badge").squish().set("badge"))
+s.unless_exists(".badge", lambda b: b.default("none").set("badge"))
+
+# Regex guard on current values
+s.find(".price").squish()
+with s.when_match(r"\$\d+") as b:
+    b.parse_number(key="price")
+
+# Reusable step function (Python equivalent of pipe/use)
+def normalize_title(b):
+    b.squish().set("title")
+
+s.find("a.link").use(normalize_title)
+
+# Post-processing finalize block
+with s.finalize() as f:
+    f.rename_keys({"price": "amount"})
+```
+
+---
+
 ## Standalone JS & JSON Parsing (`parse_js`, `json_parse`)
 
 ```python
@@ -272,7 +312,7 @@ raw = scraperpy.parse_js("{s: 'a' + 'b'}", simplify=False)  # {"s": "a"}
 ## Limitations
 
 - **Offline (no HTTP client)**: `scraperpy` operates on in-memory HTML/XML strings or local files. Heuristic `parse_js` runs without a JS engine, while `exec_scripts` / `eval_js` execute inside a sandboxed QuickJS session (`XSEL_USE_QUICKJS=ON`) with offline `fetch` mocks. Fetch live pages in Python first (e.g., `httpx` or `requests`) before passing HTML to `ScraperPy` or `Document`.
-- **Fluent API vs. `.dsl` block constructs**: Block-scoped DSL constructs (`tee`, `each`, `when_exists`, `unless_exists`, `when_match`, `finalize`, `let`, `pipe`/`use`) are `.dsl` parser features—load `.dsl` files via `load_scrapers()` / `parse_dsl_string()` when you need them.
+- **DSL-only `let` bindings**: `ScraperPy` supports `tee`, `each`, `when_exists`, `unless_exists`, `when_match`, `finalize`, and `use` directly in Python; `.dsl`-file `let` variables and `pipe` syntax are `.dsl` parser features—use Python variables/functions or `load_scrapers()` / `parse_dsl_string()`.
 - **Parser & regex bounds**: `parse_js` and `json_parse` enforce nesting limits (`MAX_PARSE_DEPTH = 512`; `json_parse` defaults `max_nesting_depth = 1024`), `regex_*` steps use `re2` (no lookahead/lookbehind/backreferences), and `fuzzy_filter` / `similarity` `case_sensitive=False` folds ASCII `A-Z` only.
 - **Single-parse reuse**: Calling `s.from_string(html)` repeatedly on the same HTML re-parses the DOM each time; use `Document.from_string(html)` + `s.from_document(doc)` or `scrape_many(scrapers, html)` when running multiple scrapers.
 

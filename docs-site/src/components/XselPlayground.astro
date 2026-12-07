@@ -65,6 +65,10 @@ const serializedSyncedPresets = JSON.stringify(syncedPresets).replace(/</g, '\\u
         <input type="checkbox" data-role="compact" />
         <span>Compact (<code>-c</code>)</span>
       </label>
+      <label class="xsel-pg__check">
+        <input type="checkbox" data-role="step-trace" />
+        <span>Step Trace (<code>--step-trace</code>)</span>
+      </label>
     </div>
     <div class="xsel-pg__toolbar-right">
       <span class="xsel-pg__status" data-role="status">WASM: Ready</span>
@@ -114,10 +118,34 @@ const serializedSyncedPresets = JSON.stringify(syncedPresets).replace(/</g, '\\u
 
     <div class="xsel-pg__pane xsel-pg__pane--out">
       <div class="xsel-pg__pane-head xsel-pg__pane-head--out">
-        <span>JSON Output</span>
+        <div class="xsel-pg__out-tabs" role="tablist" aria-label="Output view">
+          <button
+            type="button"
+            role="tab"
+            class="xsel-pg__out-tab"
+            data-role="out-tab"
+            data-tab="json"
+            aria-selected="true"
+          >
+            JSON Output
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="xsel-pg__out-tab"
+            data-role="out-tab"
+            data-tab="trace"
+            aria-selected="false"
+          >
+            Step Trace
+          </button>
+        </div>
         <button type="button" class="xsel-pg__copy" data-role="copy-out">Copy JSON</button>
       </div>
       <div class="xsel-pg__cm" data-role="output"></div>
+      <div class="xsel-pg__trace" data-role="trace" hidden>
+        <p class="xsel-pg__trace-empty">Enable <code>Step Trace</code> and run to inspect per-step execution.</p>
+      </div>
     </div>
   </div>
   <script type="application/json" data-role="synced-presets" set:html={serializedSyncedPresets}></script>
@@ -125,7 +153,13 @@ const serializedSyncedPresets = JSON.stringify(syncedPresets).replace(/</g, '\\u
 
 <script>
   import { createPlaygroundEditors } from './xsel2-codemirror.ts';
-  import { extractScrapers, parseCliFlags, setCliScraper } from './xsel2-cli-sync.ts';
+  import {
+    extractScrapers,
+    hasStepTraceFlag,
+    parseCliFlags,
+    setCliScraper,
+    setStepTraceFlag,
+  } from './xsel2-cli-sync.ts';
 
   const PRESETS = {
     card: {
@@ -296,10 +330,13 @@ summary = Scraper()
     const initialPreset = root.dataset.initialPreset || 'card';
     const presetBtns = root.querySelectorAll('[data-role="preset-btn"]');
     const compactEl = root.querySelector('[data-role="compact"]');
+    const stepTraceEl = root.querySelector('[data-role="step-trace"]');
     const cmdEl = root.querySelector('[data-role="cmd"]');
     const htmlHost = root.querySelector('[data-role="html"]');
     const dslHost = root.querySelector('[data-role="dsl"]');
     const outHost = root.querySelector('[data-role="output"]');
+    const traceHost = root.querySelector('[data-role="trace"]');
+    const outTabBtns = root.querySelectorAll('[data-role="out-tab"]');
     const statusEl = root.querySelector('[data-role="status"]');
     const runBtn = root.querySelector('[data-role="run"]');
     const copyOutBtn = root.querySelector('[data-role="copy-out"]');
@@ -312,10 +349,151 @@ summary = Scraper()
 
     let editors;
     let lastOutput = '';
+    let lastTrace = null;
+    let activeOutTab = 'json';
+
+    function formatNs(ns) {
+      if (typeof ns !== 'number' || ns < 0) return '0 µs';
+      if (ns >= 1_000_000) return `${(ns / 1_000_000).toFixed(2)} ms`;
+      return `${(ns / 1_000).toFixed(1)} µs`;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function renderTraceNode(node, depth = 0) {
+      const hasChildren = Array.isArray(node.children) && node.children.length > 0;
+      const locText =
+        node.loc && typeof node.loc.line === 'number'
+          ? `${node.loc.line}:${node.loc.column ?? 1}`
+          : '';
+      const nodeBadge =
+        node.node && node.node.valid
+          ? `<${node.node.tag}${node.node.id ? `#${node.node.id}` : ''}${
+              node.node.classes ? `.${String(node.node.classes).trim().split(/\s+/).join('.')}` : ''
+            }>`
+          : '';
+
+      const diffParts = [];
+      if (node.values_diff) {
+        const vd = node.values_diff;
+        if (Array.isArray(vd.added) && vd.added.length) {
+          diffParts.push(`+vals(${vd.added.map((v) => JSON.stringify(v)).join(', ')})`);
+        }
+        if (Array.isArray(vd.modified) && vd.modified.length) {
+          diffParts.push(
+            `~vals(${vd.modified.map((m) => `${JSON.stringify(m.old)}→${JSON.stringify(m.new)}`).join(', ')})`
+          );
+        }
+        if (Array.isArray(vd.removed) && vd.removed.length) {
+          diffParts.push(`-vals(${vd.removed.length})`);
+        }
+      }
+      if (Array.isArray(node.dict_diff) && node.dict_diff.length) {
+        diffParts.push(
+          `dict(${node.dict_diff.map((d) => `${d.op}:${d.path}`).join(', ')})`
+        );
+      }
+      if (node.slots_diff) {
+        const sd = node.slots_diff;
+        const slotItems = [
+          ...(sd.added || []).map((k) => `+${k}`),
+          ...(sd.changed || []).map((k) => `~${k}`),
+          ...(sd.removed || []).map((k) => `-${k}`),
+        ];
+        if (slotItems.length) diffParts.push(`slots(${slotItems.join(', ')})`);
+      }
+
+      const statusBadges = [
+        node.error ? `<span class="xsel-pg__trace-err">${escapeHtml(node.error)}</span>` : '',
+        node.skipped ? '<span class="xsel-pg__trace-skip">SKIPPED</span>' : '',
+        node.aborted ? '<span class="xsel-pg__trace-err">ABORTED</span>' : '',
+      ]
+        .filter(Boolean)
+        .join('');
+
+      const header = `
+        <div class="xsel-pg__trace-row">
+          <span class="xsel-pg__trace-kind">${escapeHtml(node.kind || 'Step')}</span>
+          <code class="xsel-pg__trace-name">${escapeHtml(node.name || '')}</code>
+          ${locText ? `<span class="xsel-pg__trace-loc">@${escapeHtml(locText)}</span>` : ''}
+          ${nodeBadge ? `<span class="xsel-pg__trace-node">${escapeHtml(nodeBadge)}</span>` : ''}
+          <span class="xsel-pg__trace-dur">${formatNs(node.duration_ns)}</span>
+          ${statusBadges}
+        </div>
+        ${
+          diffParts.length
+            ? `<div class="xsel-pg__trace-diff">${escapeHtml(diffParts.join(' · '))}</div>`
+            : ''
+        }
+      `;
+
+      if (hasChildren) {
+        const openAttr = depth < 2 ? ' open' : '';
+        return `<details class="xsel-pg__trace-branch"${openAttr}>
+          <summary>${header}</summary>
+          <div class="xsel-pg__trace-children">
+            ${node.children.map((c) => renderTraceNode(c, depth + 1)).join('')}
+          </div>
+        </details>`;
+      }
+      return `<div class="xsel-pg__trace-leaf">${header}</div>`;
+    }
+
+    function renderTrace(trace) {
+      if (!traceHost) return;
+      if (!trace || !trace.root) {
+        traceHost.innerHTML =
+          '<p class="xsel-pg__trace-empty">Enable <code>Step Trace</code> and run to inspect per-step execution.</p>';
+        return;
+      }
+      const summary = [
+        typeof trace.total_steps === 'number' ? `${trace.total_steps} steps` : null,
+        typeof trace.total_extractors === 'number'
+          ? `${trace.total_extractors} extractors`
+          : null,
+        typeof trace.total_errors === 'number' && trace.total_errors > 0
+          ? `${trace.total_errors} errors`
+          : null,
+        typeof trace.total_duration_ns === 'number'
+          ? formatNs(trace.total_duration_ns)
+          : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      traceHost.innerHTML = `
+        <div class="xsel-pg__trace-summary">${escapeHtml(summary)}</div>
+        <div class="xsel-pg__trace-tree">${renderTraceNode(trace.root, 0)}</div>
+      `;
+    }
+
+    function setOutputTab(tab) {
+      activeOutTab = tab === 'trace' ? 'trace' : 'json';
+      outTabBtns.forEach((btn) => {
+        btn.setAttribute(
+          'aria-selected',
+          btn.dataset.tab === activeOutTab ? 'true' : 'false'
+        );
+      });
+      if (outHost) outHost.hidden = activeOutTab !== 'json';
+      if (traceHost) traceHost.hidden = activeOutTab !== 'trace';
+      if (copyOutBtn) {
+        copyOutBtn.textContent = activeOutTab === 'trace' ? 'Copy Trace' : 'Copy JSON';
+      }
+    }
 
     function syncScraperUi(dslText = editors ? editors.getDsl() : '') {
       if (!scraperCtl || !scraperSelect || !scraperCount) return;
       const { isSelectorMode, scraperName } = parseCliFlags(cmdEl.value);
+      const hasStepTrace = hasStepTraceFlag(cmdEl.value);
+      if (stepTraceEl && stepTraceEl.checked !== hasStepTrace) {
+        stepTraceEl.checked = hasStepTrace;
+      }
       const scrapers = extractScrapers(dslText);
 
       if (isSelectorMode || scrapers.length === 0) {
@@ -368,23 +546,32 @@ summary = Scraper()
         if (compactEl.checked && !/(?:^|\s)(-c|--compact)(?:\s|$)/.test(cmd)) {
           cmd = `${cmd} -c`;
         }
+        if (stepTraceEl && stepTraceEl.checked && !/(?:^|\s)--step-trace(?:\s|$)/.test(cmd)) {
+          cmd = setStepTraceFlag(cmd, true);
+        }
         const raw = mod.run_cli(cmd, editors.getHtml(), editors.getDsl());
         const res = JSON.parse(raw);
 
         if (res.ok) {
           lastOutput = res.stdout;
+          lastTrace = res.trace || null;
           editors.setOutput(res.stdout, false);
+          renderTrace(lastTrace);
           statusEl.textContent = `WASM: ${res.elapsedMs.toFixed(2)} ms`;
           statusEl.dataset.state = 'ok';
         } else {
           lastOutput = res.stderr || 'Unknown error';
+          lastTrace = null;
           editors.setOutput(lastOutput, true);
+          renderTrace(null);
           statusEl.textContent = `Error (${res.elapsedMs.toFixed(2)} ms)`;
           statusEl.dataset.state = 'err';
         }
       } catch (err) {
         lastOutput = String(err);
+        lastTrace = null;
         editors.setOutput(lastOutput, true);
+        renderTrace(null);
         statusEl.textContent = 'WASM load failed';
         statusEl.dataset.state = 'err';
       } finally {
@@ -413,6 +600,26 @@ summary = Scraper()
     });
 
     compactEl.addEventListener('change', execute);
+    if (stepTraceEl) {
+      stepTraceEl.addEventListener('change', () => {
+        cmdEl.value = setStepTraceFlag(cmdEl.value, stepTraceEl.checked);
+        if (stepTraceEl.checked) {
+          setOutputTab('trace');
+        }
+        execute();
+      });
+    }
+    outTabBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetTab = btn.dataset.tab || 'json';
+        setOutputTab(targetTab);
+        if (targetTab === 'trace' && !lastTrace) {
+          if (stepTraceEl) stepTraceEl.checked = true;
+          cmdEl.value = setStepTraceFlag(cmdEl.value, true);
+          execute();
+        }
+      });
+    });
     runBtn.addEventListener('click', execute);
     cmdEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -422,12 +629,18 @@ summary = Scraper()
     });
 
     copyOutBtn.addEventListener('click', async () => {
-      if (!lastOutput) return;
+      const textToCopy =
+        activeOutTab === 'trace'
+          ? lastTrace
+            ? JSON.stringify(lastTrace, null, 2)
+            : ''
+          : lastOutput;
+      if (!textToCopy) return;
       try {
-        await navigator.clipboard.writeText(lastOutput);
+        await navigator.clipboard.writeText(textToCopy);
         copyOutBtn.textContent = 'Copied!';
         setTimeout(() => {
-          copyOutBtn.textContent = 'Copy JSON';
+          copyOutBtn.textContent = activeOutTab === 'trace' ? 'Copy Trace' : 'Copy JSON';
         }, 1500);
       } catch {
         // Ignore clipboard errors in restricted contexts
@@ -634,9 +847,11 @@ summary = Scraper()
       border-top: 1px solid var(--sl-color-gray-5);
     }
 
-    .xsel-pg--full .xsel-pg__pane--out .xsel-pg__cm {
+    .xsel-pg--full .xsel-pg__pane--out .xsel-pg__cm,
+    .xsel-pg--full .xsel-pg__pane--out .xsel-pg__trace {
       height: 300px;
       min-height: 260px;
+      max-height: 300px;
     }
   }
 
@@ -673,6 +888,7 @@ summary = Scraper()
     justify-content: space-between;
     gap: 0.5rem;
     flex-wrap: wrap;
+    min-height: 2.35rem;
     padding: 0.42rem 0.85rem;
     font-size: 0.76rem;
     font-weight: 600;
@@ -762,26 +978,153 @@ summary = Scraper()
     color: var(--sl-accent-high);
   }
 
-  .xsel-pg__cm {
+  .xsel-pg__cm,
+  .xsel-pg__trace {
     flex: 1;
     height: 340px;
     min-height: 300px;
-    overflow: hidden;
+    max-height: 340px;
     background: var(--sl-color-bg);
   }
 
-  .xsel-pg--full .xsel-pg__cm {
-    height: 480px;
-    min-height: 440px;
+  .xsel-pg__cm {
+    overflow: hidden;
   }
 
-  .xsel-pg--compact .xsel-pg__cm {
+  .xsel-pg--full .xsel-pg__cm,
+  .xsel-pg--full .xsel-pg__trace {
+    height: 480px;
+    min-height: 440px;
+    max-height: 480px;
+  }
+
+  .xsel-pg--compact .xsel-pg__cm,
+  .xsel-pg--compact .xsel-pg__trace {
     height: 230px;
     min-height: 210px;
+    max-height: 230px;
   }
 
   .xsel-pg__cm[data-error='true'] :global(.cm-content) {
     color: var(--sl-color-red-high, #ef4444);
+  }
+
+  .xsel-pg__out-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .xsel-pg__out-tab {
+    border: 1px solid transparent;
+    border-radius: 0.35rem;
+    padding: 0.16rem 0.5rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--sl-color-gray-3);
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .xsel-pg__out-tab[aria-selected='true'] {
+    color: var(--sl-color-white);
+    background: var(--sl-color-gray-6);
+    border-color: var(--sl-color-gray-4);
+  }
+
+  .xsel-pg__cm[hidden],
+  .xsel-pg__trace[hidden] {
+    display: none;
+  }
+
+  .xsel-pg__trace {
+    overflow: auto;
+    padding: 0.65rem 0.75rem;
+    font-family: var(--sl-font-mono);
+    font-size: 0.76rem;
+    line-height: 1.45;
+  }
+
+  .xsel-pg__trace-empty {
+    margin: 0;
+    color: var(--sl-color-gray-3);
+  }
+
+  .xsel-pg__trace-summary {
+    margin-bottom: 0.55rem;
+    padding-bottom: 0.35rem;
+    border-bottom: 1px solid var(--sl-color-gray-5);
+    color: var(--sl-color-gray-2);
+    font-weight: 600;
+  }
+
+  .xsel-pg__trace-branch > summary {
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .xsel-pg__trace-children {
+    margin-left: 0.85rem;
+    padding-left: 0.55rem;
+    border-left: 1px dashed var(--sl-color-gray-5);
+  }
+
+  .xsel-pg__trace-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem;
+    padding: 0.12rem 0;
+  }
+
+  .xsel-pg__trace-kind {
+    font-size: 0.68rem;
+    padding: 0.02rem 0.3rem;
+    border-radius: 0.25rem;
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-gray-2);
+  }
+
+  .xsel-pg__trace-name {
+    font-weight: 600;
+    color: var(--sl-accent-high);
+  }
+
+  .xsel-pg__trace-loc,
+  .xsel-pg__trace-dur {
+    font-size: 0.7rem;
+    color: var(--sl-color-gray-3);
+  }
+
+  .xsel-pg__trace-node {
+    font-size: 0.7rem;
+    color: var(--sl-color-text-accent, var(--sl-accent-high));
+  }
+
+  .xsel-pg__trace-diff {
+    margin-left: 1rem;
+    margin-bottom: 0.18rem;
+    font-size: 0.71rem;
+    color: var(--sl-color-gray-2);
+    word-break: break-word;
+  }
+
+  .xsel-pg__trace-err {
+    font-size: 0.68rem;
+    padding: 0.02rem 0.3rem;
+    border-radius: 0.25rem;
+    background: rgba(239, 68, 68, 0.18);
+    color: var(--sl-color-red-high, #ef4444);
+  }
+
+  .xsel-pg__trace-skip {
+    font-size: 0.68rem;
+    padding: 0.02rem 0.3rem;
+    border-radius: 0.25rem;
+    background: rgba(245, 158, 11, 0.18);
+    color: var(--sl-color-orange-high, #f59e0b);
   }
 
   @media (max-width: 48rem) {

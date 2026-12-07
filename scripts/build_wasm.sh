@@ -18,7 +18,8 @@ fi
 emcmake cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
   -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_TESTING=OFF \
-  -DXSEL_BUILD_WASM=ON
+  -DXSEL_BUILD_WASM=ON \
+  -DXSEL_ENABLE_DEBUG_TRACE=ON
 
 cmake --build "${BUILD_DIR}" --target xsel2_wasm -j
 

@@ -190,6 +190,12 @@ export function parseCliFlags(cmd: string): CliFlagInfo {
       isSelectorMode = true;
       continue;
     }
+    if (tok === '-e' || tok === '--eval' || tok.startsWith('--eval=')) {
+      if ((tok === '-e' || tok === '--eval') && i + 1 < tokens.length) {
+        i++;
+      }
+      continue;
+    }
     if (tok === '-n' || tok === '--name') {
       if (i + 1 < tokens.length) {
         scraperName = tokens[i + 1].value;
@@ -207,6 +213,31 @@ export function parseCliFlags(cmd: string): CliFlagInfo {
   }
 
   return { isSelectorMode, scraperName };
+}
+
+/**
+ * Returns true when `--step-trace` is present as a CLI flag.
+ */
+export function hasStepTraceFlag(cmd: string): boolean {
+  return tokenizeCli(cmd).some((t) => t.value === '--step-trace');
+}
+
+/**
+ * Adds or removes `--step-trace` from a CLI command string.
+ */
+export function setStepTraceFlag(cmd: string, enabled: boolean): string {
+  const tokens = tokenizeCli(cmd);
+  const existing = tokens.find((t) => t.value === '--step-trace');
+  if (enabled) {
+    if (existing) return cmd;
+    const trimmed = cmd.trimEnd();
+    return trimmed ? `${trimmed} --step-trace` : '--step-trace';
+  }
+  if (!existing) return cmd;
+  const before = cmd.slice(0, existing.start).replace(/[ \t]+$/, '');
+  const after = cmd.slice(existing.end).replace(/^[ \t]+/, '');
+  if (before && after) return `${before} ${after}`;
+  return before || after;
 }
 
 /**
