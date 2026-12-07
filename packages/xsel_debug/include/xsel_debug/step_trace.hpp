@@ -187,7 +187,11 @@ struct StateSnapshot {
   absl::flat_hash_map<std::string, std::vector<std::string>> slots;
 };
 
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+class StepDebugSession : public scraper::StepDebugObserver {
+#else
 class StepDebugSession {
+#endif
 public:
   StepDebugSession() = default;
 
@@ -228,6 +232,16 @@ public:
                        const NodeSummary &node_sum = {});
   void pop_node(TraceNode *expected, uint64_t duration_ns);
   void record_event(TraceNode event);
+
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+  void *on_extractor_enter(std::string_view name, size_t match_count) override;
+  void on_extractor_exit(void *token, uint64_t duration_ns) override;
+  void *on_node_enter(size_t index, Node node) override;
+  void on_node_exit(void *token, uint64_t duration_ns, bool skipped,
+                    bool aborted) override;
+  void *on_finalize_enter() override;
+  void on_finalize_exit(void *token, uint64_t duration_ns) override;
+#endif
 
   [[nodiscard]] bool should_break(std::string_view step_name,
                                   const StepSourceLoc &loc,

@@ -17,6 +17,21 @@ enum class ErrorPolicy {
   CollectErrors   ///< Append formatted error to errors vector, clear values, continue
 };
 
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+#include <cstdint>
+struct StepDebugObserver {
+  virtual ~StepDebugObserver() = default;
+  virtual void *on_extractor_enter(std::string_view name,
+                                   size_t match_count) = 0;
+  virtual void on_extractor_exit(void *token, uint64_t duration_ns) = 0;
+  virtual void *on_node_enter(size_t index, Node node) = 0;
+  virtual void on_node_exit(void *token, uint64_t duration_ns, bool skipped,
+                            bool aborted) = 0;
+  virtual void *on_finalize_enter() = 0;
+  virtual void on_finalize_exit(void *token, uint64_t duration_ns) = 0;
+};
+#endif
+
 struct ExtractionOptions {
   ErrorPolicy error_policy = ErrorPolicy::LogAndContinue;
   std::vector<std::string> *errors = nullptr;
@@ -31,6 +46,7 @@ struct ExtractionOptions {
   std::shared_ptr<js::JsSession> *js_session = nullptr;
 #ifdef XSEL_ENABLE_DEBUG_TRACE
   void *step_debug = nullptr;
+  StepDebugObserver *step_observer = nullptr;
 #endif
 
   [[nodiscard]] ExecutionContext make_context() const noexcept {

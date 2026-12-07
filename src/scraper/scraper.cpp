@@ -1,5 +1,8 @@
 #include "scraper/scraper.hpp"
 #include "scraper/merge.hpp"
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+#include <chrono>
+#endif
 #include <iostream>
 #include <stdexcept>
 
@@ -144,6 +147,15 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
   preprocess_key_value(data);
 
   if (!finalize_steps_.empty()) {
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+    using TraceClock = std::chrono::steady_clock;
+    void *fin_tok = nullptr;
+    TraceClock::time_point fin_t0;
+    if (local_opts.step_observer != nullptr) {
+      fin_tok = local_opts.step_observer->on_finalize_enter();
+      fin_t0 = TraceClock::now();
+    }
+#endif
     Node root_node = selection.front().value_or(Node(nullptr));
     ExecutionContext ctx = local_opts.make_context();
     std::vector<std::string> empty_vals;
@@ -163,6 +175,15 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
       }
     }
     preprocess_key_value(data);
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+    if (local_opts.step_observer != nullptr) {
+      const auto fin_dur = static_cast<uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              TraceClock::now() - fin_t0)
+              .count());
+      local_opts.step_observer->on_finalize_exit(fin_tok, fin_dur);
+    }
+#endif
   }
 
   std::shared_ptr<js::JsSession> active_session =

@@ -365,10 +365,29 @@ summary = Scraper()
         .replace(/>/g, '&gt;');
     }
 
+    const KIND_META = {
+      ScraperRun: { label: 'run', cls: 'run' },
+      ExtractorPass: { label: 'extractor', cls: 'extractor' },
+      FinalizePass: { label: 'finalize', cls: 'finalize' },
+      NodeMatch: { label: 'match', cls: 'match' },
+      StepExec: { label: 'step', cls: 'step' },
+      Branch: { label: 'branch', cls: 'branch' },
+      Guard: { label: 'guard', cls: 'guard' },
+      Assertion: { label: 'assert', cls: 'guard' },
+      Breakpoint: { label: 'bp', cls: 'err' },
+      DebugPrint: { label: 'debug', cls: 'debug' },
+    };
+
     function renderTraceNode(node, depth = 0) {
       const hasChildren = Array.isArray(node.children) && node.children.length > 0;
+      const kindInfo = KIND_META[node.kind] || {
+        label: String(node.kind || 'step').toLowerCase(),
+        cls: 'step',
+      };
+      const showName =
+        node.name && !(node.kind === 'ScraperRun' && node.name === 'ScraperRun');
       const locText =
-        node.loc && typeof node.loc.line === 'number'
+        node.loc && typeof node.loc.line === 'number' && node.loc.line > 0
           ? `${node.loc.line}:${node.loc.column ?? 1}`
           : '';
       const nodeBadge =
@@ -378,34 +397,44 @@ summary = Scraper()
             }>`
           : '';
 
-      const diffParts = [];
-      if (node.values_diff) {
-        const vd = node.values_diff;
-        if (Array.isArray(vd.added) && vd.added.length) {
-          diffParts.push(`+vals(${vd.added.map((v) => JSON.stringify(v)).join(', ')})`);
+      const diffItems = [];
+      if (!hasChildren) {
+        if (node.values_diff) {
+          const vd = node.values_diff;
+          if (Array.isArray(vd.added) && vd.added.length) {
+            diffItems.push(
+              `<span class="xsel-pg__trace-diff-item xsel-pg__trace-diff-item--add">+vals(${escapeHtml(vd.added.map((v) => JSON.stringify(v)).join(', '))})</span>`
+            );
+          }
+          if (Array.isArray(vd.modified) && vd.modified.length) {
+            diffItems.push(
+              `<span class="xsel-pg__trace-diff-item xsel-pg__trace-diff-item--mod">~vals(${escapeHtml(vd.modified.map((m) => `${JSON.stringify(m.old)}→${JSON.stringify(m.new)}`).join(', '))})</span>`
+            );
+          }
+          if (Array.isArray(vd.removed) && vd.removed.length) {
+            diffItems.push(
+              `<span class="xsel-pg__trace-diff-item xsel-pg__trace-diff-item--rem">-vals(${vd.removed.length})</span>`
+            );
+          }
         }
-        if (Array.isArray(vd.modified) && vd.modified.length) {
-          diffParts.push(
-            `~vals(${vd.modified.map((m) => `${JSON.stringify(m.old)}→${JSON.stringify(m.new)}`).join(', ')})`
+        if (Array.isArray(node.dict_diff) && node.dict_diff.length) {
+          diffItems.push(
+            `<span class="xsel-pg__trace-diff-item xsel-pg__trace-diff-item--dict">dict(${escapeHtml(node.dict_diff.map((d) => `${d.op}:${d.path}`).join(', '))})</span>`
           );
         }
-        if (Array.isArray(vd.removed) && vd.removed.length) {
-          diffParts.push(`-vals(${vd.removed.length})`);
+        if (node.slots_diff) {
+          const sd = node.slots_diff;
+          const slotItems = [
+            ...(sd.added || []).map((k) => `+${k}`),
+            ...(sd.changed || []).map((k) => `~${k}`),
+            ...(sd.removed || []).map((k) => `-${k}`),
+          ];
+          if (slotItems.length) {
+            diffItems.push(
+              `<span class="xsel-pg__trace-diff-item xsel-pg__trace-diff-item--slots">slots(${escapeHtml(slotItems.join(', '))})</span>`
+            );
+          }
         }
-      }
-      if (Array.isArray(node.dict_diff) && node.dict_diff.length) {
-        diffParts.push(
-          `dict(${node.dict_diff.map((d) => `${d.op}:${d.path}`).join(', ')})`
-        );
-      }
-      if (node.slots_diff) {
-        const sd = node.slots_diff;
-        const slotItems = [
-          ...(sd.added || []).map((k) => `+${k}`),
-          ...(sd.changed || []).map((k) => `~${k}`),
-          ...(sd.removed || []).map((k) => `-${k}`),
-        ];
-        if (slotItems.length) diffParts.push(`slots(${slotItems.join(', ')})`);
       }
 
       const statusBadges = [
@@ -416,18 +445,23 @@ summary = Scraper()
         .filter(Boolean)
         .join('');
 
+      const caret = hasChildren
+        ? '<span class="xsel-pg__trace-caret" aria-hidden="true"></span>'
+        : '<span class="xsel-pg__trace-caret xsel-pg__trace-caret--leaf" aria-hidden="true"></span>';
+
       const header = `
         <div class="xsel-pg__trace-row">
-          <span class="xsel-pg__trace-kind">${escapeHtml(node.kind || 'Step')}</span>
-          <code class="xsel-pg__trace-name">${escapeHtml(node.name || '')}</code>
+          ${caret}
+          <span class="xsel-pg__trace-kind xsel-pg__trace-kind--${escapeHtml(kindInfo.cls)}">${escapeHtml(kindInfo.label)}</span>
+          ${showName ? `<code class="xsel-pg__trace-name">${escapeHtml(node.name)}</code>` : ''}
           ${locText ? `<span class="xsel-pg__trace-loc">@${escapeHtml(locText)}</span>` : ''}
           ${nodeBadge ? `<span class="xsel-pg__trace-node">${escapeHtml(nodeBadge)}</span>` : ''}
           <span class="xsel-pg__trace-dur">${formatNs(node.duration_ns)}</span>
           ${statusBadges}
         </div>
         ${
-          diffParts.length
-            ? `<div class="xsel-pg__trace-diff">${escapeHtml(diffParts.join(' · '))}</div>`
+          diffItems.length
+            ? `<div class="xsel-pg__trace-diff">${diffItems.join('')}</div>`
             : ''
         }
       `;
@@ -467,10 +501,25 @@ summary = Scraper()
         .join(' · ');
 
       traceHost.innerHTML = `
-        <div class="xsel-pg__trace-summary">${escapeHtml(summary)}</div>
+        <div class="xsel-pg__trace-summary">
+          <span>${escapeHtml(summary)}</span>
+          <div class="xsel-pg__trace-actions">
+            <button type="button" class="xsel-pg__trace-btn" data-trace-action="expand">Expand all</button>
+            <button type="button" class="xsel-pg__trace-btn" data-trace-action="collapse">Collapse all</button>
+          </div>
+        </div>
         <div class="xsel-pg__trace-tree">${renderTraceNode(trace.root, 0)}</div>
       `;
     }
+
+    traceHost?.addEventListener('click', (e) => {
+      const btn = e.target instanceof Element ? e.target.closest('[data-trace-action]') : null;
+      if (!btn || !traceHost) return;
+      const expand = btn.getAttribute('data-trace-action') === 'expand';
+      traceHost.querySelectorAll('details.xsel-pg__trace-branch').forEach((el) => {
+        el.open = expand;
+      });
+    });
 
     function setOutputTab(tab) {
       activeOutTab = tab === 'trace' ? 'trace' : 'json';
@@ -1047,80 +1096,204 @@ summary = Scraper()
     line-height: 1.45;
   }
 
-  .xsel-pg__trace-empty {
+  .xsel-pg__trace :global(.xsel-pg__trace-empty) {
     margin: 0;
     color: var(--sl-color-gray-3);
   }
 
-  .xsel-pg__trace-summary {
+  .xsel-pg__trace :global(.xsel-pg__trace-summary) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
     margin-bottom: 0.55rem;
-    padding-bottom: 0.35rem;
+    padding-bottom: 0.4rem;
     border-bottom: 1px solid var(--sl-color-gray-5);
     color: var(--sl-color-gray-2);
     font-weight: 600;
   }
 
-  .xsel-pg__trace-branch > summary {
+  .xsel-pg__trace :global(.xsel-pg__trace-actions) {
+    display: inline-flex;
+    gap: 0.35rem;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-btn) {
+    font-family: inherit;
+    font-size: 0.68rem;
+    font-weight: 500;
+    padding: 0.12rem 0.42rem;
+    border-radius: 0.25rem;
+    border: 1px solid var(--sl-color-gray-5);
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-gray-2);
+    cursor: pointer;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-btn:hover) {
+    border-color: var(--sl-color-gray-4);
+    color: var(--sl-color-white);
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-branch > summary) {
     cursor: pointer;
     list-style: none;
   }
 
-  .xsel-pg__trace-children {
-    margin-left: 0.85rem;
-    padding-left: 0.55rem;
+  .xsel-pg__trace :global(.xsel-pg__trace-branch > summary::-webkit-details-marker) {
+    display: none;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-caret) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 0.75rem;
+    flex-shrink: 0;
+    color: var(--sl-color-gray-3);
+    transition: transform 0.12s ease;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-caret::before) {
+    content: '▸';
+    font-size: 0.72rem;
+    line-height: 1;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-branch[open] > summary .xsel-pg__trace-caret) {
+    transform: rotate(90deg);
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-caret--leaf::before) {
+    content: '·';
+    opacity: 0.45;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-children) {
+    margin-left: 0.42rem;
+    padding-left: 0.65rem;
     border-left: 1px dashed var(--sl-color-gray-5);
   }
 
-  .xsel-pg__trace-row {
+  .xsel-pg__trace :global(.xsel-pg__trace-row) {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 0.35rem;
-    padding: 0.12rem 0;
+    padding: 0.14rem 0;
   }
 
-  .xsel-pg__trace-kind {
-    font-size: 0.68rem;
-    padding: 0.02rem 0.3rem;
+  .xsel-pg__trace :global(.xsel-pg__trace-kind) {
+    font-size: 0.66rem;
+    font-weight: 600;
+    padding: 0.02rem 0.34rem;
     border-radius: 0.25rem;
     background: var(--sl-color-gray-6);
     color: var(--sl-color-gray-2);
   }
 
-  .xsel-pg__trace-name {
-    font-weight: 600;
-    color: var(--sl-accent-high);
+  .xsel-pg__trace :global(.xsel-pg__trace-kind--run) {
+    background: rgba(99, 102, 241, 0.2);
+    color: #a5b4fc;
   }
 
-  .xsel-pg__trace-loc,
-  .xsel-pg__trace-dur {
-    font-size: 0.7rem;
+  .xsel-pg__trace :global(.xsel-pg__trace-kind--extractor),
+  .xsel-pg__trace :global(.xsel-pg__trace-kind--finalize) {
+    background: rgba(56, 189, 248, 0.18);
+    color: #7dd3fc;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-kind--match) {
+    background: rgba(168, 85, 247, 0.18);
+    color: #d8b4fe;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-kind--branch) {
+    background: rgba(245, 158, 11, 0.18);
+    color: #fcd34d;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-kind--guard) {
+    background: rgba(236, 72, 153, 0.18);
+    color: #f9a8d4;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-name) {
+    font-weight: 600;
+    color: var(--sl-accent-high);
+    background: transparent;
+    padding: 0;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-loc),
+  .xsel-pg__trace :global(.xsel-pg__trace-dur) {
+    font-size: 0.69rem;
     color: var(--sl-color-gray-3);
   }
 
-  .xsel-pg__trace-node {
-    font-size: 0.7rem;
-    color: var(--sl-color-text-accent, var(--sl-accent-high));
+  .xsel-pg__trace :global(.xsel-pg__trace-dur) {
+    margin-left: auto;
   }
 
-  .xsel-pg__trace-diff {
-    margin-left: 1rem;
-    margin-bottom: 0.18rem;
-    font-size: 0.71rem;
-    color: var(--sl-color-gray-2);
+  .xsel-pg__trace :global(.xsel-pg__trace-node) {
+    font-size: 0.69rem;
+    color: var(--sl-color-text-accent, var(--sl-accent-high));
+    opacity: 0.85;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-diff) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-left: 1.15rem;
+    margin-bottom: 0.2rem;
+    font-size: 0.69rem;
     word-break: break-word;
   }
 
-  .xsel-pg__trace-err {
-    font-size: 0.68rem;
+  .xsel-pg__trace :global(.xsel-pg__trace-diff-item) {
+    padding: 0.02rem 0.32rem;
+    border-radius: 0.22rem;
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-gray-2);
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-diff-item--add) {
+    background: rgba(34, 197, 94, 0.14);
+    color: #86efac;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-diff-item--mod) {
+    background: rgba(59, 130, 246, 0.14);
+    color: #93c5fd;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-diff-item--rem) {
+    background: rgba(239, 68, 68, 0.14);
+    color: #fca5a5;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-diff-item--dict) {
+    background: rgba(168, 85, 247, 0.14);
+    color: #d8b4fe;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-diff-item--slots) {
+    background: rgba(245, 158, 11, 0.14);
+    color: #fcd34d;
+  }
+
+  .xsel-pg__trace :global(.xsel-pg__trace-err) {
+    font-size: 0.66rem;
     padding: 0.02rem 0.3rem;
     border-radius: 0.25rem;
     background: rgba(239, 68, 68, 0.18);
     color: var(--sl-color-red-high, #ef4444);
   }
 
-  .xsel-pg__trace-skip {
-    font-size: 0.68rem;
+  .xsel-pg__trace :global(.xsel-pg__trace-skip) {
+    font-size: 0.66rem;
     padding: 0.02rem 0.3rem;
     border-radius: 0.25rem;
     background: rgba(245, 158, 11, 0.18);

@@ -125,6 +125,7 @@ p = Scraper()
 
   const auto &rep = session.report();
   REQUIRE(rep.total_steps > 0);
+  REQUIRE(rep.total_extractors == 1);
   REQUIRE(rep.total_skips == 1);
   REQUIRE(rep.total_errors == 0);
   REQUIRE_FALSE(sink->entered.empty());

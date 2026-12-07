@@ -1,5 +1,8 @@
 #include "scraper/extractor.hpp"
 #include "scraper/merge.hpp"
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+#include <chrono>
+#endif
 #include <exception>
 #include <utility>
 
@@ -78,15 +81,45 @@ void Extractor::extract(QueryResult &selection, jsoncons::json &dest,
       if (opts.metrics != nullptr) {
         ++opts.metrics->selector_misses;
       }
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+      if (opts.step_observer != nullptr) {
+        void *ext_tok = opts.step_observer->on_extractor_enter(name_, 0);
+        opts.step_observer->on_extractor_exit(ext_tok, 0);
+      }
+#endif
       return;
     }
     sel_ptr = &found;
   }
 
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+  using TraceClock = std::chrono::steady_clock;
+  void *ext_tok = nullptr;
+  TraceClock::time_point ext_t0;
+  if (opts.step_observer != nullptr) {
+    ext_tok = opts.step_observer->on_extractor_enter(name_, sel_ptr->size());
+    ext_t0 = TraceClock::now();
+  }
+#endif
+
   ExecutionContext ctx = opts.make_context();
   std::vector<std::string> values;
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+  const bool multi_match = sel_ptr->size() > 1;
+  size_t match_idx = 0;
+#endif
 
   for (const auto &sel_node : *sel_ptr) {
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+    void *node_tok = nullptr;
+    TraceClock::time_point node_t0;
+    if (opts.step_observer != nullptr && multi_match) {
+      node_tok = opts.step_observer->on_node_enter(match_idx, sel_node);
+      node_t0 = TraceClock::now();
+    }
+    ++match_idx;
+#endif
+
     jsoncons::json item = jsoncons::json::null();
     values.clear();
     ctx.slots.clear();
@@ -114,10 +147,39 @@ void Extractor::extract(QueryResult &selection, jsoncons::json &dest,
     if (!ctx.skip_item) {
       merge_item_at_path(dest, name_segments_, std::move(item));
     }
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+    if (opts.step_observer != nullptr && multi_match) {
+      const auto node_dur = static_cast<uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              TraceClock::now() - node_t0)
+              .count());
+      opts.step_observer->on_node_exit(node_tok, node_dur, ctx.skip_item,
+                                       ctx.abort_scraper);
+    }
+#endif
     if (ctx.abort_scraper) {
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+      if (opts.step_observer != nullptr) {
+        const auto ext_dur = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                TraceClock::now() - ext_t0)
+                .count());
+        opts.step_observer->on_extractor_exit(ext_tok, ext_dur);
+      }
+#endif
       return;
     }
   }
+
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+  if (opts.step_observer != nullptr) {
+    const auto ext_dur = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            TraceClock::now() - ext_t0)
+            .count());
+    opts.step_observer->on_extractor_exit(ext_tok, ext_dur);
+  }
+#endif
 }
 
 } // namespace scraper

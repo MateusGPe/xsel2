@@ -601,6 +601,56 @@ void StepDebugSession::record_event(TraceNode event) {
   }
 }
 
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+void *StepDebugSession::on_extractor_enter(std::string_view name,
+                                           size_t match_count) {
+  if (!trace_active_ || !config_.enabled) {
+    return nullptr;
+  }
+  ++report_.total_extractors;
+  std::string label = name.empty() ? "<root>" : std::string(name);
+  if (match_count == 0) {
+    label += " (0 matches)";
+  } else if (match_count > 1) {
+    label += " (" + std::to_string(match_count) + " matches)";
+  }
+  return push_node(TraceNode::Kind::ExtractorPass, std::move(label));
+}
+
+void StepDebugSession::on_extractor_exit(void *token, uint64_t duration_ns) {
+  pop_node(static_cast<TraceNode *>(token), duration_ns);
+}
+
+void *StepDebugSession::on_node_enter(size_t index, Node node) {
+  if (!trace_active_ || !config_.enabled) {
+    return nullptr;
+  }
+  return push_node(TraceNode::Kind::NodeMatch, "#" + std::to_string(index), {},
+                   summarize_node(node));
+}
+
+void StepDebugSession::on_node_exit(void *token, uint64_t duration_ns,
+                                    bool skipped, bool aborted) {
+  auto *tn = static_cast<TraceNode *>(token);
+  if (tn != nullptr) {
+    tn->skipped = skipped;
+    tn->aborted = aborted;
+  }
+  pop_node(tn, duration_ns);
+}
+
+void *StepDebugSession::on_finalize_enter() {
+  if (!trace_active_ || !config_.enabled) {
+    return nullptr;
+  }
+  return push_node(TraceNode::Kind::FinalizePass, "finalize");
+}
+
+void StepDebugSession::on_finalize_exit(void *token, uint64_t duration_ns) {
+  pop_node(static_cast<TraceNode *>(token), duration_ns);
+}
+#endif
+
 bool StepDebugSession::should_break(std::string_view step_name,
                                     const StepSourceLoc &loc,
                                     bool is_explicit_bp) const {
@@ -680,6 +730,9 @@ void StepDebugSession::run(scraper::Scraper &sc, Document &doc,
   scraper::ExtractionOptions opts;
   opts.error_policy = sc.error_policy();
   opts.step_debug = this;
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+  opts.step_observer = this;
+#endif
 
   const auto t0 = Clock::now();
   sc.scrape_document(doc, out, error_prefix, std::cerr, opts);
