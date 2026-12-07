@@ -394,6 +394,10 @@ public:
   void apply(Node node, std::vector<std::string> &values, jsoncons::json &dict,
              ExecutionContext &ctx) override;
 
+  [[nodiscard]] const std::shared_ptr<Extractor> &extractor() const noexcept {
+    return sub_extractor_;
+  }
+
 private:
   std::shared_ptr<Extractor> sub_extractor_;
 };
@@ -414,6 +418,23 @@ public:
 
   void apply(Node node, std::vector<std::string> &values, jsoncons::json &dict,
              ExecutionContext &ctx) override;
+
+  [[nodiscard]] const std::vector<std::shared_ptr<Step>> &
+  steps() const noexcept {
+    return steps_;
+  }
+
+  void set_steps(std::vector<std::shared_ptr<Step>> steps) {
+    steps_ = std::move(steps);
+  }
+
+  [[nodiscard]] bool is_exists() const noexcept {
+    return kind_ == Kind::Exists;
+  }
+  [[nodiscard]] bool is_match() const noexcept {
+    return kind_ == Kind::Match;
+  }
+  [[nodiscard]] bool negate() const noexcept { return negate_; }
 
 private:
   enum class Kind { Exists, Match };

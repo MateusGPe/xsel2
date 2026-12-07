@@ -242,22 +242,65 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
   }
   bool first_in_block = in_block;
   while (true) {
+    int item_line = current_.line;
+    int item_col = current_.column;
+    std::string item_label;
+    const size_t prev_ext_count =
+        observer_ != nullptr ? builder.get_extractors().size() : 0;
+    const size_t prev_step_count =
+        (observer_ != nullptr && prev_ext_count > 0 &&
+         builder.get_extractors().back())
+            ? builder.get_extractors().back()->steps().size()
+            : 0;
+    const size_t prev_fin_count =
+        observer_ != nullptr ? builder.get_finalize_steps().size() : 0;
+
+    auto notify_observer = [&]() {
+      if (observer_ == nullptr) {
+        return;
+      }
+      const auto &exts = builder.get_extractors();
+      for (size_t i = prev_ext_count; i < exts.size(); ++i) {
+        observer_->on_extractor_added(exts[i], item_line, item_col);
+        if (exts[i]) {
+          for (const auto &st : exts[i]->steps()) {
+            observer_->on_step_added(st, item_label, item_line, item_col);
+          }
+        }
+      }
+      if (!exts.empty() && exts.size() == prev_ext_count && exts.back()) {
+        const auto &steps = exts.back()->steps();
+        for (size_t i = prev_step_count; i < steps.size(); ++i) {
+          observer_->on_step_added(steps[i], item_label, item_line, item_col);
+        }
+      }
+      const auto &fin = builder.get_finalize_steps();
+      for (size_t i = prev_fin_count; i < fin.size(); ++i) {
+        observer_->on_step_added(fin[i], item_label, item_line, item_col);
+      }
+    };
+
     if (current_.type == Token::Type::ARROW ||
         current_.type == Token::Type::DOUBLE_ARROW) {
+      item_label = "set";
       advance_token();
       DslValue key = parse_arg(depth + 1);
       builder.Set(as_str(key));
+      notify_observer();
       first_in_block = false;
       continue;
     }
     if (current_.type == Token::Type::DOUBLE_QUESTION) {
+      item_label = "default";
       advance_token();
       DslValue def_val = parse_arg(depth + 1);
       builder.Default(as_str(def_val));
+      notify_observer();
       first_in_block = false;
       continue;
     }
     if (current_.type == Token::Type::IDENTIFIER && current_.value == "as") {
+      item_label = "as";
       advance_token();
       if (current_.type == Token::Type::LPAREN) {
         apply_method(builder, "as", parse_arg_list(depth + 1));
@@ -265,6 +308,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
         DslValue key = parse_arg(depth + 1);
         builder.Set(as_str(key));
       }
+      notify_observer();
       first_in_block = false;
       continue;
     }
@@ -274,6 +318,8 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
         current_.type == Token::Type::PIPE) {
       has_sep = true;
       advance_token();
+      item_line = current_.line;
+      item_col = current_.column;
     } else if (!first_in_block) {
       break;
     } else if (current_.type == Token::Type::RBRACE ||
@@ -310,6 +356,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
     };
 
     if (current_.type == Token::Type::DOLLAR) {
+      item_label = "$";
       advance_token();
       if (in_brace_block) {
         std::string sel;
@@ -324,6 +371,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
         }
         auto steps = parse_brace_steps(depth + 1, "nested select");
         builder.Each(sel, key, std::move(steps));
+        notify_observer();
         continue;
       }
       if (current_.type == Token::Type::LPAREN) {
@@ -332,6 +380,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
         DslValue sel = parse_arg(depth + 1);
         builder.Select(as_str(sel));
       }
+      notify_observer();
       if (current_.type == Token::Type::LBRACE) {
         advance_token();
         const bool prev_block = builder.in_block();
@@ -343,6 +392,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       continue;
     }
     if (current_.type == Token::Type::AT) {
+      item_label = "attr";
       advance_token();
       if (current_.type == Token::Type::LPAREN) {
         apply_method(builder, "attr", parse_arg_list(depth + 1));
@@ -356,9 +406,11 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
           builder.Attr(as_str(attr_name));
         }
       }
+      notify_observer();
       continue;
     }
     if (current_.type == Token::Type::LBRACKET) {
+      item_label = "index";
       advance_token();
       const int idx = as_int(parse_arg(depth + 1));
       expect(Token::Type::RBRACKET, "Expected ']' after index");
@@ -370,6 +422,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
         throw std::runtime_error(
             "Negative index other than -1 is not supported in DSL chain");
       }
+      notify_observer();
       continue;
     }
     if (current_.type != Token::Type::IDENTIFIER) {
@@ -377,6 +430,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
                                std::to_string(current_.line));
     }
     const std::string method = current_.value;
+    item_label = method;
     advance_token();
     DslArgList args;
     if (current_.type == Token::Type::LPAREN) {
@@ -386,6 +440,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
     if (method == "tee" || method == "branch") {
       validate_args_consumed(args, method);
       builder.Tee(parse_brace_steps(depth + 1, "tee/branch"));
+      notify_observer();
       continue;
     }
 
@@ -395,6 +450,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       const std::string key = opt_str(args, 1, "key", "");
       validate_args_consumed(args, method);
       builder.Each(sel, key, parse_brace_steps(depth + 1, "each"));
+      notify_observer();
       continue;
     }
 
@@ -404,6 +460,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       validate_args_consumed(args, method);
       builder.WhenExists(sel, parse_brace_steps(depth + 1, method),
                          method == "unless_exists");
+      notify_observer();
       continue;
     }
 
@@ -419,12 +476,14 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       validate_args_consumed(args, method);
       builder.WhenMatch(pat, parse_brace_steps(depth + 1, "when_match"),
                         negate, flags);
+      notify_observer();
       continue;
     }
 
     if (method == "finalize") {
       validate_args_consumed(args, method);
       builder.Finalize(parse_brace_steps(depth + 1, "finalize"));
+      notify_observer();
       continue;
     }
 
@@ -434,6 +493,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       const std::string key = opt_str(args, 1, "key", "");
       validate_args_consumed(args, method);
       builder.Each(sel, key, parse_brace_steps(depth + 1, "nested select"));
+      notify_observer();
       continue;
     }
 
@@ -448,6 +508,7 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       for (const auto &step : it->second) {
         builder.AddStep(step);
       }
+      notify_observer();
       check_builder_budget(builder);
       continue;
     }
@@ -462,11 +523,13 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
                                  scraper_name + "'");
       }
       builder.Include(it->second);
+      notify_observer();
       check_builder_budget(builder);
       continue;
     }
 
     apply_method(builder, method, args);
+    notify_observer();
     check_builder_budget(builder);
 
     if (method == "select" && current_.type == Token::Type::LBRACE) {

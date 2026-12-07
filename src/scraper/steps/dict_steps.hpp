@@ -149,6 +149,15 @@ public:
   void apply(Node node, std::vector<std::string> &values, jsoncons::json &dict,
              ExecutionContext &ctx) override;
 
+  [[nodiscard]] const std::vector<std::shared_ptr<Step>> &
+  steps() const noexcept {
+    return steps_;
+  }
+
+  void set_steps(std::vector<std::shared_ptr<Step>> steps) {
+    steps_ = std::move(steps);
+  }
+
 private:
   std::vector<std::shared_ptr<Step>> steps_;
 };

@@ -1,0 +1,40 @@
+import _scraperpy_debug as dbg
+
+
+def test_py_debug_session_run_dsl():
+    dsl = """
+    p = Scraper()
+      | $("div.item", "items") {
+          find("h2") | trim | lower -> "title"
+          | inspect_node("item")
+        }
+    """
+    html = '<div class="item"><h2>  Widget  </h2></div>'
+
+    sess = dbg.DebugSession()
+    sess.set_config(enabled=True, capture_values_diff=True, capture_dict_diff=True)
+    out = sess.run_dsl(dsl, html, scraper_name="p")
+
+    assert out["items"]["title"] == "widget"
+    rep = sess.report()
+    assert rep["total_steps"] > 0
+    assert rep["total_errors"] == 0
+    assert "ScraperRun" in sess.pretty_text()
+
+
+def test_py_debug_breakpoint_handler():
+    dsl = 'p = Scraper() | $("p") { text | breakpoint("bp1") | trim -> "v" }'
+    html = "<p>  ok  </p>"
+
+    hits = []
+
+    def on_break(view):
+        hits.append(view["name"])
+        return "continue"
+
+    sess = dbg.DebugSession()
+    sess.set_breakpoint_handler(on_break)
+    out = sess.run_dsl(dsl, html)
+
+    assert out["v"] == "ok"
+    assert hits == ["bp1"]

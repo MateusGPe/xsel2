@@ -9,7 +9,8 @@
             "cacheVariables": {
                 "CMAKE_INSTALL_PREFIX": "${sourceDir}/install",
                 "CMAKE_BUILD_TYPE": "Debug",
-                "BUILD_TESTING": "ON"
+                "BUILD_TESTING": "ON",
+                "XSEL_ENABLE_DEBUG_TRACE": "ON"
             }
         },
         {
@@ -34,6 +35,7 @@
                 "CMAKE_INSTALL_PREFIX": "${sourceDir}/install",
                 "CMAKE_BUILD_TYPE": "Debug",
                 "BUILD_TESTING": "ON",
+                "XSEL_ENABLE_DEBUG_TRACE": "ON",
                 "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer"
             }
         },
@@ -104,6 +106,16 @@
                 "XSEL_USE_LIBPHONENUMBER": "ON",
                 "LXML2_QUERY_HTML5": "ON",
                 "LXML2_QUERY_CSS_RE2": "ON"
+            }
+        },
+        {
+            "name": "debug-trace",
+            "displayName": "Debug Trace (GCC)",
+            "description": "Debug build with packages/xsel_debug enabled",
+            "inherits": "debug",
+            "binaryDir": "${sourceDir}/build-debug-trace",
+            "cacheVariables": {
+                "XSEL_ENABLE_DEBUG_TRACE": "ON"
             }
         }
     ]

@@ -29,6 +29,9 @@ struct ExtractionOptions {
   const std::vector<js::JsMockSpec> *js_mocks = nullptr;
   const std::vector<std::string> *js_spies = nullptr;
   std::shared_ptr<js::JsSession> *js_session = nullptr;
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+  void *step_debug = nullptr;
+#endif
 
   [[nodiscard]] ExecutionContext make_context() const noexcept {
     ExecutionContext ctx;
@@ -40,6 +43,9 @@ struct ExtractionOptions {
     ctx.js_mocks = js_mocks;
     ctx.js_spies = js_spies;
     ctx.js_session = js_session;
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+    ctx.step_debug = step_debug;
+#endif
     return ctx;
   }
 
@@ -52,6 +58,9 @@ struct ExtractionOptions {
     js_mocks = ctx.js_mocks;
     js_spies = ctx.js_spies;
     js_session = ctx.js_session;
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+    step_debug = ctx.step_debug;
+#endif
   }
 };
 
@@ -69,6 +78,16 @@ public:
   [[nodiscard]] const std::vector<std::shared_ptr<Step>> &
   steps() const noexcept {
     return steps_;
+  }
+
+  void set_steps(std::vector<std::shared_ptr<Step>> steps) {
+    steps_ = std::move(steps);
+  }
+
+  [[nodiscard]] const std::string &name() const noexcept { return name_; }
+
+  [[nodiscard]] const SelectorPtr &selector() const noexcept {
+    return selector_;
   }
 
   void extract(QueryResult &selection, jsoncons::json &dest,

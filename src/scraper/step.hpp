@@ -30,6 +30,9 @@ struct ExecutionContext {
   const std::vector<std::string> *js_spies = nullptr;
   std::shared_ptr<js::JsSession> *js_session = nullptr;
   std::shared_ptr<js::JsSession> owned_js_session;
+#ifdef XSEL_ENABLE_DEBUG_TRACE
+  void *step_debug = nullptr;
+#endif
 
   [[nodiscard]] js::JsSession &ensure_js_session(lxq::NativeDocPtr doc) {
     std::shared_ptr<js::JsSession> &slot =

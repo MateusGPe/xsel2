@@ -9,8 +9,21 @@
 
 namespace scraper::dsl {
 
+class DslParseObserver {
+public:
+  virtual ~DslParseObserver() = default;
+  virtual void on_extractor_added(const std::shared_ptr<Extractor> &ext,
+                                  int line, int col) = 0;
+  virtual void on_step_added(const std::shared_ptr<Step> &step,
+                             std::string_view name, int line, int col) = 0;
+};
+
 class DslParser {
 public:
+  void set_observer(DslParseObserver *observer) noexcept {
+    observer_ = observer;
+  }
+
   [[nodiscard]] absl::flat_hash_map<std::string, ScraperBuilder>
   parse(const std::string &dsl_source);
 
@@ -20,6 +33,7 @@ public:
 private:
   Lexer *lexer_{nullptr};
   Token current_;
+  DslParseObserver *observer_{nullptr};
   absl::flat_hash_map<std::string, DslValue> variables_;
   absl::flat_hash_map<std::string, ScraperBuilder> scrapers_;
   absl::flat_hash_map<std::string, std::vector<std::shared_ptr<Step>>> pipes_;

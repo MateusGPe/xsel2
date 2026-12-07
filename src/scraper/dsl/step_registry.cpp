@@ -1150,11 +1150,103 @@ get_method_registry() {
                          opt_bool(args, 2, "deduplicate", true));
        }},
 #endif
+      // Portable no-op fallbacks for xsel_debug steps when XSEL_ENABLE_DEBUG_TRACE=OFF.
+      // When xsel_debug is linked/initialized, it overrides these via register_external_dsl_step().
+      {"trace",
+       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
+         args.max_positional_used = args.positional.size();
+         for (const auto &[k, _] : args.named) {
+           args.named_used.insert(k);
+         }
+       }},
+      {"trace_on",
+       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
+         args.max_positional_used = args.positional.size();
+         for (const auto &[k, _] : args.named) {
+           args.named_used.insert(k);
+         }
+       }},
+      {"trace_off",
+       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
+         args.max_positional_used = args.positional.size();
+         for (const auto &[k, _] : args.named) {
+           args.named_used.insert(k);
+         }
+       }},
+      {"inspect_node",
+       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
+         args.max_positional_used = args.positional.size();
+         for (const auto &[k, _] : args.named) {
+           args.named_used.insert(k);
+         }
+       }},
+      {"dump_slots",
+       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
+         args.max_positional_used = args.positional.size();
+         for (const auto &[k, _] : args.named) {
+           args.named_used.insert(k);
+         }
+       }},
+      {"snapshot",
+       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
+         args.max_positional_used = args.positional.size();
+         for (const auto &[k, _] : args.named) {
+           args.named_used.insert(k);
+         }
+       }},
+      {"diff",
+       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
+         args.max_positional_used = args.positional.size();
+         for (const auto &[k, _] : args.named) {
+           args.named_used.insert(k);
+         }
+       }},
+      {"breakpoint",
+       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
+         args.max_positional_used = args.positional.size();
+         for (const auto &[k, _] : args.named) {
+           args.named_used.insert(k);
+         }
+       }},
+      {"assert_not_empty",
+       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
+         args.max_positional_used = args.positional.size();
+         for (const auto &[k, _] : args.named) {
+           args.named_used.insert(k);
+         }
+       }},
+      {"assert_match",
+       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
+         args.max_positional_used = args.positional.size();
+         for (const auto &[k, _] : args.named) {
+           args.named_used.insert(k);
+         }
+       }},
+      {"assert_key",
+       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
+         args.max_positional_used = args.positional.size();
+         for (const auto &[k, _] : args.named) {
+           args.named_used.insert(k);
+         }
+       }},
   };
   return registry;
 }
 
+absl::flat_hash_map<std::string, DslStepHandler> &get_external_registry() {
+  static absl::flat_hash_map<std::string, DslStepHandler> ext_reg;
+  return ext_reg;
+}
+
 } // namespace
+
+void register_external_dsl_step(std::string_view name, DslStepHandler handler) {
+  if (handler == nullptr) {
+    get_external_registry().erase(name);
+    return;
+  }
+  get_external_registry().insert_or_assign(std::string(name), handler);
+}
 
 void apply_dsl_method(ScraperBuilder &builder, std::string_view name,
                       const DslArgList &args) {
@@ -1162,6 +1254,13 @@ void apply_dsl_method(ScraperBuilder &builder, std::string_view name,
   const auto alias_it = aliases.find(name);
   const std::string_view canonical =
       (alias_it != aliases.end()) ? alias_it->second : name;
+
+  const auto &ext_reg = get_external_registry();
+  if (const auto ext_it = ext_reg.find(canonical); ext_it != ext_reg.end()) {
+    ext_it->second(builder, args, name);
+    validate_args_consumed(args, name);
+    return;
+  }
 
   const auto &reg = get_method_registry();
   const auto it = reg.find(canonical);

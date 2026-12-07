@@ -26,6 +26,7 @@ endif()
 
 # ── Dependencies ─────────────────────────────────────────────────────────────
 option(XSEL_BUILD_WASM "Build xsel2 WebAssembly module" OFF)
+option(XSEL_ENABLE_DEBUG_TRACE "Build packages/xsel_debug sub-pack for DSL/step execution debugging" OFF)
 set(LXML2_QUERY_BACKEND "LIBXML2" CACHE STRING "DOM parser backend for lxml2-query: LIBXML2 or LEXBOR")
 set_property(CACHE LXML2_QUERY_BACKEND PROPERTY STRINGS LIBXML2 LEXBOR)
 string(TOUPPER "${LXML2_QUERY_BACKEND}" LXML2_QUERY_BACKEND)
@@ -527,6 +528,11 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
 
   install(TARGETS _scraperpy LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
   install(TARGETS xsel2 RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
+if(XSEL_ENABLE_DEBUG_TRACE AND NOT EMSCRIPTEN)
+  target_compile_definitions(scraper PUBLIC XSEL_ENABLE_DEBUG_TRACE)
+  add_subdirectory(packages/xsel_debug)
 endif()
 
 # ── Suppress compiler warnings on all third-party targets ────────────────────
