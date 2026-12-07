@@ -352,3 +352,31 @@ if m["selector_misses"] > 0 or m["js_block_prefix_misses"] > 0 or m["parse_js_pa
 ```
 
 Key `s.metrics()` counters to monitor: `selector_misses` / `selector_attempts`, `xpath_misses` / `xpath_errors`, `js_block_prefix_misses`, `js_block_unbalanced`, `js_block_limit_exceeded`, `parse_js_partial`, `parse_js_depth_overflows`, `parse_js_limit_exceeded`, `json_parse_failures`, and `step_errors`.
+
+---
+
+## Step Debugging (`DebugSession`)
+
+When built with `-DXSEL_ENABLE_DEBUG_TRACE=ON`, `scraperpy` exposes `DebugSession` (re-exported from `_scraperpy_debug`) and `HAS_DEBUG_TRACE` (`True` when available, `False` otherwise):
+
+```python
+import scraperpy
+
+if scraperpy.HAS_DEBUG_TRACE:
+    sess = scraperpy.DebugSession()
+    sess.set_config(enabled=True, capture_values_diff=True, capture_dict_diff=True)
+    sess.set_breakpoint_handler(lambda view: "continue")
+
+    data = sess.run_dsl(
+        'p = Scraper() | $("h1") { text | breakpoint("bp1") | trim -> "title" }',
+        "<h1>  Hello  </h1>",
+        scraper_name="p",
+    )
+    report = sess.report()       # JSON-compatible StepTraceReport dict
+    print(sess.pretty_text())    # Human-readable trace tree
+```
+
+- `set_config(enabled=True, capture_values_diff=True, capture_dict_diff=True, capture_slots_diff=True, capture_node_summary=True, capture_timings=True, step_by_step=False, break_on_error=False, max_nodes=16384)`: Configure trace capture and stepping behavior.
+- `set_breakpoint_handler(handler)`: Register `handler(view) -> "continue" | "next" | "step_next" | "into" | "step_into" | "abort" | None`, where `view` contains `name`, `loc`, `node`, `values`, `dict`, and `call_stack`.
+- `run_dsl(dsl, html, scraper_name="")`: Parse, instrument, and run a DSL string against `html` (releases the GIL during execution).
+- `report()` / `pretty_text()`: Return the structured trace dict or formatted tree string.

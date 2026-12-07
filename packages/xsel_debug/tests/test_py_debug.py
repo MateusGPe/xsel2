@@ -38,3 +38,11 @@ def test_py_debug_breakpoint_handler():
 
     assert out["v"] == "ok"
     assert hits == ["bp1"]
+
+
+def test_scraperpy_reexports_debug_session():
+    import scraperpy
+
+    assert scraperpy.HAS_DEBUG_TRACE is True
+    assert scraperpy.DebugSession is dbg.DebugSession
+    assert scraperpy.__version__ == "0.8.1"

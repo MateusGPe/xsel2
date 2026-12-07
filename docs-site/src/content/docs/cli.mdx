@@ -170,3 +170,39 @@ jq -e '.step_errors == 0 and .js_block_prefix_misses == 0 and .parse_js_partial 
 ```
 
 When `--strict-js` is set, the CLI also switches `ErrorPolicy` to `ThrowOnError` so any `js_block` / `parse_js` degradation (prefix miss, unbalanced braces, depth overflow, or scan/token cap hit) exits non-zero. For non-JS selector drift, monitor `selector_misses` vs. `selector_attempts` and `xpath_misses` / `xpath_errors` in `--metrics` / `--metrics-file`.
+
+---
+
+## `xsel2-dbg` (Step Execution Debugger)
+
+When built from source with `-DXSEL_ENABLE_DEBUG_TRACE=ON` (enabled by default in the `debug`, `asan-ubsan`, `lexbor`, `lite`, and `debug-trace` CMake presets; **not** included in pre-built release archives), CMake also builds the `xsel2-dbg` CLI for step-by-step DSL execution tracing and interactive breakpoint debugging.
+
+```text
+xsel2-dbg (-d <file> | -e <dsl>) [-n <scraper>] [--html <file|str|->]
+          [--step-trace] [--step-trace-file <path>] [--step-debug] [--break <target>] [-c]
+```
+
+### Options
+
+| Flag | Description |
+| --- | --- |
+| `-d`, `--dsl <file>` | Path to an `xsel2` DSL (`.dsl`) file |
+| `-e`, `--eval <dsl>` | Inline `xsel2` DSL string |
+| `-n`, `--name <scraper>` | Target scraper name (defaults to first scraper in DSL) |
+| `--html <file\|str\|->` | HTML input file, inline HTML string, or `-` for `stdin` (defaults to `stdin`) |
+| `-c`, `--compact` | Emit single-line compact JSON |
+| `--step-trace` | Print the hierarchical step-execution trace tree to `stderr` |
+| `--step-trace-file <path>` | Write the full JSON `StepTraceReport` to `<path>` |
+| `--step-debug` | Start the interactive CLI stepper (`dbg>`) |
+| `--break <target>` | Break at a 1-based line number, step name, or `breakpoint("label")` (implies `--step-debug`; repeatable) |
+| `-h`, `--help` | Print usage and exit |
+
+### Interactive Stepper Commands (`--step-debug`)
+
+- `n` / `next`: Step to the next step at the same or outer level
+- `s` / `step`: Step into nested blocks (`tee`, `each`, `when_*`)
+- `c` / `continue`: Continue until the next breakpoint or end
+- `p [values|dict|slots|node|loc|all]`: Print current pipeline state (default `all`)
+- `bt` / `backtrace`: Print the active execution call stack
+- `q` / `quit`: Abort execution
+- `h` / `help`: Show command summary

@@ -104,11 +104,35 @@
 
 | Step | Parameters & Defaults | Mutates | Notes |
 | --- | --- | --- | --- |
-| `debug` | `(prefix="DEBUG: ", print_dict=false, print_node=false)` | None (prints to `stderr`) | Inspects live pipeline state |
+| `debug` | `(prefix="DEBUG: ", print_dict=false, print_node=false, print_slots=false, print_loc=false)` | None (`stderr` / trace) | Inspects live pipeline state; `print_slots`/`print_loc` active with `xsel_debug` |
+| `trace` | `(label="", enabled=true)` | None (trace event) | Emits a trace marker (or disables tracing if `enabled=false`) |
+| `trace_on` / `trace_off` | `()` | None (trace state) | Enables/disables step trace recording |
+| `inspect_node` | `(prefix="NODE", depth=1, attrs=true, text=true)` | None (`stderr` / trace) | Prints DOM node tag, attributes, and text summary |
+| `dump_slots` | `(prefix="SLOTS", keys=null)` | None (`stderr` / trace) | Prints `save`/`restore` slots (all or selected `keys`) |
+| `snapshot` | `(label="default")` | None (session snapshot) | Captures `values`, `dict`, and `slots` under `label` |
+| `diff` | `(label="default", prefix="")` | None (`stderr` / trace) | Prints diff against a prior `snapshot(label)` |
+| `breakpoint` | `(label="", condition="")` | None (debugger hook) | Triggers interactive/Python breakpoint handler |
+| `assert_not_empty` | `(message="")` | None (throws on fail) | Fails if `values` is empty |
+| `assert_match` | `(pattern, message="")` | None (throws on fail) | Fails if no item in `values` matches RE2 `pattern` |
+| `assert_key` | `(key, message="")` | None (throws on fail) | Fails if `dict` does not contain `key` |
 
-### `debug(prefix="DEBUG: ", print_dict=false, print_node=false)`
-- **Behavior**: Prints `values` (with indices and quoted strings), and optionally `dict` (`print_dict=true`) and `node.Text()` / `node.OwnText()` (`print_node=true`) to `stderr`. Does not modify `values` or `dict`.
+### `debug(prefix="DEBUG: ", print_dict=false, print_node=false, print_slots=false, print_loc=false)`
+- **Behavior**: Prints `values` (with indices and quoted strings), and optionally `dict` (`print_dict=true`), `node.Text()` / `node.OwnText()` (`print_node=true`), `ctx.slots` (`print_slots=true`), and `line:col` source location (`print_loc=true`) to `stderr`. Does not modify `values` or `dict`.
 - **Example**: `$(".price") { text | debug("raw_price", print_dict=true) | trim -> "price" }`
+
+### `xsel_debug` Trace, Snapshot & Assertion Steps
+- **Portable fallbacks**: When built with `XSEL_ENABLE_DEBUG_TRACE=OFF` (default in release builds), `trace`, `trace_on`, `trace_off`, `inspect_node`, `dump_slots`, `snapshot`, `diff`, `breakpoint`, `assert_not_empty`, `assert_match`, and `assert_key` parse cleanly as no-op fallbacks. When built with `XSEL_ENABLE_DEBUG_TRACE=ON` (`xsel2-dbg`, `_scraperpy_debug`, or the WASM Playground), they emit structured `TraceNode` events, capture diffs, pause on breakpoints, or raise on failed assertions.
+- **Example**:
+  ```xsel2
+  product = Scraper()
+    | $("div.item", "items") {
+        snapshot("before")
+        | find("h2") | trim | lower -> "title"
+        | assert_not_empty("missing title")
+        | diff("before")
+        | assert_key("title")
+      }
+  ```
 
 > [!TIP]
 > **Debugging QuickJS scripts**

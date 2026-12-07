@@ -41,11 +41,23 @@ except ModuleNotFoundError:
         scrape_many,
     )
 
+try:
+    from _scraperpy_debug import DebugSession
+except ModuleNotFoundError:
+    try:
+        from ._scraperpy_debug import DebugSession
+    except ImportError:
+        DebugSession = None  # type: ignore[assignment,misc]
+
+HAS_DEBUG_TRACE: bool = DebugSession is not None
+
 __all__ = [
     "AhoCorasick",
     "DOM_BACKEND",
+    "DebugSession",
     "Document",
     "ErrorPolicy",
+    "HAS_DEBUG_TRACE",
     "HAS_QUICKJS",
     "InsertMode",
     "InsertOptions",

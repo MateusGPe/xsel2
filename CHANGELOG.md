@@ -4,6 +4,18 @@ All notable changes to `xsel2` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-12-07
+
+### Added
+
+- **Inline CLI DSL Evaluation (`-e` / `--eval`)**: Run inline `xsel2` DSL strings directly from the command line without a `.dsl` file (`xsel2 -e 'p = Scraper() | $("h1") { text -> "title" }' --html ...`), also supported in `xsel2-dbg` and the WASM Playground CLI.
+- **`xsel_debug` Sub-Pack (`XSEL_ENABLE_DEBUG_TRACE=ON`)**:
+  - **`xsel2-dbg` CLI**: Step execution tracer and interactive debugger (`--step-trace`, `--step-trace-file`, `--step-debug`, `--break <line|step|label>`) with `n`/`s`/`c`/`p`/`bt`/`q` commands.
+  - **Debug DSL Steps**: `trace`, `trace_on`, `trace_off`, `inspect_node`, `dump_slots`, `snapshot`, `diff`, `breakpoint`, `assert_not_empty`, `assert_match`, `assert_key`, and enhanced `debug(..., print_slots, print_loc)` (with portable no-op fallbacks when `XSEL_ENABLE_DEBUG_TRACE=OFF`).
+  - **Python `_scraperpy_debug` & Typing**: Added `scraperpy.DebugSession`, `scraperpy.HAS_DEBUG_TRACE`, `scraperpy-stubs/_scraperpy_debug.pyi`, `SKBUILD` install rules, and `packages/xsel_debug/**` in `sdist.include`.
+  - **WASM Playground Step Trace UI**: Hierarchical step-execution trace viewer with color-coded kind badges, diff chips, and Expand/Collapse controls.
+- **Fluent Python Block Contexts**: Added context-manager (`with`) and callback support for `tee`, `each`, `when_exists`, `unless_exists`, `when_match`, `finalize`, and `use` in `scraperpy` and `scraperpy-stubs/_scraperpy.pyi`.
+
 ## [0.8.0] - 2026-12-06
 
 `0.8.0` is a minor feature and compatibility release superseding the `0.7.1rc1` pre-release. It introduces the dual `Lexbor` / `libxml2` DOM backend, an embedded QuickJS runtime, ~30 new pipeline steps, and several breaking packaging and low-level C++ API changes relative to `0.7.0` and `0.7.1rc1`.

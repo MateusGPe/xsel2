@@ -393,7 +393,7 @@ PYBIND11_MODULE(_scraperpy, m) {
 #ifdef SCRAPERPY_VERSION_INFO
   m.attr("__version__") = SCRAPERPY_VERSION_INFO;
 #else
-  m.attr("__version__") = "0.8.0";
+  m.attr("__version__") = "0.8.1";
 #endif
 #ifdef XSEL_USE_QUICKJS
   m.attr("HAS_QUICKJS") = true;

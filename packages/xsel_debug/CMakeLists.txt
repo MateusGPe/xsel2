@@ -17,6 +17,12 @@ if(TARGET pybind11::module)
   target_compile_features(_scraperpy_debug PRIVATE cxx_std_20)
   target_compile_options(_scraperpy_debug PRIVATE ${XSEL_WARN_FLAGS})
   target_link_libraries(_scraperpy_debug PRIVATE xsel_debug)
+
+  if(SKBUILD)
+    install(TARGETS _scraperpy_debug LIBRARY DESTINATION scraperpy)
+    install(FILES ${CMAKE_SOURCE_DIR}/scraperpy-stubs/_scraperpy_debug.pyi
+            DESTINATION scraperpy)
+  endif()
 endif()
 
 if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
@@ -45,12 +51,17 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
         ENVIRONMENT "XSEL_DBG_BIN=$<TARGET_FILE:xsel2-dbg>")
 
       if(TARGET _scraperpy_debug)
+        if(WIN32)
+          set(_xsel_dbg_py_path "$<TARGET_FILE_DIR:_scraperpy_debug>\\;$<TARGET_FILE_DIR:_scraperpy>\\;${CMAKE_SOURCE_DIR}")
+        else()
+          set(_xsel_dbg_py_path "$<TARGET_FILE_DIR:_scraperpy_debug>:$<TARGET_FILE_DIR:_scraperpy>:${CMAKE_SOURCE_DIR}")
+        endif()
         add_test(
           NAME py_debug_pytest
           COMMAND ${UV_EXECUTABLE} run --no-project --with pytest --python ${Python_EXECUTABLE}
                   pytest ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_py_debug.py -v)
         set_tests_properties(py_debug_pytest PROPERTIES
-          ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:_scraperpy_debug>")
+          ENVIRONMENT "PYTHONPATH=${_xsel_dbg_py_path}")
       endif()
     endif()
   endif()
