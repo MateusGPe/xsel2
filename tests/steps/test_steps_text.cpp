@@ -315,4 +315,21 @@ TEST_CASE("Regex, AhoCorasick, and Fuzzy edge cases", "[steps][regex][fuzzy][edg
     REQUIRE(sim["score"].is_double());
     CHECK(sim["score"].as<double>() == Catch::Approx(1.0));
   }
+
+  SECTION("fuzzy_filter and similarity perform Unicode case folding when case_sensitive=false") {
+    const auto sim_ci = parser.parse("s = Scraper().select('h1').text().similarity('CAF\xC3\x89', key='score')")
+                            .at("s").scrape_from_string("<h1>Caf\xC3\xA9</h1>");
+    REQUIRE(sim_ci["score"].is_double());
+    CHECK(sim_ci["score"].as<double>() == Catch::Approx(1.0));
+
+    const auto sim_cs = parser.parse("s = Scraper().select('h1').text().similarity('CAF\xC3\x89', case_sensitive=true, key='score')")
+                            .at("s").scrape_from_string("<h1>Caf\xC3\xA9</h1>");
+    REQUIRE(sim_cs["score"].is_double());
+    CHECK(sim_cs["score"].as<double>() < 1.0);
+
+    const auto ff = parser.parse("s = Scraper().select('ul').find_all('li', 'text').fuzzy_filter('STRASSE', threshold=0.95).set('m')")
+                        .at("s").scrape_from_string("<ul><li>Stra\xC3\x9F" "e</li><li>Other</li></ul>");
+    REQUIRE(ff["m"].is_string());
+    CHECK(ff["m"].as<std::string>() == "Stra\xC3\x9F" "e");
+  }
 }

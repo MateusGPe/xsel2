@@ -374,8 +374,32 @@ TEST_CASE("fuzzy_similarity, jaro_winkler_similarity, and levenshtein_similarity
         lev_ks);
   CHECK(fuzzy_similarity("Martha", "martha", FuzzyAlgo::JaroWinkler, false) ==
         1.0);
-  // ASCII-only case folding: non-ASCII É vs é remains distinct
-  CHECK(levenshtein_similarity("\xC3\x89", "\xC3\xA9", false) < 1.0);
+  // Unicode case folding (UTF8PROC_CASEFOLD | UTF8PROC_COMPOSE)
+  CHECK(levenshtein_similarity("\xC3\x89", "\xC3\xA9", false) == 1.0);
+  CHECK(levenshtein_similarity("\xC3\x89", "\xC3\xA9", true) < 1.0);
+  CHECK(jaro_winkler_similarity("Caf\xC3\xA9", "CAF\xC3\x89", false) == 1.0);
+  // Canonical equivalence: NFC 'É' (U+00C9) vs NFD 'E' + U+0301
+  CHECK(levenshtein_similarity("\xC3\x89", "E\xCC\x81", false) == 1.0);
+  // 1:N Unicode case folding: 'ß' (U+00DF) -> "ss"
+  CHECK(levenshtein_similarity("Stra\xC3\x9F" "e", "STRASSE", false) == 1.0);
+  CHECK(jaro_winkler_similarity("\xC3\x9F", "ss", false) == 1.0);
+  CHECK(levenshtein_similarity("\xC3\x9F", "ss", true) < 1.0);
+  // Greek: 'Σ' (U+03A3), 'σ' (U+03C3), final 'ς' (U+03C2)
+  CHECK(levenshtein_similarity("\xCE\xA3", "\xCF\x83", false) == 1.0);
+  CHECK(levenshtein_similarity("\xCF\x82", "\xCF\x83", false) == 1.0);
+  CHECK(jaro_winkler_similarity("\xCE\x8C\xCE\x9B\xCE\x9F\xCE\xA3",
+                                "\xCF\x8C\xCE\xBB\xCE\xBF\xCF\x82", false) == 1.0);
+  // Cyrillic: "Привет" vs "ПРИВЕТ"
+  CHECK(levenshtein_similarity("\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82",
+                               "\xD0\x9F\xD0\xA0\xD0\x98\xD0\x92\xD0\x95\xD0\xA2",
+                               false) == 1.0);
+  // Mixed valid/invalid UTF-8 with case_sensitive=false
+  const std::string bad_upper("AB\xFF\xFE", 4);
+  const std::string bad_lower("ab\xFF\xFE", 4);
+  CHECK(levenshtein_distance(bad_upper, bad_lower, false) == 0);
+  const std::string mixed_upper("\xC3\x89\xFF", 3);
+  const std::string mixed_lower("\xC3\xA9\xFF", 3);
+  CHECK(levenshtein_distance(mixed_upper, mixed_lower, false) == 0);
 }
 
 TEST_CASE("string_utils, utf, hex_utils, and number_parse additional edge cases",

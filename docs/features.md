@@ -117,7 +117,7 @@ See the [Pipeline Steps Overview](dsl/steps-reference.md) or jump directly to a 
 | **JS / JSON Digger** | `js_block` / `parse_js` heuristically tokenize object/array literals (`MAX_PARSE_DEPTH = 512`). Arbitrary JS control flow, function calls, and dynamic expressions are not evaluated. |
 | **JSON & CSV** | `MAX_JSON_DEPTH = 512` in `xsel::common`; `json_parse` defaults to `max_nesting_depth = 1024`. |
 | **Regex (`re2`)** | Linear-time matching with no lookahead, lookbehind, or backreferences. Default is case-sensitive (`flags=""`). |
-| **Fuzzy Matching** | `fuzzy_filter` and `similarity` with `case_sensitive=false` fold ASCII `A-Z` to `a-z` only (not full Unicode case folding). |
+| **Fuzzy Matching** | `fuzzy_filter` and `similarity` with `case_sensitive=false` perform full Unicode case folding with NFC composition via `utf8proc` (valid UTF-8; invalid bytes are compared as raw byte values). |
 | **Phone Engine** | Built-in RE2 backend handles common formats; full carrier/metadata validation requires `-DXSEL_USE_LIBPHONENUMBER=ON`. |
 | **WebAssembly** | Single-threaded, in-memory execution only (no local filesystem access or multi-threaded `--batch`). |
 

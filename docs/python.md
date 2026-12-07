@@ -321,7 +321,7 @@ raw = scraperpy.parse_js("{s: 'a' + 'b'}", simplify=False)  # {"s": "a"}
 
 - **Offline (no HTTP client)**: `scraperpy` operates on in-memory HTML/XML strings or local files. Heuristic `parse_js` runs without a JS engine, while `exec_scripts` / `eval_js` execute inside a sandboxed QuickJS session (`XSEL_USE_QUICKJS=ON`) with offline `fetch` mocks. Fetch live pages in Python first (e.g., `httpx` or `requests`) before passing HTML to `ScraperPy` or `Document`.
 - **DSL-only `let` bindings**: `ScraperPy` supports `tee`, `each`, `when_exists`, `unless_exists`, `when_match`, `finalize`, and `use` directly in Python; `.dsl`-file `let` variables and `pipe` syntax are `.dsl` parser features—use Python variables/functions or `load_scrapers()` / `parse_dsl_string()`.
-- **Parser & regex bounds**: `parse_js` and `json_parse` enforce nesting limits (`MAX_PARSE_DEPTH = 512`; `json_parse` defaults `max_nesting_depth = 1024`), `regex_*` steps use `re2` (no lookahead/lookbehind/backreferences), and `fuzzy_filter` / `similarity` `case_sensitive=False` folds ASCII `A-Z` only.
+- **Parser & regex bounds**: `parse_js` and `json_parse` enforce nesting limits (`MAX_PARSE_DEPTH = 512`; `json_parse` defaults `max_nesting_depth = 1024`), `regex_*` steps use `re2` (no lookahead/lookbehind/backreferences), and `fuzzy_filter` / `similarity` `case_sensitive=False` performs full Unicode case folding with NFC composition via `utf8proc`.
 - **Single-parse reuse**: Calling `s.from_string(html)` repeatedly on the same HTML re-parses the DOM each time; use `Document.from_string(html)` + `s.from_document(doc)` or `scrape_many(scrapers, html)` when running multiple scrapers.
 
 ---

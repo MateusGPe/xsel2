@@ -30,7 +30,7 @@
 - **JS Digger (`js_block`, `js_blocks`, `parse_js`)**: Heuristic literal extraction without a JS runtime (`MAX_PARSE_DEPTH = 512`). Dynamic expressions or non-literal JS constructs cannot be evaluated (use `exec_scripts` / `eval_js` when built with `-DXSEL_USE_QUICKJS=ON`).
 - **QuickJS (`exec_scripts`, `eval_js`, `js_mock*`, `js_spy`, `js_debug`)**: Requires `-DXSEL_USE_QUICKJS=ON` (default); runs offline without live network access (`fetch` is mocked via `js_mock_fetch`).
 - **XPath (`xpath`, `xpath3`)**: `xpath3` requires `-DXSEL_USE_XPATH3=ON` (default).
-- **Fuzzy (`fuzzy_filter`, `similarity`)**: `case_sensitive=false` folds ASCII `A-Z` only (not full Unicode case folding).
+- **Fuzzy (`fuzzy_filter`, `similarity`)**: `case_sensitive=false` performs full Unicode case folding with NFC composition via `utf8proc` (invalid UTF-8 bytes fall back to raw byte values).
 - **Save/Restore (`save`, `restore`)**: Calling `SaveValuesStep` in C++ without an `ExecutionContext` throws `std::runtime_error`; slots do not cross node or `each(...)` boundaries.
 
 ---

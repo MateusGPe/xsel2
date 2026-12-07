@@ -2,12 +2,12 @@
 
 #include "common/utf.hpp"
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utf8proc.h>
 #include <vector>
 
 namespace xsel::common {
@@ -24,15 +24,37 @@ enum class FuzzyAlgo { JaroWinkler, Levenshtein };
   throw std::invalid_argument("Unknown fuzzy algorithm: " + std::string(name));
 }
 
-[[nodiscard]] inline int32_t fold_ascii_cp(int32_t cp, bool case_sensitive) {
-  if (!case_sensitive && cp >= 'A' && cp <= 'Z') {
-    return cp + ('a' - 'A');
-  }
-  return cp;
-}
-
 [[nodiscard]] inline std::vector<int32_t>
 decode_codepoints(std::string_view s, bool case_sensitive = true) {
+  if (s.empty()) {
+    return {};
+  }
+
+  // Fast path for valid UTF-8 when case-insensitive: full Unicode case folding
+  // with NFC composition so canonically equivalent sequences match.
+  if (!case_sensitive) {
+    constexpr unsigned int opts =
+        UTF8PROC_STABLE | UTF8PROC_CASEFOLD | UTF8PROC_COMPOSE;
+    const auto *data = reinterpret_cast<const utf8proc_uint8_t *>(s.data());
+    const auto len = static_cast<utf8proc_ssize_t>(s.size());
+
+    std::vector<utf8proc_int32_t> buf(s.size());
+    utf8proc_ssize_t n = utf8proc_decompose(
+        data, len, buf.data(), static_cast<utf8proc_ssize_t>(buf.size()), opts);
+    if (n > static_cast<utf8proc_ssize_t>(buf.size())) {
+      buf.resize(static_cast<size_t>(n));
+      n = utf8proc_decompose(data, len, buf.data(), n, opts);
+    }
+    if (n >= 0) {
+      n = utf8proc_normalize_utf32(buf.data(), n, opts);
+    }
+    if (n >= 0) {
+      return std::vector<int32_t>(buf.begin(), buf.begin() + n);
+    }
+  }
+
+  // Shared per-codepoint path for case_sensitive=true and invalid UTF-8
+  // fallback (preserves raw invalid bytes as individual code points).
   std::vector<int32_t> cps;
   cps.reserve(s.size());
   const char *ptr = s.data();
@@ -41,11 +63,22 @@ decode_codepoints(std::string_view s, bool case_sensitive = true) {
     int32_t cp = 0;
     const char *next = utf8_iterate(ptr, remaining, &cp);
     if (!next || next == ptr) {
-      cps.push_back(fold_ascii_cp(static_cast<unsigned char>(*ptr), case_sensitive));
+      cps.push_back(static_cast<unsigned char>(*ptr));
       ++ptr;
       --remaining;
     } else {
-      cps.push_back(fold_ascii_cp(cp, case_sensitive));
+      if (case_sensitive) {
+        cps.push_back(cp);
+      } else {
+        utf8proc_int32_t folded[4];
+        const utf8proc_ssize_t fn = utf8proc_decompose_char(
+            cp, folded, 4, UTF8PROC_STABLE | UTF8PROC_CASEFOLD, nullptr);
+        if (fn > 0 && fn <= 4) {
+          cps.insert(cps.end(), folded, folded + fn);
+        } else {
+          cps.push_back(cp);
+        }
+      }
       remaining -= static_cast<size_t>(next - ptr);
       ptr = next;
     }

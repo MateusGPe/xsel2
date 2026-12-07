@@ -251,7 +251,7 @@ add_library(xsel_common STATIC
 target_include_directories(xsel_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(xsel_common PUBLIC cxx_std_20)
 target_compile_options(xsel_common PRIVATE ${XSEL_WARN_FLAGS})
-target_link_libraries(xsel_common PUBLIC jsoncons)
+target_link_libraries(xsel_common PUBLIC jsoncons utf8proc)
 
 # ── Digger library ───────────────────────────────────────────────────────────
 add_library(digger STATIC

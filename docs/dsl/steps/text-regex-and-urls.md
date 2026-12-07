@@ -433,7 +433,7 @@ URL steps process `values` (and `dict` for `query_params`) via `libxml2`'s RFC 3
   - `algo`: `"jaro_winkler"` (`"jw"`) or `"levenshtein"` (`"lev"`, `"edit"`). Unknown algo throws.
   - `fuzzy_filter`: Retains items in `values` with similarity `>= threshold`, optionally sorted descending by score (`sort_by_score=true`).
   - `similarity`: If `key == ""`, replaces `values` with score strings (`[0.0, 1.0]`); if `key != ""`, writes native `double`s to `dict[key]` and **clears `values`**.
-- **Caveat**: `case_sensitive=false` performs ASCII `A-Z` folding only.
+  - `case_sensitive=false` performs full Unicode case folding with NFC composition via `utf8proc` (invalid UTF-8 bytes fall back to raw byte values).
 - **Example**: `$("body") { find_all("li", Text) | fuzzy_filter("Mechanical Keyboard", threshold=0.75, sort_by_score=true) -> "matches" }`
 
 ### `format_phone(default_country="US", style="e164", drop_invalid=true)` & `extract_phones(default_country="US", style="e164", deduplicate=true)`
