@@ -57,14 +57,17 @@ Token Lexer::next_token() {
   skip_whitespace_and_comments();
   const int tok_line = line_;
   const int tok_col = col_;
+  auto make = [&](Token::Type t, std::string lit) -> Token {
+    return {t, std::move(lit), tok_line, tok_col, {}};
+  };
   if (pos_ >= src_.size()) {
-    return {Token::Type::END_OF_FILE, "", tok_line, tok_col};
+    return make(Token::Type::END_OF_FILE, "");
   }
 
   const char c = peek();
   auto single = [&](Token::Type t, const char *lit) -> Token {
     advance();
-    return {t, lit, tok_line, tok_col};
+    return make(t, lit);
   };
 
   switch (c) {
@@ -96,16 +99,16 @@ Token Lexer::next_token() {
     advance();
     if (peek() == '=') {
       advance();
-      return {Token::Type::COLON_ASSIGN, ":=", tok_line, tok_col};
+      return make(Token::Type::COLON_ASSIGN, ":=");
     }
-    return {Token::Type::COLON, ":", tok_line, tok_col};
+    return make(Token::Type::COLON, ":");
   case '|':
     advance();
     if (peek() == '>') {
       advance();
-      return {Token::Type::PIPE, "|>", tok_line, tok_col};
+      return make(Token::Type::PIPE, "|>");
     }
-    return {Token::Type::PIPE, "|", tok_line, tok_col};
+    return make(Token::Type::PIPE, "|");
   default:
     break;
   }
@@ -113,17 +116,17 @@ Token Lexer::next_token() {
   if (c == '?' && pos_ + 1 < src_.size() && src_[pos_ + 1] == '?') {
     advance();
     advance();
-    return {Token::Type::DOUBLE_QUESTION, "??", tok_line, tok_col};
+    return make(Token::Type::DOUBLE_QUESTION, "??");
   }
   if (c == '-' && pos_ + 1 < src_.size() && src_[pos_ + 1] == '>') {
     advance();
     advance();
-    return {Token::Type::ARROW, "->", tok_line, tok_col};
+    return make(Token::Type::ARROW, "->");
   }
   if (c == '>' && pos_ + 1 < src_.size() && src_[pos_ + 1] == '>') {
     advance();
     advance();
-    return {Token::Type::DOUBLE_ARROW, ">>", tok_line, tok_col};
+    return make(Token::Type::DOUBLE_ARROW, ">>");
   }
 
   if (c == '"' || c == '\'') {
@@ -209,8 +212,8 @@ Token Lexer::next_token() {
         }
       }
     }
-    return {is_float ? Token::Type::FLOAT : Token::Type::NUMBER,
-            src_.substr(start, pos_ - start), tok_line, tok_col};
+    return make(is_float ? Token::Type::FLOAT : Token::Type::NUMBER,
+                src_.substr(start, pos_ - start));
   }
 
   if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
@@ -235,15 +238,15 @@ Token Lexer::next_token() {
     }
     std::string ident = src_.substr(start, pos_ - start);
     if (ident == "let") {
-      return {Token::Type::LET, ident, tok_line, tok_col};
+      return make(Token::Type::LET, std::move(ident));
     }
     if (ident == "true" || ident == "false") {
-      return {Token::Type::BOOL, ident, tok_line, tok_col};
+      return make(Token::Type::BOOL, std::move(ident));
     }
     if (ident == "null") {
-      return {Token::Type::NULL_LIT, ident, tok_line, tok_col};
+      return make(Token::Type::NULL_LIT, std::move(ident));
     }
-    return {Token::Type::IDENTIFIER, std::move(ident), tok_line, tok_col};
+    return make(Token::Type::IDENTIFIER, std::move(ident));
   }
 
   throw std::runtime_error("Unexpected character in DSL at line " +

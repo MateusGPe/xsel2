@@ -610,8 +610,8 @@ JSValue js_node_append_child(JSContext *ctx, JSValueConst this_val, int argc,
   std::string parent_desc = trace ? describe_node(parent) : std::string{};
   std::string child_desc = trace ? describe_node(child) : std::string{};
   if (dom_mut::append_child(parent, child)) {
-    auto *st = get_state(ctx);
 #if !defined(LXQ_BACKEND_LEXBOR)
+    auto *st = get_state(ctx);
     auto &un = st->unattached_nodes;
     un.erase(std::remove(un.begin(), un.end(), child), un.end());
 #endif

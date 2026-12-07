@@ -118,7 +118,7 @@ endif()
 
 # Probe abslConfigVersion.cmake without loading abslTargets.cmake so an older
 # distro Abseil (e.g. Ubuntu 24.04's 20220623) never pollutes absl::* targets
-# before CPM falls back to lts_2025_08_14, while newer system Abseil (>= 20250127,
+# before CPM falls back to lts_2026_08_17, while newer system Abseil (>= 20250127,
 # e.g. 20260107 on vcpkg or 20260817 on Homebrew) is accepted without CMake's
 # SameMajorVersion lock rejecting it.
 function(_xsel_probe_absl_version config_version_file out_var)
@@ -159,14 +159,17 @@ if(NOT EMSCRIPTEN)
   endif()
 endif()
 if(NOT absl_FOUND)
-  message(STATUS "xsel2: Using CPM absl (lts_2025_08_14)")
-  # Do not pass SYSTEM ON to absl: marking _deps/absl-src as -isystem lets
-  # /usr/local/include (e.g. Homebrew abseil from libphonenumber) shadow it on macOS.
+  message(STATUS "xsel2: Using CPM absl (lts_2026_08_17)")
+  # Mark absl as SYSTEM so -Wall/-Wextra/-Wpedantic on xsel2 targets do not emit
+  # warnings from absl headers. System/vcpkg/Homebrew deps (e.g. libphonenumber)
+  # are IMPORTED (implicitly SYSTEM) and linked after absl::* on scraper so
+  # _deps/absl-src precedes /usr/local/include or /opt/homebrew/include.
   CPMAddPackage(
     NAME absl
     GITHUB_REPOSITORY abseil/abseil-cpp
-    GIT_TAG lts_2025_08_14
+    GIT_TAG lts_2026_08_17
     GIT_SHALLOW TRUE
+    SYSTEM ON
     OPTIONS
       "ABSL_PROPAGATE_CXX_STD ON"
       "ABSL_BUILD_TESTING OFF"
@@ -187,7 +190,7 @@ CPMAddPackage(
 CPMAddPackage(
   NAME utf8proc
   GITHUB_REPOSITORY JuliaStrings/utf8proc
-  GIT_TAG v2.10.0
+  GIT_TAG v2.12.0
   GIT_SHALLOW TRUE
   SYSTEM ON
   OPTIONS
@@ -230,7 +233,7 @@ if(BUILD_TESTING AND NOT DEFINED SCRAPERPY_VERSION_INFO)
   CPMAddPackage(
     NAME Catch2
     GITHUB_REPOSITORY catchorg/Catch2
-    GIT_TAG v3.7.1
+    GIT_TAG v3.16.1
     GIT_SHALLOW TRUE
     SYSTEM ON)
 endif()
