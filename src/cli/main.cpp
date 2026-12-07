@@ -36,6 +36,8 @@ enum class BatchFormat { Ndjson, JsonArray, JsonObject, OutDir };
 
 struct CliOptions {
   std::string dsl_path;
+  std::string dsl_eval;
+  bool has_eval = false;
   std::string scraper_name;
   std::string selector;
   std::string html_input;
@@ -73,12 +75,13 @@ void print_usage() {
   std::cout
       << "xsel2 - High-Performance HTML/XML Scraping CLI\n\n"
       << "Usage:\n"
-      << "  xsel2 (-d <file> [-n <scraper>] | -s <css>) [--html <file|str|->] [-c]\n"
-      << "  xsel2 (-d <file> [-n <scraper>] | -s <css>) --batch <file1> [<file2> ...]\n"
+      << "  xsel2 (-d <file> [-n <scraper>] | -e <dsl> [-n <scraper>] | -s <css>) [--html <file|str|->] [-c]\n"
+      << "  xsel2 (-d <file> [-n <scraper>] | -e <dsl> [-n <scraper>] | -s <css>) --batch <file1> [<file2> ...]\n"
       << "        [--ndjson | --json-array | --json-object | --out-dir <dir>] [-j <N>] [-c]\n\n"
       << "Options:\n"
       << "  -d, --dsl <file>       Path to a .dsl file\n"
-      << "  -n, --name <scraper>   Scraper name in the .dsl file (runs all if omitted)\n"
+      << "  -e, --eval <dsl>       Inline DSL string\n"
+      << "  -n, --name <scraper>   Scraper name in the DSL (runs all if omitted)\n"
       << "  -s, --selector <css>   Quick single-selector extraction\n"
       << "      --html <input>     HTML file, inline string, or '-' for stdin (defaults to stdin)\n"
       << "  -c, --compact          Emit compact single-line JSON\n"
@@ -171,6 +174,9 @@ CliOptions parse_args(const std::vector<std::string_view> &args) {
     const std::string_view arg = args[i];
     if (arg == "-d" || arg == "--dsl") {
       opts.dsl_path = require_flag_value(args, i);
+    } else if (arg == "-e" || arg == "--eval") {
+      opts.dsl_eval = require_flag_value(args, i);
+      opts.has_eval = true;
     } else if (arg == "-n" || arg == "--name") {
       opts.scraper_name = require_flag_value(args, i);
     } else if (arg == "-s" || arg == "--selector") {
@@ -251,11 +257,16 @@ CliOptions parse_args(const std::vector<std::string_view> &args) {
 }
 
 void validate_options(const CliOptions &opts) {
-  if (!opts.dsl_path.empty() && !opts.selector.empty()) {
-    throw std::runtime_error("--dsl and --selector are mutually exclusive.");
+  const int mode_count = (!opts.dsl_path.empty() ? 1 : 0) +
+                         (opts.has_eval ? 1 : 0) +
+                         (!opts.selector.empty() ? 1 : 0);
+  if (mode_count > 1) {
+    throw std::runtime_error(
+        "--dsl, --eval, and --selector are mutually exclusive.");
   }
-  if (opts.dsl_path.empty() && opts.selector.empty()) {
-    throw std::runtime_error("--dsl (-d) or --selector (-s) is required.");
+  if (mode_count == 0) {
+    throw std::runtime_error(
+        "--dsl (-d), --eval (-e), or --selector (-s) is required.");
   }
   if (opts.has_html && opts.has_batch) {
     throw std::runtime_error("--html and --batch are mutually exclusive.");
@@ -430,9 +441,11 @@ ScraperTemplate build_template(const CliOptions &opts) {
   }
 
   scraper::dsl::DslParser parser;
-  tpl.dsl_scrapers = parser.parse_file(opts.dsl_path);
+  tpl.dsl_scrapers = opts.has_eval ? parser.parse(opts.dsl_eval)
+                                   : parser.parse_file(opts.dsl_path);
   if (tpl.dsl_scrapers.empty()) {
-    throw std::runtime_error("No scrapers found in DSL file.");
+    throw std::runtime_error(opts.has_eval ? "No scrapers found in DSL."
+                                           : "No scrapers found in DSL file.");
   }
   if (!opts.scraper_name.empty() &&
       !tpl.dsl_scrapers.contains(opts.scraper_name)) {

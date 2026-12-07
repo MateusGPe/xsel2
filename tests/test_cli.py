@@ -110,6 +110,37 @@ def test_dsl_multi_scraper_all_and_named():
     assert json.loads(named_res.stdout) == all_data["metadata_summary"]
 
 
+def test_eval_inline_dsl():
+    html = "<html><body><h1>  Hello   World </h1><p class='price'>$19.99</p></body></html>"
+
+    # Explicit scraper block with -e
+    res = run_cli([
+        "-e", 'item = Scraper().select("h1").text().squish().set("title").select(".price").text().set("price")',
+        "--html", html,
+        "-c",
+    ])
+    assert res.returncode == 0
+    assert json.loads(res.stdout) == {"title": "Hello World", "price": "$19.99"}
+
+    # Named scraper with leading-dot shorthand, --eval, and stdin HTML
+    res_implicit = run_cli(
+        ["--eval", 's = .select("h1").text().squish().set("title")', "-c"],
+        stdin_text=html,
+    )
+    assert res_implicit.returncode == 0
+    assert json.loads(res_implicit.stdout) == {"title": "Hello World"}
+
+    # Multiple scrapers with -e and -n
+    multi_dsl = 'a = Scraper().select("h1").text().squish().set("h1")\nb = Scraper().select(".price").text().set("p")'
+    res_all = run_cli(["-e", multi_dsl, "--html", html, "-c"])
+    assert res_all.returncode == 0
+    assert json.loads(res_all.stdout) == {"a": {"h1": "Hello World"}, "b": {"p": "$19.99"}}
+
+    res_named = run_cli(["-e", multi_dsl, "-n", "b", "--html", html, "-c"])
+    assert res_named.returncode == 0
+    assert json.loads(res_named.stdout) == {"p": "$19.99"}
+
+
 @pytest.mark.parametrize(
     "scraper_name,check",
     [
@@ -247,14 +278,19 @@ def test_batch_partial_failure_all_formats(tmp_path):
     [
         (["-d"], "Missing value for flag: -d"),
         (["--dsl"], "Missing value for flag: --dsl"),
+        (["-e"], "Missing value for flag: -e"),
+        (["--eval"], "Missing value for flag: --eval"),
         (["-n"], "Missing value for flag: -n"),
         (["-s"], "Missing value for flag: -s"),
         (["--html"], "Missing value for flag: --html"),
         (["-s", "h1", "--batch", "a.html", "--out-dir"], "Missing value for flag: --out-dir"),
         (["-s", "h1", "--batch", "a.html", "-j"], "Missing value for flag: -j"),
         (["-s", "h1", "--html", "<p>hi</p>", "--bogus"], "Unknown flag: --bogus"),
-        (["--html", "<p>hi</p>"], "--dsl (-d) or --selector (-s) is required."),
-        (["-d", str(EXAMPLES_DIR / "product.dsl"), "-s", "h1", "--html", "<p>hi</p>"], "--dsl and --selector are mutually exclusive."),
+        (["--html", "<p>hi</p>"], "--dsl (-d), --eval (-e), or --selector (-s) is required."),
+        (["-d", str(EXAMPLES_DIR / "product.dsl"), "-s", "h1", "--html", "<p>hi</p>"], "--dsl, --eval, and --selector are mutually exclusive."),
+        (["-d", str(EXAMPLES_DIR / "product.dsl"), "-e", 's = .select("h1").text().set("h1")', "--html", "<p>hi</p>"], "--dsl, --eval, and --selector are mutually exclusive."),
+        (["-e", 's = .select("h1").text().set("h1")', "-s", "h1", "--html", "<p>hi</p>"], "--dsl, --eval, and --selector are mutually exclusive."),
+        (["-e", "", "--html", "<p>hi</p>"], "No scrapers found in DSL."),
         (["-s", "h1", "--html", "<p>hi</p>", "--batch", str(EXAMPLES_DIR / "sample.html")], "--html and --batch are mutually exclusive."),
         (["-s", "h1", "--batch"], "--batch requires at least one input file."),
         (["-s", "h1", "--json-array"], "Batch output/thread flags require --batch."),
