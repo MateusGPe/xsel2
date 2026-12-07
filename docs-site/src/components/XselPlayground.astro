@@ -1300,6 +1300,72 @@ summary = Scraper()
     color: var(--sl-color-orange-high, #f59e0b);
   }
 
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-kind--run) {
+    background: rgba(99, 102, 241, 0.14);
+    color: #4338ca;
+  }
+
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-kind--extractor),
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-kind--finalize) {
+    background: rgba(14, 165, 233, 0.14);
+    color: #0369a1;
+  }
+
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-kind--match) {
+    background: rgba(168, 85, 247, 0.14);
+    color: #7e22ce;
+  }
+
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-kind--branch) {
+    background: rgba(245, 158, 11, 0.16);
+    color: #92400e;
+  }
+
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-kind--guard) {
+    background: rgba(236, 72, 153, 0.14);
+    color: #be185d;
+  }
+
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-node) {
+    color: #0e7490;
+    opacity: 1;
+  }
+
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-diff-item--add) {
+    background: rgba(34, 197, 94, 0.14);
+    color: #166534;
+  }
+
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-diff-item--mod) {
+    background: rgba(59, 130, 246, 0.14);
+    color: #1d4ed8;
+  }
+
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-diff-item--rem) {
+    background: rgba(239, 68, 68, 0.14);
+    color: #b91c1c;
+  }
+
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-diff-item--dict) {
+    background: rgba(168, 85, 247, 0.14);
+    color: #7e22ce;
+  }
+
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-diff-item--slots) {
+    background: rgba(245, 158, 11, 0.16);
+    color: #92400e;
+  }
+
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-err) {
+    background: rgba(239, 68, 68, 0.14);
+    color: #b91c1c;
+  }
+
+  :global(:root[data-theme='light']) .xsel-pg__trace :global(.xsel-pg__trace-skip) {
+    background: rgba(245, 158, 11, 0.16);
+    color: #92400e;
+  }
+
   @media (max-width: 48rem) {
     .xsel-pg__pill,
     .xsel-pg__copy,
