@@ -1,9 +1,18 @@
 #include "cli/cli_common.hpp"
 #include "scraper/dsl_parser.hpp"
 #include "scraper/scraper.hpp"
+#ifdef XSEL_USE_WARC
+#include "warc/byte_source.hpp"
+#include "warc/warc_pipeline.hpp"
+#include "warc/warc_reader.hpp"
+#include "warc/warc_record.hpp"
+#include "warc/warc_writer.hpp"
+#endif
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <condition_variable>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -46,6 +55,23 @@ struct CliOptions {
 
   std::vector<std::string> batch_files;
   bool has_batch = false;
+  std::vector<std::string> warc_files;
+  bool has_warc = false;
+  std::string warc_types = "response,resource";
+  std::string warc_statuses = "2xx";
+  std::string warc_content_types =
+      "text/html,application/xhtml+xml,application/xml,text/xml";
+  std::string warc_url_prefix;
+  std::string warc_host;
+  size_t warc_max_records = 0;
+  size_t warc_max_record_bytes = 64ULL * 1024ULL * 1024ULL;
+  bool strict_warc = false;
+  bool has_pack_warc = false;
+  std::string pack_warc_out;
+  std::vector<std::string> pack_inputs;
+  std::string pack_ndjson;
+  std::string pack_base_url = "file://";
+  bool pack_gzip = false;
   BatchFormat batch_format = BatchFormat::Ndjson;
   bool has_batch_format = false;
   std::string out_dir;
@@ -81,7 +107,12 @@ void print_usage() {
       << "Usage:\n"
       << "  xsel2 (-d <file> [-n <scraper>] | -e <dsl> [-n <scraper>] | -s <css>) [--html <file|str|->] [-c]\n"
       << "  xsel2 (-d <file> [-n <scraper>] | -e <dsl> [-n <scraper>] | -s <css>) --batch <file1> [<file2> ...]\n"
-      << "        [--ndjson | --json-array | --json-object | --out-dir <dir>] [-j <N>] [-c]\n\n"
+      << "        [--ndjson | --json-array | --json-object | --out-dir <dir>] [-j <N>] [-c]\n"
+      << "  xsel2 (-d <file> [-n <scraper>] | -e <dsl> [-n <scraper>] | -s <css>) --warc <file1|-> [<file2> ...]\n"
+      << "        [--warc-type <types>] [--warc-status <codes>] [--warc-content-type <mimes>]\n"
+      << "        [--warc-url <prefix>] [--warc-host <host>] [--warc-max-records <N>] [--strict-warc] [-j <N>] [-c]\n"
+      << "  xsel2 --pack-warc <out.warc|out.warc.gz|-> (--pack-inputs <paths...> | --pack-ndjson <file|->)\n"
+      << "        [--pack-base-url <url>] [--pack-gzip]\n\n"
       << "Options:\n"
       << "  -d, --dsl <file>       Path to a .dsl file\n"
       << "  -e, --eval <dsl>       Inline DSL string\n"
@@ -90,6 +121,20 @@ void print_usage() {
       << "      --html <input>     HTML file, inline string, or '-' for stdin (defaults to stdin)\n"
       << "  -c, --compact          Emit compact single-line JSON\n"
       << "      --batch <files...> Process one or more HTML/XML files\n"
+      << "      --warc <files...>  Process .warc / .warc.gz / .warc.zst / .wacz files (or '-' for stdin)\n"
+      << "      --pack-warc <out>  Create/pack a .warc or .warc.gz file (or '-' for stdout)\n"
+      << "      --pack-inputs <p..> Local files or directories to pack as resource records\n"
+      << "      --pack-ndjson <f|-> NDJSON HTTP response manifest to pack (or '-' for stdin)\n"
+      << "      --pack-base-url <u> Base URL prefix for --pack-inputs (default: file://)\n"
+      << "      --pack-gzip        Force gzip compression for --pack-warc\n"
+      << "      --warc-type <csv>  Filter WARC-Type (default: response,resource; 'all' for any)\n"
+      << "      --warc-status <csv> Filter HTTP status (default: 2xx; e.g. 200,301 or 'all')\n"
+      << "      --warc-content-type <csv> Filter Content-Type MIME (default: HTML/XML; 'all' for any)\n"
+      << "      --warc-url <pfx>   Filter WARC-Target-URI by prefix\n"
+      << "      --warc-host <host> Filter WARC-Target-URI by host\n"
+      << "      --warc-max-records <N> Stop after N matching records (0 = unlimited)\n"
+      << "      --warc-max-record-bytes <N> Max record payload bytes (default: 67108864, 0 = unlimited)\n"
+      << "      --strict-warc      Fail on malformed WARC records or scrape errors\n"
       << "      --ndjson           Batch output: one JSON line per file (default)\n"
       << "      --json-array       Batch output: single JSON array\n"
       << "      --json-object      Batch output: single JSON object keyed by file path\n"
@@ -198,6 +243,43 @@ CliOptions parse_args(const std::vector<std::string_view> &args) {
       while (i + 1 < args.size() && !args[i + 1].starts_with('-')) {
         opts.batch_files.emplace_back(args[++i]);
       }
+    } else if (arg == "--warc") {
+      opts.has_warc = true;
+      while (i + 1 < args.size() &&
+             (args[i + 1] == "-" || !args[i + 1].starts_with('-'))) {
+        opts.warc_files.emplace_back(args[++i]);
+      }
+    } else if (arg == "--warc-type") {
+      opts.warc_types = require_flag_value(args, i);
+    } else if (arg == "--warc-status") {
+      opts.warc_statuses = require_flag_value(args, i);
+    } else if (arg == "--warc-content-type") {
+      opts.warc_content_types = require_flag_value(args, i);
+    } else if (arg == "--warc-url") {
+      opts.warc_url_prefix = require_flag_value(args, i);
+    } else if (arg == "--warc-host") {
+      opts.warc_host = require_flag_value(args, i);
+    } else if (arg == "--warc-max-records") {
+      opts.warc_max_records = static_cast<size_t>(
+          parse_non_negative_int(require_flag_value(args, i), arg));
+    } else if (arg == "--warc-max-record-bytes") {
+      opts.warc_max_record_bytes = static_cast<size_t>(
+          parse_non_negative_int(require_flag_value(args, i), arg));
+    } else if (arg == "--strict-warc") {
+      opts.strict_warc = true;
+    } else if (arg == "--pack-warc") {
+      opts.has_pack_warc = true;
+      opts.pack_warc_out = require_flag_value(args, i);
+    } else if (arg == "--pack-inputs") {
+      while (i + 1 < args.size() && !args[i + 1].starts_with('-')) {
+        opts.pack_inputs.emplace_back(args[++i]);
+      }
+    } else if (arg == "--pack-ndjson") {
+      opts.pack_ndjson = require_flag_value(args, i);
+    } else if (arg == "--pack-base-url") {
+      opts.pack_base_url = require_flag_value(args, i);
+    } else if (arg == "--pack-gzip") {
+      opts.pack_gzip = true;
     } else if (arg == "--ndjson") {
       set_batch_format(opts, BatchFormat::Ndjson, arg);
     } else if (arg == "--json-array") {
@@ -282,6 +364,17 @@ void validate_options(const CliOptions &opts) {
     throw std::runtime_error(
         "--dsl, --eval, and --selector are mutually exclusive.");
   }
+  if (opts.has_pack_warc) {
+    if (opts.pack_inputs.empty() && opts.pack_ndjson.empty()) {
+      throw std::runtime_error(
+          "--pack-warc requires --pack-inputs or --pack-ndjson.");
+    }
+    if (opts.has_html || opts.has_batch || opts.has_warc) {
+      throw std::runtime_error(
+          "--pack-warc cannot be combined with --html, --batch, or --warc.");
+    }
+    return;
+  }
   if (mode_count == 0) {
     throw std::runtime_error(
         "--dsl (-d), --eval (-e), or --selector (-s) is required.");
@@ -289,10 +382,20 @@ void validate_options(const CliOptions &opts) {
   if (opts.has_html && opts.has_batch) {
     throw std::runtime_error("--html and --batch are mutually exclusive.");
   }
+  if (opts.has_html && opts.has_warc) {
+    throw std::runtime_error("--html and --warc are mutually exclusive.");
+  }
+  if (opts.has_batch && opts.has_warc) {
+    throw std::runtime_error("--batch and --warc are mutually exclusive.");
+  }
   if (opts.has_batch && opts.batch_files.empty()) {
     throw std::runtime_error("--batch requires at least one input file.");
   }
-  if (!opts.has_batch && (opts.has_batch_format || opts.threads != 1)) {
+  if (opts.has_warc && opts.warc_files.empty()) {
+    throw std::runtime_error("--warc requires at least one input file.");
+  }
+  if (!opts.has_batch && !opts.has_warc &&
+      (opts.has_batch_format || opts.threads != 1)) {
     throw std::runtime_error(
         "Batch output/thread flags require --batch.");
   }
@@ -305,6 +408,17 @@ struct ScraperTemplate {
   scraper::ScraperBuilder selector_builder;
   absl::flat_hash_map<std::string, scraper::ScraperBuilder> dsl_scrapers;
   std::string scraper_name;
+
+  void set_js_url(const std::string &url) {
+    if (use_selector) {
+      selector_builder.set_js_url(url);
+      return;
+    }
+    for (auto &[name, builder] : dsl_scrapers) {
+      (void)name;
+      builder.set_js_url(url);
+    }
+  }
 
   jsoncons::json run(std::string_view html) {
     if (use_selector) {
@@ -691,6 +805,328 @@ int run_batch(const CliOptions &opts, const ScraperTemplate &tpl) {
   return rc;
 }
 
+#ifdef XSEL_USE_WARC
+xsel::warc::WarcFilter build_warc_filter(const CliOptions &opts) {
+  xsel::warc::WarcFilter filter;
+  filter.warc_types = xsel::warc::parse_csv_filter(opts.warc_types);
+  filter.status_ranges = xsel::warc::parse_status_filter(opts.warc_statuses);
+  filter.content_types = xsel::warc::parse_csv_filter(opts.warc_content_types);
+  filter.url_prefix = opts.warc_url_prefix;
+  filter.host = opts.warc_host;
+  filter.max_records = opts.warc_max_records;
+  filter.strict = opts.strict_warc;
+  return filter;
+}
+
+jsoncons::json scrape_warc_record(ScraperTemplate &tpl,
+                                  const CliOptions &opts,
+                                  const xsel::warc::WarcRecord &rec,
+                                  bool &had_error) {
+  try {
+    if (opts.js_url.empty() && !rec.target_uri.empty()) {
+      tpl.set_js_url(rec.target_uri);
+    }
+    jsoncons::json data = tpl.run(rec.body);
+    return xsel::warc::make_warc_envelope(rec, std::move(data));
+  } catch (const std::exception &e) {
+    had_error = true;
+    return xsel::warc::make_warc_error_envelope(rec, e.what());
+  }
+}
+
+int run_warc(const CliOptions &opts, const ScraperTemplate &tpl) {
+  const xsel::warc::WarcFilter filter = build_warc_filter(opts);
+  xsel::warc::WarcLimits limits;
+  limits.max_record_bytes = opts.warc_max_record_bytes;
+
+  size_t num_workers = 1;
+  if (opts.threads == 0) {
+    const unsigned hw = std::thread::hardware_concurrency();
+    num_workers = hw > 0 ? static_cast<size_t>(hw) : 1;
+  } else {
+    num_workers = static_cast<size_t>(opts.threads);
+  }
+
+  if (num_workers > 1) {
+    lxq::dom::ensureInit();
+  }
+
+  const bool stream_ndjson = (opts.batch_format == BatchFormat::Ndjson);
+  const bool want_js_debug = opts.js_debug || !opts.js_trace_file.empty();
+  if (opts.batch_format == BatchFormat::OutDir) {
+    fs::create_directories(opts.out_dir);
+  }
+
+  scraper::ExtractionMetrics total_metrics;
+  scraper::js::JsDebugReport total_js_debug;
+  std::vector<jsoncons::json> collected;
+  std::atomic<bool> any_error{false};
+  std::atomic<bool> abort_requested{false};
+  std::mutex out_mu;
+  size_t out_index = 0;
+
+  auto emit_envelope = [&](jsoncons::json env) {
+    std::lock_guard<std::mutex> lock(out_mu);
+    switch (opts.batch_format) {
+    case BatchFormat::Ndjson: {
+      std::string line;
+      env.dump(line);
+      std::cout << line << '\n';
+      break;
+    }
+    case BatchFormat::JsonArray:
+    case BatchFormat::JsonObject:
+      collected.push_back(std::move(env));
+      break;
+    case BatchFormat::OutDir: {
+      const fs::path out_path =
+          fs::path(opts.out_dir) /
+          ("record_" + std::to_string(out_index++) + ".json");
+      std::ofstream ofs{out_path};
+      if (!ofs.is_open()) {
+        std::cerr << "Error: Cannot write output file: " << out_path << '\n';
+        any_error.store(true);
+        return;
+      }
+      xsel::cli::write_json(ofs, env, opts.compact);
+      break;
+    }
+    }
+  };
+
+  auto open_reader = [&](const std::string &path) {
+    if (path == "-") {
+      return std::make_unique<xsel::warc::WarcReader>(
+          std::make_unique<xsel::warc::IstreamByteSource>(std::cin), limits);
+    }
+    return xsel::warc::WarcReader::from_file(path, limits);
+  };
+
+  if (num_workers <= 1) {
+    ScraperTemplate local_tpl = tpl;
+    size_t matched_count = 0;
+    for (const std::string &path : opts.warc_files) {
+      auto reader = open_reader(path);
+      xsel::warc::WarcRecord rec;
+      std::string err;
+      while (reader->next(rec, err)) {
+        if (!xsel::warc::matches_warc_filter(rec, filter)) {
+          continue;
+        }
+        bool rec_err = false;
+        jsoncons::json env = scrape_warc_record(local_tpl, opts, rec, rec_err);
+        if (rec_err) {
+          any_error.store(true);
+          if (opts.strict_warc) {
+            throw std::runtime_error(env["error"].as<std::string>());
+          }
+        }
+        emit_envelope(std::move(env));
+        ++matched_count;
+        if (filter.max_records > 0 && matched_count >= filter.max_records) {
+          break;
+        }
+      }
+      if (!err.empty()) {
+        any_error.store(true);
+        if (opts.strict_warc) {
+          throw std::runtime_error("WARC parse error in '" + path + "': " + err);
+        }
+        std::cerr << "Warning [" << path << "]: " << err << '\n';
+      }
+      if (filter.max_records > 0 && matched_count >= filter.max_records) {
+        break;
+      }
+    }
+    total_metrics.add(local_tpl.collect_metrics());
+    if (want_js_debug) {
+      append_js_debug_report(total_js_debug, collect_js_debug_report(local_tpl));
+    }
+  } else {
+    const size_t queue_cap = num_workers * 4;
+    std::deque<xsel::warc::WarcRecord> queue;
+    std::mutex queue_mu;
+    std::condition_variable cv_not_full;
+    std::condition_variable cv_not_empty;
+    bool reader_done = false;
+    std::string reader_fatal_error;
+
+    auto worker = [&]() {
+      ScraperTemplate local_tpl = tpl;
+      scraper::ExtractionMetrics worker_metrics;
+      scraper::js::JsDebugReport worker_js_debug;
+      while (true) {
+        xsel::warc::WarcRecord rec;
+        {
+          std::unique_lock<std::mutex> lock(queue_mu);
+          cv_not_empty.wait(lock, [&]() {
+            return !queue.empty() || reader_done || abort_requested.load();
+          });
+          if (abort_requested.load() || (queue.empty() && reader_done)) {
+            break;
+          }
+          rec = std::move(queue.front());
+          queue.pop_front();
+          cv_not_full.notify_one();
+        }
+        bool rec_err = false;
+        jsoncons::json env = scrape_warc_record(local_tpl, opts, rec, rec_err);
+        if (rec_err) {
+          any_error.store(true);
+          if (opts.strict_warc) {
+            abort_requested.store(true);
+            cv_not_empty.notify_all();
+            cv_not_full.notify_all();
+            std::lock_guard<std::mutex> lock(queue_mu);
+            if (reader_fatal_error.empty()) {
+              reader_fatal_error = env["error"].as<std::string>();
+            }
+            break;
+          }
+        }
+        emit_envelope(std::move(env));
+      }
+      worker_metrics.add(local_tpl.collect_metrics());
+      if (want_js_debug) {
+        append_js_debug_report(worker_js_debug,
+                               collect_js_debug_report(local_tpl));
+      }
+      std::lock_guard<std::mutex> lock(out_mu);
+      total_metrics.add(worker_metrics);
+      if (want_js_debug) {
+        append_js_debug_report(total_js_debug, worker_js_debug);
+      }
+    };
+
+    std::vector<std::thread> pool;
+    pool.reserve(num_workers);
+    for (size_t t = 0; t < num_workers; ++t) {
+      pool.emplace_back(worker);
+    }
+
+    size_t matched_count = 0;
+    try {
+      for (const std::string &path : opts.warc_files) {
+        if (abort_requested.load()) {
+          break;
+        }
+        auto reader = open_reader(path);
+        xsel::warc::WarcRecord rec;
+        std::string err;
+        while (reader->next(rec, err)) {
+          if (abort_requested.load()) {
+            break;
+          }
+          if (!xsel::warc::matches_warc_filter(rec, filter)) {
+            continue;
+          }
+          {
+            std::unique_lock<std::mutex> lock(queue_mu);
+            cv_not_full.wait(lock, [&]() {
+              return queue.size() < queue_cap || abort_requested.load();
+            });
+            if (abort_requested.load()) {
+              break;
+            }
+            queue.push_back(std::move(rec));
+            cv_not_empty.notify_one();
+          }
+          ++matched_count;
+          if (filter.max_records > 0 && matched_count >= filter.max_records) {
+            break;
+          }
+        }
+        if (!err.empty()) {
+          any_error.store(true);
+          if (opts.strict_warc) {
+            throw std::runtime_error("WARC parse error in '" + path + "': " +
+                                     err);
+          }
+          std::cerr << "Warning [" << path << "]: " << err << '\n';
+        }
+        if (filter.max_records > 0 && matched_count >= filter.max_records) {
+          break;
+        }
+      }
+    } catch (const std::exception &e) {
+      abort_requested.store(true);
+      std::lock_guard<std::mutex> lock(queue_mu);
+      if (reader_fatal_error.empty()) {
+        reader_fatal_error = e.what();
+      }
+    }
+
+    {
+      std::lock_guard<std::mutex> lock(queue_mu);
+      reader_done = true;
+    }
+    cv_not_empty.notify_all();
+    cv_not_full.notify_all();
+    for (auto &t : pool) {
+      t.join();
+    }
+    if (!reader_fatal_error.empty()) {
+      throw std::runtime_error(reader_fatal_error);
+    }
+  }
+
+  if (!stream_ndjson && opts.batch_format == BatchFormat::JsonArray) {
+    jsoncons::json arr = jsoncons::json::array();
+    arr.reserve(collected.size());
+    for (auto &e : collected) {
+      arr.push_back(std::move(e));
+    }
+    xsel::cli::print_json(arr, opts.compact);
+  } else if (!stream_ndjson && opts.batch_format == BatchFormat::JsonObject) {
+    jsoncons::json obj = jsoncons::json::object();
+    size_t idx = 0;
+    for (auto &e : collected) {
+      std::string key = e.contains("url") ? e["url"].as<std::string>() : "";
+      if (key.empty()) {
+        key = "record_" + std::to_string(idx);
+      }
+      ++idx;
+      obj.insert_or_assign(std::move(key), std::move(e));
+    }
+    xsel::cli::print_json(obj, opts.compact);
+  }
+
+  emit_metrics_if_requested(opts, total_metrics);
+  if (want_js_debug) {
+    emit_js_debug_report(opts, total_js_debug);
+  }
+  return any_error.load() ? 1 : 0;
+}
+
+int run_pack_warc(const CliOptions &opts) {
+  xsel::warc::WarcWriterOptions wopts;
+  wopts.gzip = opts.pack_gzip;
+  std::unique_ptr<xsel::warc::WarcWriter> writer =
+      (opts.pack_warc_out == "-")
+          ? xsel::warc::WarcWriter::to_stream(std::cout, wopts)
+          : xsel::warc::WarcWriter::to_file(opts.pack_warc_out, wopts);
+
+  if (!opts.pack_inputs.empty()) {
+    xsel::warc::pack_paths_to_warc(*writer, opts.pack_inputs,
+                                   opts.pack_base_url);
+  }
+  if (!opts.pack_ndjson.empty()) {
+    if (opts.pack_ndjson == "-") {
+      xsel::warc::pack_ndjson_to_warc(*writer, std::cin);
+    } else {
+      std::ifstream ifs(opts.pack_ndjson);
+      if (!ifs.is_open()) {
+        throw std::runtime_error("Cannot open --pack-ndjson file: " +
+                                 opts.pack_ndjson);
+      }
+      xsel::warc::pack_ndjson_to_warc(*writer, ifs);
+    }
+  }
+  writer->close();
+  return 0;
+}
+#endif
+
 std::vector<std::string_view> collect_args(int argc, char *argv[],
                                            std::vector<std::string> &storage) {
   std::vector<std::string_view> args;
@@ -747,10 +1183,24 @@ int main(int argc, char *argv[]) {
   try {
     const CliOptions opts = parse_args(args);
     validate_options(opts);
+    if (opts.has_pack_warc) {
+#ifdef XSEL_USE_WARC
+      return run_pack_warc(opts);
+#else
+      throw std::runtime_error("xsel2 was built without WARC support (XSEL_USE_WARC=OFF).");
+#endif
+    }
     ScraperTemplate tpl = build_template(opts);
 
     if (opts.has_batch) {
       return run_batch(opts, tpl);
+    }
+    if (opts.has_warc) {
+#ifdef XSEL_USE_WARC
+      return run_warc(opts, tpl);
+#else
+      throw std::runtime_error("xsel2 was built without WARC support (XSEL_USE_WARC=OFF).");
+#endif
     }
 
     const std::string html =

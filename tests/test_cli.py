@@ -690,3 +690,150 @@ def test_cli_batch_metrics_and_js_debug(tmp_path):
     assert trace_file.exists()
     trace = json.loads(trace_file.read_text(encoding="utf-8"))
     assert len(trace["console_logs"]) == 2
+
+
+# ── WARC Support ─────────────────────────────────────────────────────────────
+
+def _make_warc_record(warc_type: str, target_uri: str, content_type: str, payload: bytes, record_id: str) -> bytes:
+    header = (
+        f"WARC/1.0\r\n"
+        f"WARC-Type: {warc_type}\r\n"
+        f"WARC-Record-ID: {record_id}\r\n"
+        f"WARC-Date: 2026-01-01T00:00:00Z\r\n"
+        + (f"WARC-Target-URI: {target_uri}\r\n" if target_uri else "")
+        + f"Content-Type: {content_type}\r\n"
+        f"Content-Length: {len(payload)}\r\n"
+        f"\r\n"
+    ).encode("utf-8")
+    return header + payload + b"\r\n\r\n"
+
+
+def _build_sample_warc() -> bytes:
+    r0 = _make_warc_record("warcinfo", "", "application/warc-fields", b"software: xsel2\r\n", "<urn:uuid:0>")
+    r1 = _make_warc_record(
+        "response",
+        "https://example.com/a",
+        "application/http; msgtype=response",
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><h1>Alpha</h1></html>",
+        "<urn:uuid:1>",
+    )
+    r2 = _make_warc_record(
+        "response",
+        "https://other.org/b",
+        "application/http; msgtype=response",
+        b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\n\r\n<html><h1>Missing</h1></html>",
+        "<urn:uuid:2>",
+    )
+    r3 = _make_warc_record(
+        "response",
+        "https://example.com/c",
+        "application/http; msgtype=response",
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><h1>Gamma</h1></html>",
+        "<urn:uuid:3>",
+    )
+    return r0 + r1 + r2 + r3
+
+
+def test_cli_warc_ndjson_and_gzip_multithread(tmp_path):
+    import gzip
+
+    warc_bytes = _build_sample_warc()
+    warc_path = tmp_path / "sample.warc"
+    warc_gz_path = tmp_path / "sample.warc.gz"
+    warc_path.write_bytes(warc_bytes)
+    warc_gz_path.write_bytes(gzip.compress(warc_bytes))
+
+    res = run_cli(["-s", "h1", "--warc", str(warc_path)])
+    assert res.returncode == 0
+    rows = [json.loads(line) for line in res.stdout.strip().splitlines()]
+    assert len(rows) == 2
+    assert rows[0]["url"] == "https://example.com/a"
+    assert rows[0]["status"] == 200
+    assert rows[0]["content_type"] == "text/html"
+    assert rows[0]["result"] == {"matches": {"text": "Alpha"}}
+    assert rows[1]["url"] == "https://example.com/c"
+    assert rows[1]["result"] == {"matches": {"text": "Gamma"}}
+
+    res_gz = run_cli(["-s", "h1", "--warc", str(warc_gz_path), "--json-array", "-j", "2"])
+    assert res_gz.returncode == 0
+    arr = json.loads(res_gz.stdout)
+    assert len(arr) == 2
+    assert {r["result"]["matches"]["text"] for r in arr} == {"Alpha", "Gamma"}
+
+
+def test_cli_warc_filters_and_stdin(tmp_path):
+    warc_bytes = _build_sample_warc()
+    res = subprocess.run(
+        [str(XSEL_BIN), "-s", "h1", "--warc", "-", "--warc-status", "200,404", "--warc-host", "other.org"],
+        input=warc_bytes,
+        capture_output=True,
+    )
+    assert res.returncode == 0
+    rows = [json.loads(line) for line in res.stdout.decode("utf-8").strip().splitlines()]
+    assert len(rows) == 1
+    assert rows[0]["url"] == "https://other.org/b"
+    assert rows[0]["status"] == 404
+
+
+def test_cli_warc_strict_error_on_malformed(tmp_path):
+    bad_warc = tmp_path / "bad.warc"
+    bad_warc.write_bytes(b"NOT_A_WARC_HEADER\r\n\r\n")
+    res = run_cli(["-s", "h1", "--warc", str(bad_warc), "--strict-warc"])
+    assert res.returncode != 0
+
+
+def test_cli_pack_warc_files_and_ndjson_roundtrip(tmp_path):
+    import zipfile
+
+    site_dir = tmp_path / "site"
+    site_dir.mkdir()
+    (site_dir / "a.html").write_text("<html><body><h1>PackedA</h1></body></html>", encoding="utf-8")
+
+    out_gz = tmp_path / "packed.warc.gz"
+    res_pack = run_cli([
+        "--pack-warc", str(out_gz),
+        "--pack-inputs", str(site_dir),
+        "--pack-base-url", "https://pack.test/",
+    ])
+    assert res_pack.returncode == 0, res_pack.stderr
+
+    res_read = run_cli(["-s", "h1", "--warc", str(out_gz)])
+    assert res_read.returncode == 0, res_read.stderr
+    row = json.loads(res_read.stdout.strip())
+    assert row["url"] == "https://pack.test/a.html"
+    assert row["result"]["matches"]["text"] == "PackedA"
+
+    # NDJSON manifest via stdin
+    out_nd = tmp_path / "ndjson.warc"
+    ndjson_in = json.dumps({
+        "url": "https://nd.test/1",
+        "status": 200,
+        "headers": {"Content-Type": "text/html"},
+        "body": "<html><body><h1>ND1</h1></body></html>",
+    }) + "\n"
+    res_nd = subprocess.run(
+        [str(XSEL_BIN), "--pack-warc", str(out_nd), "--pack-ndjson", "-"],
+        input=ndjson_in.encode("utf-8"),
+        capture_output=True,
+    )
+    assert res_nd.returncode == 0, res_nd.stderr
+
+    res_nd_read = run_cli(["-s", "h1", "--warc", str(out_nd)])
+    assert res_nd_read.returncode == 0, res_nd_read.stderr
+    row_nd = json.loads(res_nd_read.stdout.strip())
+    assert row_nd["url"] == "https://nd.test/1"
+    assert row_nd["result"]["matches"]["text"] == "ND1"
+
+    # WACZ reading via --warc
+    wacz_path = tmp_path / "bundle.wacz"
+    with zipfile.ZipFile(wacz_path, "w") as zf:
+        zf.writestr("datapackage.json", json.dumps({"title": "CLIBundle"}))
+        zf.write(out_gz, "archive/01.warc.gz")
+        zf.write(out_nd, "archive/02.warc")
+
+    res_wacz = run_cli(["-s", "h1", "--warc", str(wacz_path), "--json-array"])
+    assert res_wacz.returncode == 0, res_wacz.stderr
+    arr = json.loads(res_wacz.stdout)
+    assert {r["result"]["matches"]["text"] for r in arr} == {"PackedA", "ND1"}
+
+

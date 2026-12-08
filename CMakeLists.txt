@@ -26,6 +26,7 @@ endif()
 
 # ── Dependencies ─────────────────────────────────────────────────────────────
 option(XSEL_BUILD_WASM "Build xsel2 WebAssembly module" OFF)
+option(XSEL_USE_WARC "Build WARC archive support (requires zlib)" ON)
 option(XSEL_ENABLE_DEBUG_TRACE "Build packages/xsel_debug sub-pack for DSL/step execution debugging" OFF)
 set(LXML2_QUERY_BACKEND "LIBXML2" CACHE STRING "DOM parser backend for lxml2-query: LIBXML2 or LEXBOR")
 set_property(CACHE LXML2_QUERY_BACKEND PROPERTY STRINGS LIBXML2 LEXBOR)
@@ -54,6 +55,7 @@ endif()
 
 if(EMSCRIPTEN)
   set(XSEL_BUILD_WASM ON)
+  set(XSEL_USE_WARC OFF CACHE BOOL "Build WARC archive support (requires zlib)" FORCE)
   if(LXML2_QUERY_BACKEND STREQUAL "LIBXML2")
     set(XSEL_FETCH_LIBXML2 "ON" CACHE STRING
       "Whether to fetch libxml2 from source: AUTO (fallback if not found), ON (always fetch), OFF (require system)" FORCE)
@@ -263,6 +265,75 @@ target_compile_features(digger PUBLIC cxx_std_20)
 target_compile_options(digger PRIVATE ${XSEL_WARN_FLAGS})
 target_link_libraries(digger PUBLIC xsel_common jsoncons)
 
+if(XSEL_USE_WARC AND NOT EMSCRIPTEN)
+  find_package(ZLIB QUIET)
+  if(NOT ZLIB_FOUND)
+    message(STATUS "xsel2: ZLIB not found on system; fetching madler/zlib via CPM")
+    CPMAddPackage(
+      NAME zlib
+      GITHUB_REPOSITORY madler/zlib
+      GIT_TAG v1.3.1
+      GIT_SHALLOW TRUE
+      SYSTEM ON
+      OPTIONS
+        "ZLIB_BUILD_EXAMPLES OFF")
+    if(TARGET zlibstatic AND NOT TARGET ZLIB::ZLIB)
+      add_library(ZLIB::ZLIB ALIAS zlibstatic)
+    endif()
+  endif()
+
+  find_package(zstd QUIET)
+  if(TARGET zstd::libzstd_static AND NOT TARGET XSEL_ZSTD)
+    add_library(XSEL_ZSTD ALIAS zstd::libzstd_static)
+  elseif(TARGET zstd::libzstd_shared AND NOT TARGET XSEL_ZSTD)
+    add_library(XSEL_ZSTD ALIAS zstd::libzstd_shared)
+  elseif(TARGET zstd::libzstd AND NOT TARGET XSEL_ZSTD)
+    add_library(XSEL_ZSTD ALIAS zstd::libzstd)
+  endif()
+  if(NOT TARGET XSEL_ZSTD)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+      pkg_check_modules(LIBZSTD QUIET IMPORTED_TARGET libzstd)
+      if(TARGET PkgConfig::LIBZSTD)
+        add_library(XSEL_ZSTD ALIAS PkgConfig::LIBZSTD)
+      endif()
+    endif()
+  endif()
+  if(NOT TARGET XSEL_ZSTD)
+    message(STATUS "xsel2: zstd not found on system; fetching facebook/zstd via CPM")
+    CPMAddPackage(
+      NAME zstd
+      GITHUB_REPOSITORY facebook/zstd
+      GIT_TAG v1.5.7
+      GIT_SHALLOW TRUE
+      SOURCE_SUBDIR build/cmake
+      SYSTEM ON
+      OPTIONS
+        "ZSTD_BUILD_PROGRAMS OFF"
+        "ZSTD_BUILD_TESTS OFF"
+        "ZSTD_BUILD_SHARED OFF")
+    if(TARGET libzstd_static)
+      add_library(XSEL_ZSTD ALIAS libzstd_static)
+    endif()
+  endif()
+
+  find_package(miniz QUIET)
+  if(NOT TARGET miniz)
+    message(STATUS "xsel2: miniz not found on system; fetching richgel999/miniz via CPM")
+    CPMAddPackage(
+      NAME miniz
+      GITHUB_REPOSITORY richgel999/miniz
+      GIT_TAG 3.0.2
+      GIT_SHALLOW TRUE
+      SYSTEM ON
+      OPTIONS
+        "BUILD_EXAMPLES OFF"
+        "BUILD_TESTS OFF"
+        "AMALGAMATE_SOURCES OFF"
+        "INSTALL_PROJECT OFF")
+  endif()
+endif()
+
 # ── Query library (JMESPath + JSONPath) ──────────────────────────────────────
 add_library(xsel_query STATIC
   src/query/json_query.cpp)
@@ -414,6 +485,33 @@ if(_XSEL_LIBPHONE_TARGET)
   endif()
 endif()
 
+# ── WARC archive library ─────────────────────────────────────────────────────
+if(XSEL_USE_WARC AND NOT EMSCRIPTEN)
+  add_library(xsel_warc STATIC
+    src/warc/byte_source.cpp
+    src/warc/stream_codec.cpp
+    src/warc/zlib_stream.cpp
+    src/warc/zstd_stream.cpp
+    src/warc/buffered_stream.cpp
+    src/warc/http_payload.cpp
+    src/warc/warc_reader.cpp
+    src/warc/byte_sink.cpp
+    src/warc/warc_writer.cpp
+    src/warc/wacz_source.cpp
+    src/warc/warc_pipeline.cpp)
+  target_include_directories(xsel_warc PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_features(xsel_warc PUBLIC cxx_std_20)
+  target_compile_options(xsel_warc PRIVATE ${XSEL_WARN_FLAGS})
+  target_link_libraries(xsel_warc PUBLIC
+    xsel_common
+    ZLIB::ZLIB
+    XSEL_ZSTD
+    miniz
+    absl::strings
+    absl::flat_hash_map
+    jsoncons)
+endif()
+
 # ── Python module target ─────────────────────────────────────────────────────
 if(NOT EMSCRIPTEN)
   pybind11_add_module(_scraperpy src/python/module.cpp)
@@ -421,6 +519,10 @@ if(NOT EMSCRIPTEN)
   target_compile_features(_scraperpy PRIVATE cxx_std_20)
   target_compile_options(_scraperpy PRIVATE ${XSEL_WARN_FLAGS})
   target_link_libraries(_scraperpy PRIVATE scraper)
+  if(XSEL_USE_WARC)
+    target_link_libraries(_scraperpy PRIVATE xsel_warc)
+    target_compile_definitions(_scraperpy PRIVATE XSEL_USE_WARC)
+  endif()
 
   if(DEFINED SCRAPERPY_VERSION_INFO)
     target_compile_definitions(_scraperpy
@@ -464,6 +566,10 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
   target_compile_features(xsel2 PRIVATE cxx_std_20)
   target_compile_options(xsel2 PRIVATE ${XSEL_WARN_FLAGS})
   target_link_libraries(xsel2 PRIVATE scraper Threads::Threads)
+  if(XSEL_USE_WARC)
+    target_link_libraries(xsel2 PRIVATE xsel_warc)
+    target_compile_definitions(xsel2 PRIVATE XSEL_USE_WARC)
+  endif()
 
   if(BUILD_TESTING)
     file(GLOB_RECURSE XSEL_CPP_TEST_SOURCES CONFIGURE_DEPENDS
@@ -476,6 +582,10 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
     target_compile_features(xsel_tests PRIVATE cxx_std_20)
     target_compile_options(xsel_tests PRIVATE ${XSEL_WARN_FLAGS})
     target_link_libraries(xsel_tests PRIVATE scraper Catch2::Catch2WithMain)
+  if(XSEL_USE_WARC)
+    target_link_libraries(xsel_tests PRIVATE xsel_warc)
+    target_compile_definitions(xsel_tests PRIVATE XSEL_USE_WARC)
+  endif()
 
     list(APPEND CMAKE_MODULE_PATH ${Catch2_SOURCE_DIR}/extras)
     include(Catch)

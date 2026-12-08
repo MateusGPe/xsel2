@@ -1,0 +1,126 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "warc/byte_source.hpp"
+#include "warc/zlib_stream.hpp"
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <zlib.h>
+
+namespace {
+
+std::string gzip_compress(std::string_view input, int window_bits = 16 + MAX_WBITS) {
+  z_stream zs{};
+  REQUIRE(deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, window_bits, 8,
+                       Z_DEFAULT_STRATEGY) == Z_OK);
+
+  zs.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(input.data()));
+  zs.avail_in = static_cast<uInt>(input.size());
+
+  std::string out;
+  char buf[4096];
+  int rc = Z_OK;
+  do {
+    zs.next_out = reinterpret_cast<Bytef *>(buf);
+    zs.avail_out = sizeof(buf);
+    rc = deflate(&zs, Z_FINISH);
+    REQUIRE(rc != Z_STREAM_ERROR);
+    const size_t have = sizeof(buf) - zs.avail_out;
+    out.append(buf, have);
+  } while (zs.avail_out == 0);
+
+  REQUIRE(rc == Z_STREAM_END);
+  deflateEnd(&zs);
+  return out;
+}
+
+} // namespace
+
+TEST_CASE("MemoryByteSource reads chunks until EOF", "[warc][stream]") {
+  xsel::warc::MemoryByteSource src("hello world");
+  REQUIRE_FALSE(src.eof());
+
+  char buf[5]{};
+  REQUIRE(src.read(buf, sizeof(buf)) == 5);
+  REQUIRE(std::string(buf, 5) == "hello");
+  REQUIRE_FALSE(src.eof());
+
+  char rest[32]{};
+  REQUIRE(src.read(rest, sizeof(rest)) == 6);
+  REQUIRE(std::string(rest, 6) == " world");
+  REQUIRE(src.read(rest, sizeof(rest)) == 0);
+  REQUIRE(src.eof());
+}
+
+TEST_CASE("IstreamByteSource reads stream until EOF", "[warc][stream]") {
+  std::istringstream iss("line1\nline2\n");
+  xsel::warc::IstreamByteSource src(iss);
+
+  char buf[64]{};
+  std::string total;
+  while (!src.eof()) {
+    const size_t n = src.read(buf, 4);
+    total.append(buf, n);
+  }
+  REQUIRE(total == "line1\nline2\n");
+}
+
+TEST_CASE("FileByteSource reads file and rejects missing path", "[warc][stream]") {
+  const auto tmp_path =
+      std::filesystem::temp_directory_path() / "xsel_warc_test_file_source.txt";
+  {
+    std::ofstream ofs(tmp_path, std::ios::binary);
+    ofs << "abc123";
+  }
+
+  xsel::warc::FileByteSource src(tmp_path.string());
+  char buf[16]{};
+  const size_t n = src.read(buf, sizeof(buf));
+  REQUIRE(std::string(buf, n) == "abc123");
+  REQUIRE(src.read(buf, sizeof(buf)) == 0);
+  REQUIRE(src.eof());
+
+  std::filesystem::remove(tmp_path);
+  REQUIRE_THROWS(xsel::warc::FileByteSource(tmp_path.string()));
+}
+
+TEST_CASE("ZlibDecompressor handles single and multi-member gzip", "[warc][zlib]") {
+  const std::string part1 = "WARC/1.0\r\nWARC-Type: warcinfo\r\n\r\n";
+  const std::string part2 = "WARC/1.0\r\nWARC-Type: response\r\n\r\n<html>ok</html>";
+
+  const std::string gz_single = gzip_compress(part1);
+  REQUIRE(xsel::warc::decompress_buffer(gz_single,
+                                        xsel::warc::ZlibDecompressor::Mode::Gzip) ==
+          part1);
+
+  const std::string gz_multi = gzip_compress(part1) + gzip_compress(part2);
+  REQUIRE(xsel::warc::decompress_buffer(gz_multi,
+                                        xsel::warc::ZlibDecompressor::Mode::Gzip) ==
+          part1 + part2);
+}
+
+TEST_CASE("ZlibDecompressor handles zlib deflate and raw deflate", "[warc][zlib]") {
+  const std::string payload = "hello deflate world";
+  const std::string zlib_bytes = gzip_compress(payload, MAX_WBITS);
+  const std::string raw_bytes = gzip_compress(payload, -MAX_WBITS);
+
+  REQUIRE(xsel::warc::decompress_buffer(
+              zlib_bytes, xsel::warc::ZlibDecompressor::Mode::Deflate) == payload);
+  REQUIRE(xsel::warc::decompress_buffer(
+              raw_bytes, xsel::warc::ZlibDecompressor::Mode::RawDeflate) == payload);
+}
+
+TEST_CASE("ZlibDecompressor enforces max_output_bytes and rejects corrupt data",
+          "[warc][zlib]") {
+  const std::string big(1024, 'A');
+  const std::string gz = gzip_compress(big);
+
+  REQUIRE_THROWS(xsel::warc::decompress_buffer(
+      gz, xsel::warc::ZlibDecompressor::Mode::Gzip, 128));
+  REQUIRE_THROWS(xsel::warc::decompress_buffer(
+      "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff" "not-valid-deflate",
+      xsel::warc::ZlibDecompressor::Mode::Gzip));
+}

@@ -9,6 +9,9 @@ try:
         InsertOptions,
         ScraperPy,
         Value,
+        WarcReader,
+        WarcRecord,
+        WarcWriter,
         __version__,
         jmespath_eval,
         json_parse,
@@ -18,6 +21,7 @@ try:
         parse_dsl_string,
         parse_js,
         scrape_many,
+        scrape_warc,
     )
 except ModuleNotFoundError:
     from ._scraperpy import (
@@ -30,6 +34,9 @@ except ModuleNotFoundError:
         InsertOptions,
         ScraperPy,
         Value,
+        WarcReader,
+        WarcRecord,
+        WarcWriter,
         __version__,
         jmespath_eval,
         json_parse,
@@ -39,6 +46,7 @@ except ModuleNotFoundError:
         parse_dsl_string,
         parse_js,
         scrape_many,
+        scrape_warc,
     )
 
 try:
@@ -63,6 +71,9 @@ __all__ = [
     "InsertOptions",
     "ScraperPy",
     "Value",
+    "WarcReader",
+    "WarcRecord",
+    "WarcWriter",
     "__version__",
     "jmespath_eval",
     "json_parse",
@@ -72,4 +83,5 @@ __all__ = [
     "parse_dsl_string",
     "parse_js",
     "scrape_many",
+    "scrape_warc",
 ]
