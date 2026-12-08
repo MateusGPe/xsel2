@@ -1,0 +1,113 @@
+name: Build & Publish Debug CLI
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: debug-cli-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug-cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+          - os: macos-15
+            platform: macos-arm64
+          - os: macos-15-intel
+            platform: macos-x86_64
+          - os: windows-latest
+            platform: windows-amd64
+
+    runs-on: ${{ matrix.target.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install libphonenumber (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libphonenumber-dev
+
+      - name: Install libphonenumber (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install libphonenumber
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix)" >> "$GITHUB_ENV"
+
+      - name: Install libphonenumber (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install libphonenumber:x64-windows-static-md
+          $toolchain = ($env:VCPKG_INSTALLATION_ROOT -replace '\\', '/') + "/scripts/buildsystems/vcpkg.cmake"
+          "VCPKG_CMAKE_ARGS=-DCMAKE_TOOLCHAIN_FILE=$toolchain -DVCPKG_TARGET_TRIPLET=x64-windows-static-md" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Configure Release Debug CLI (full)
+        run: >
+          cmake -B build-cli
+          -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTING=OFF
+          -DXSEL_ENABLE_DEBUG_TRACE=ON
+          -DLXML2_QUERY_BACKEND=LEXBOR
+          -DXSEL_USE_XPATH3=ON
+          -DXSEL_USE_QUICKJS=ON
+          -DXSEL_USE_AES=ON
+          -DXSEL_USE_PHONE=ON
+          -DXSEL_USE_LIBPHONENUMBER=ON
+          -DLXML2_QUERY_HTML5=OFF
+          -DLXML2_QUERY_CSS_RE2=ON
+          ${{ env.VCPKG_CMAKE_ARGS }}
+
+      - name: Build xsel2-dbg CLI (full)
+        run: cmake --build build-cli --config Release --target xsel2-dbg --parallel
+
+      - name: Smoke test xsel2-dbg CLI (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          ./build-cli/packages/xsel_debug/xsel2-dbg --help > /dev/null
+          printf 'smoke = Scraper() | $("p") { text | format_phone("US", "E164") -> "phone" }\n' > /tmp/smoke.dsl
+          out=$(./build-cli/packages/xsel_debug/xsel2-dbg -d /tmp/smoke.dsl --html "<p>(650) 253-0000</p>" --step-trace --step-trace-file /tmp/trace.json -c)
+          echo "Smoke test output: $out"
+          test "$out" = '{"phone":"+16502530000"}'
+          test -s /tmp/trace.json
+
+      - name: Smoke test xsel2-dbg CLI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./build-cli/packages/xsel_debug/Release/xsel2-dbg.exe --help | Out-Null
+          $dsl = Join-Path $env:RUNNER_TEMP "smoke.dsl"
+          $trace = Join-Path $env:RUNNER_TEMP "trace.json"
+          'smoke = Scraper() | $("p") { text | format_phone("US", "E164") -> "phone" }' | Set-Content -Path $dsl -Encoding utf8
+          $out = (& ./build-cli/packages/xsel_debug/Release/xsel2-dbg.exe -d $dsl --html "<p>(650) 253-0000</p>" --step-trace --step-trace-file $trace -c).Trim()
+          Write-Host "Smoke test output: $out"
+          if ($out -ne '{"phone":"+16502530000"}') { throw "Unexpected smoke test output: $out" }
+          if (-not (Test-Path $trace) -or (Get-Item $trace).Length -eq 0) { throw "Missing or empty trace file" }
+
+      - name: Package Debug CLI archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          tar -C build-cli/packages/xsel_debug -czf "dist/xsel2-dbg-${{ matrix.target.platform }}-full.tar.gz" xsel2-dbg
+
+      - name: Package Debug CLI archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path build-cli/packages/xsel_debug/Release/xsel2-dbg.exe -DestinationPath "dist/xsel2-dbg-${{ matrix.target.platform }}-full.zip"
+
+      - name: Upload Debug CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xsel2-dbg-cli-${{ matrix.target.platform }}-full
+          path: dist/*
