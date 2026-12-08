@@ -89,4 +89,20 @@ private:
   InsertOptions insert_opts_;
 };
 
+/// Emits the JsSession's shim_state() JSON into `dict[key]` (or `values`).
+class JsShimStateStep final : public ContextAwareStep {
+public:
+  explicit JsShimStateStep(std::string_view key = "",
+                           InsertOptions insert_opts = {})
+      : key_(key), insert_opts_(insert_opts) {}
+
+  using ContextAwareStep::apply;
+  void apply(Node node, std::vector<std::string> &values, jsoncons::json &dict,
+             ExecutionContext &ctx) override;
+
+private:
+  std::string key_;
+  InsertOptions insert_opts_;
+};
+
 } // namespace scraper

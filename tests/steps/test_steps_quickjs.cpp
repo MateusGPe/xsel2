@@ -155,4 +155,31 @@ TEST_CASE("Scraper & DSL: js_mock, js_spy, and js_debug", "[quickjs][dsl]") {
     REQUIRE(out["debug_report"]["calls"][0]["path"].as<std::string>() ==
             "window.track");
   }
+
+  SECTION("Scraper js_shim_state() and DSL js_shim_state() recover shim data") {
+    const char *shim_html = R"(
+      <html><body><script>
+        localStorage.setItem("token", "tok123");
+        document.cookie = "user=alice";
+        window.myResult = { count: 7 };
+      </script></body></html>
+    )";
+    scraper::ScraperBuilder s;
+    s.set_js_debug(scraper::js::JsDebugConfig::detect_mocks());
+    s.ExecScripts("script").JsShimState("shim_state");
+    auto out = s.scrape_from_string(shim_html);
+    REQUIRE(out["shim_state"]["local_storage"]["token"].as<std::string>() == "tok123");
+    REQUIRE(out["shim_state"]["cookies"]["user"].as<std::string>() == "alice");
+    REQUIRE(out["shim_state"]["window_globals"]["myResult"]["count"].as<int>() == 7);
+    REQUIRE(s.js_shim_state().local_storage.at("token") == "tok123");
+
+    scraper::dsl::DslParser parser;
+    auto scrapers = parser.parse(R"DSL(
+      s = Scraper()
+        | exec_scripts("script")
+        | js_shim_state("state")
+    )DSL");
+    auto dsl_out = scrapers.at("s").scrape_from_string(shim_html);
+    REQUIRE(dsl_out["state"]["local_storage"]["token"].as<std::string>() == "tok123");
+  }
 }

@@ -625,6 +625,40 @@ def test_cli_js_debug_and_mock(tmp_path):
     assert strict_res.returncode != 0
 
 
+def test_cli_js_detect_mocks_and_state_file(tmp_path):
+    if not _has_quickjs(tmp_path):
+        pytest.skip("Built without QuickJS (XSEL_USE_QUICKJS=OFF)")
+    dsl_file = tmp_path / "detect_mocks.dsl"
+    dsl_file.write_text(
+        's = Scraper() | exec_scripts("script") | js_shim_state("shim")\n',
+        encoding="utf-8",
+    )
+    html = (
+        '<html><body><script>'
+        'const x = window.missingCfg.token;'
+        'localStorage.setItem("k", "v");'
+        'document.cookie = "c=1";'
+        'fetch("https://api.example.com/items").catch(() => {});'
+        '</script></body></html>'
+    )
+    state_file = tmp_path / "state.json"
+    res = run_cli([
+        "-d", str(dsl_file),
+        "--html", html,
+        "--js-detect-mocks",
+        "--js-shim-state",
+        "--js-state-file", str(state_file),
+    ])
+    assert res.returncode == 0
+    out = json.loads(res.stdout)
+    assert out["shim"]["local_storage"]["k"] == "v"
+    assert state_file.exists()
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    assert state["local_storage"]["k"] == "v"
+    assert state["cookies"]["c"] == "1"
+    assert "needed_mocks" in res.stderr or "js_mock" in res.stderr
+
+
 def test_cli_batch_metrics_and_js_debug(tmp_path):
     if not _has_quickjs(tmp_path):
         pytest.skip("Built without QuickJS (XSEL_USE_QUICKJS=OFF)")

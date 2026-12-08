@@ -207,6 +207,29 @@ JSValue js_native_record_missing(JSContext *ctx, JSValueConst, int argc,
   return JS_UNDEFINED;
 }
 
+JSValue js_native_record_needed_mock(JSContext *ctx, JSValueConst, int argc,
+                                     JSValueConst *argv, int,
+                                     JSValueConst *func_data) {
+  JsDebugStore *store = store_from_func_data(ctx, func_data);
+  if (!store || argc < 4) {
+    return JS_UNDEFINED;
+  }
+  auto get_s = [&](int i) {
+    detail::JsStr s(ctx, argv[i]);
+    return s ? std::string(s.ptr, s.len) : std::string{};
+  };
+  JsNeededMockRecord rec;
+  rec.kind = get_s(0);
+  rec.target = get_s(1);
+  rec.key = get_s(2);
+  rec.path = get_s(3);
+  if (argc >= 5 && !JS_IsUndefined(argv[4])) {
+    rec.sample_args = safe_js_to_json(ctx, argv[4]);
+  }
+  store->record_needed_mock(std::move(rec));
+  return JS_UNDEFINED;
+}
+
 JSValue js_native_debug_report(JSContext *ctx, JSValueConst, int,
                                JSValueConst *, int, JSValueConst *func_data) {
   JsDebugStore *store = store_from_func_data(ctx, func_data);
@@ -358,6 +381,8 @@ void install_debug_runtime(JSContext *ctx, JsDebugStore &store) {
                     &js_native_record_console, 2, store);
   register_store_fn(ctx, global.val, "__xsel_native_record_missing",
                     &js_native_record_missing, 4, store);
+  register_store_fn(ctx, global.val, "__xsel_native_record_needed_mock",
+                    &js_native_record_needed_mock, 5, store);
   register_store_fn(ctx, global.val, "__xsel_native_debug_report",
                     &js_native_debug_report, 0, store);
   register_store_fn(ctx, global.val, "__xsel_native_debug_clear",
@@ -397,6 +422,10 @@ void install_debug_runtime(JSContext *ctx, JsDebugStore &store) {
         "document.querySelector",
         "document.querySelectorAll",
         "document.getElementById",
+        "document.getElementsByTagName",
+        "document.getElementsByClassName",
+        "history.pushState",
+        "performance.now",
     };
     for (const char *p : kShimPaths) {
       try {
@@ -622,17 +651,133 @@ void ensure_call_wrapper(JSContext *ctx, JsDebugStore &store) {
               return res;
             } catch (err) {
               const msg = err && err.message ? String(err.message) : String(err);
-              global.__xsel_native_record_call(path, args, undefined, true, msg);
-              throw err;
-            }
-          };
-          wrapped.__xsel_spied = true;
-          return wrapped;
-        };
+        global.__xsel_native_record_call(path, args, undefined, true, msg);
+        throw err;
       }
+    };
+    wrapped.__xsel_spied = true;
+    return wrapped;
+  };
+}
     })(globalThis);
   )JS",
             "<debug_call_wrapper>");
+}
+
+void record_eval_error(JsDebugStore &store, std::string_view err_msg) {
+  // QuickJS formats ReferenceError as: "ReferenceError: 'foo' is not defined"
+  constexpr std::string_view kRefPrefix = "ReferenceError: ";
+  size_t pos = err_msg.find(kRefPrefix);
+  if (pos != std::string_view::npos) {
+    std::string_view rest = err_msg.substr(pos + kRefPrefix.size());
+    std::string sym;
+    if (!rest.empty() && rest.front() == '\'') {
+      size_t end_q = rest.find('\'', 1);
+      if (end_q != std::string_view::npos) {
+        sym = std::string(rest.substr(1, end_q - 1));
+      }
+    } else {
+      size_t sp = rest.find(' ');
+      sym = std::string(sp == std::string_view::npos ? rest : rest.substr(0, sp));
+    }
+    if (!sym.empty()) {
+      JsNeededMockRecord rec;
+      rec.kind = "global_error";
+      rec.target = "globalThis";
+      rec.key = sym;
+      rec.path = "window." + sym;
+      store.record_needed_mock(std::move(rec));
+      return;
+    }
+  }
+  constexpr std::string_view kTypePrefix = "TypeError: ";
+  if (err_msg.find(kTypePrefix) != std::string_view::npos) {
+    size_t nl = err_msg.find('\n');
+    std::string first_line(
+        nl == std::string_view::npos ? err_msg : err_msg.substr(0, nl));
+    JsNeededMockRecord rec;
+    rec.kind = "global_error";
+    rec.target = "globalThis";
+    rec.key = first_line;
+    rec.path = "window";
+    store.record_needed_mock(std::move(rec));
+  }
+}
+
+JsShimState collect_shim_state(JSContext *ctx) {
+  JsShimState state;
+  if (ctx == nullptr) {
+    return state;
+  }
+  detail::JsValueGuard raw(ctx, call_js_helper(ctx, "__xsel_get_shim_state", 0, nullptr));
+  if (JS_IsException(raw.val)) {
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    return state;
+  }
+  if (JS_IsUndefined(raw.val) || JS_IsNull(raw.val)) {
+    return state;
+  }
+  jsoncons::json j = safe_js_to_json(ctx, raw.val);
+  if (!j.is_object()) {
+    return state;
+  }
+
+  auto read_str_map = [](const jsoncons::json &src,
+                         std::map<std::string, std::string> &dst) {
+    if (!src.is_object()) return;
+    for (const auto &kv : src.object_range()) {
+      dst[std::string(kv.key())] = kv.value().is_string()
+                                       ? kv.value().as<std::string>()
+                                       : kv.value().to_string();
+    }
+  };
+
+  for (const auto &kv : j.object_range()) {
+    std::string_view k = kv.key();
+    const jsoncons::json &v = kv.value();
+    if (k == "local_storage") {
+      read_str_map(v, state.local_storage);
+    } else if (k == "session_storage") {
+      read_str_map(v, state.session_storage);
+    } else if (k == "cookies") {
+      read_str_map(v, state.cookies);
+    } else if (k == "location_href" && v.is_string()) {
+      state.location_href = v.as<std::string>();
+    } else if (k == "history" && v.is_object()) {
+      if (v.contains("length") && v["length"].is_number()) {
+        state.history_length = v["length"].as<int>();
+      }
+      if (v.contains("state")) {
+        state.history_state = v["state"];
+      }
+    } else if (k == "fetch_requests" && v.is_array()) {
+      for (const auto &item : v.array_range()) {
+        if (!item.is_object()) continue;
+        JsFetchRequestRecord r;
+        if (item.contains("url") && item["url"].is_string()) r.url = item["url"].as<std::string>();
+        if (item.contains("method") && item["method"].is_string()) r.method = item["method"].as<std::string>();
+        if (item.contains("headers") && item["headers"].is_object()) r.headers = item["headers"];
+        if (item.contains("body") && item["body"].is_string()) r.body = item["body"].as<std::string>();
+        if (item.contains("matched") && item["matched"].is_bool()) r.matched = item["matched"].as<bool>();
+        state.fetch_requests.push_back(std::move(r));
+      }
+    } else if (k == "beacons" && v.is_array()) {
+      for (const auto &item : v.array_range()) {
+        if (!item.is_object()) continue;
+        JsBeaconRecord r;
+        if (item.contains("url") && item["url"].is_string()) r.url = item["url"].as<std::string>();
+        if (item.contains("data") && item["data"].is_string()) r.data = item["data"].as<std::string>();
+        state.beacons.push_back(std::move(r));
+      }
+    } else if (k == "performance_entries" && v.is_array()) {
+      state.performance_entries = v;
+    } else if (k == "window_globals" && v.is_object()) {
+      state.window_globals = v;
+    } else {
+      state.extra[std::string(k)] = v;
+    }
+  }
+  return state;
 }
 
 } // namespace scraper::js::qjs_debug

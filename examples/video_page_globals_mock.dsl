@@ -9,7 +9,7 @@
 let EXTRACT_GLOBALS_JS = "
     (() => {
         const base = new Set(window.__xsel_base_keys || []);
-        const keep = new Set(['dataLayer', 'ytcfg', 'ytInitialPlayerResponse', 'ytInitialData']);
+        const keep = new Set(['dataLayer', 'ytcfg', 'ytInitialPlayerResponse', 'ytInitialData', 'screen']);
         const out = {};
         for (const k of Object.keys(globalThis)) {
             if (k === '__xsel_base_keys') continue;

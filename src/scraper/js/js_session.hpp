@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <jsoncons/json.hpp>
 #include <lxml2-query.h>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -18,11 +19,44 @@ struct JsLimits {
   size_t timeout_ms = 2000;                             // 2s per eval
 };
 
+/// Customization options for the embedded browser shim environment.
+struct JsShimConfig {
+  bool enable_storage = true;
+  bool enable_fetch_stub = true;
+  bool enable_observers = true;
+  bool enable_timers = true;
+  bool enable_dom_polyfills = true;
+  bool enable_crypto = true;
+  bool enable_encoding = true;
+
+  std::string user_agent = "Mozilla/5.0 (X11; Linux x86_64) xsel2/0.7";
+  std::string platform = "Linux x86_64";
+  std::string language = "en-US";
+  std::vector<std::string> languages = {"en-US", "en"};
+
+  int screen_width = 1920;
+  int screen_height = 1080;
+  int inner_width = 1920;
+  int inner_height = 1080;
+  double device_pixel_ratio = 1.0;
+
+  std::string referrer;
+  std::vector<std::string> initial_cookies;
+  std::map<std::string, std::string> initial_local_storage;
+  std::map<std::string, std::string> initial_session_storage;
+  int max_interval_ticks = 3;
+  std::string custom_init_js;
+};
+
+[[nodiscard]] jsoncons::json shim_config_to_json(const JsShimConfig &cfg);
+[[nodiscard]] JsShimConfig json_to_shim_config(const jsoncons::json &j);
+
 /// Configuration for creating a per-document JsSession.
 struct JsConfig {
   JsLimits limits{};
   bool enable_browser_shims = true;
   std::string url = "about:blank";
+  JsShimConfig shims{};
   JsDebugConfig debug{};
   std::shared_ptr<JsTraceSink> trace_sink;
 };
@@ -32,12 +66,46 @@ struct JsEvalBindings {
   lxq::NativeNodePtr node = nullptr;
   const std::vector<std::string> *values = nullptr;
   const jsoncons::json *dict = nullptr;
+  lxq::NativeNodePtr current_script = nullptr;
 };
 
 /// Result of evaluating a JS snippet. `has_value` is false when JS returns `undefined`.
 struct JsEvalResult {
   bool has_value = false;
   jsoncons::json value = jsoncons::json::null();
+};
+
+/// Recorded outbound `fetch()` call captured by the browser shim.
+struct JsFetchRequestRecord {
+  std::string url;
+  std::string method = "GET";
+  jsoncons::json headers = jsoncons::json::object();
+  std::string body;
+  bool matched = false;
+};
+
+/// Recorded `navigator.sendBeacon()` call captured by the browser shim.
+struct JsBeaconRecord {
+  std::string url;
+  std::string data;
+};
+
+/// Snapshot of data written to browser shims and globals during a JsSession.
+struct JsShimState {
+  std::map<std::string, std::string> local_storage;
+  std::map<std::string, std::string> session_storage;
+  std::map<std::string, std::string> cookies;
+  std::string location_href;
+  int history_length = 1;
+  jsoncons::json history_state = jsoncons::json::null();
+  std::vector<JsFetchRequestRecord> fetch_requests;
+  std::vector<JsBeaconRecord> beacons;
+  jsoncons::json performance_entries = jsoncons::json::array();
+  jsoncons::json window_globals = jsoncons::json::object();
+  std::map<std::string, jsoncons::json> extra;
+
+  [[nodiscard]] bool empty() const noexcept;
+  [[nodiscard]] jsoncons::json to_json() const;
 };
 
 /**
@@ -69,6 +137,9 @@ public:
 
   /// Clears accumulated trace records in this session.
   virtual void clear_debug_report() = 0;
+
+  /// Returns a snapshot of data set on browser shims and new window globals.
+  [[nodiscard]] virtual JsShimState shim_state() const = 0;
 
   // ── Convenience mock helpers (delegate to apply_mock) ────────────────────
   void mock_value(std::string_view path, const jsoncons::json &value) {

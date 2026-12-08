@@ -37,6 +37,14 @@ struct JsDebugConfig {
     cfg.echo_console_stderr = echo_stderr;
     return cfg;
   }
+
+  /// Convenience preset for detecting all needed mocks without aborting on the first miss.
+  [[nodiscard]] static JsDebugConfig
+  detect_mocks(bool echo_stderr = false) noexcept {
+    JsDebugConfig cfg = all(MissingAccessMode::AutoStub, echo_stderr);
+    cfg.trace_dom_mutations = false;
+    return cfg;
+  }
 };
 
 struct JsCallRecord {
@@ -71,12 +79,26 @@ struct JsConsoleRecord {
   jsoncons::json args = jsoncons::json::array();
 };
 
+/// Deduplicated, actionable mock requirement detected during JS execution.
+struct JsNeededMockRecord {
+  std::string kind;   // "value" | "fn" | "fetch" | "storage" | "cookie" | "match_media" | "global_error"
+  std::string target; // e.g. "window", "localStorage", "fetch", "document.cookie"
+  std::string key;    // property name, URL, storage key, media query, or symbol
+  std::string path;   // dotted JS path or URL pattern
+  size_t count = 1;
+  jsoncons::json sample_args = jsoncons::json::array();
+  std::string suggested_dsl;
+  std::string suggested_python;
+  std::string suggested_cli;
+};
+
 /// Aggregated trace snapshot produced by a JsSession.
 struct JsDebugReport {
   std::vector<JsCallRecord> calls;
   std::vector<JsDomMutationRecord> mutations;
   std::vector<JsMissingAccessRecord> missing_accesses;
   std::vector<JsConsoleRecord> console_logs;
+  std::vector<JsNeededMockRecord> needed_mocks;
   std::vector<std::string> mocked_paths;
   size_t dropped_entries = 0;
 
@@ -153,6 +175,7 @@ public:
   void record_mutation(JsDomMutationRecord rec);
   void record_missing_access(JsMissingAccessRecord rec);
   void record_console(JsConsoleRecord rec);
+  void record_needed_mock(JsNeededMockRecord rec);
   void add_mocked_path(std::string path);
 
   [[nodiscard]] JsDebugReport report() const { return report_; }

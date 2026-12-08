@@ -536,29 +536,41 @@ PYBIND11_MODULE(_scraperpy, m) {
              self.set_js_browser_shims(enabled);
            },
            py::arg("enabled") = true)
+      .def("set_js_shim_config",
+           [](ScraperPy &self, const py::dict &config) {
+             self.set_js_shim_config(
+                 scraper::js::json_to_shim_config(xsel::python::python_to_json(config)));
+           },
+           py::arg("config"))
       .def(
           "set_js_debug",
           [](ScraperPy &self, bool enabled, bool trace_calls,
              bool trace_dom_mutations, bool trace_missing_access,
              std::string_view missing_access_mode, bool capture_console,
-             bool echo_console_stderr, size_t max_trace_entries) {
+             bool echo_console_stderr, size_t max_trace_entries,
+             bool detect_mocks) {
             scraper::js::JsDebugConfig cfg;
-            cfg.enabled = enabled;
-            cfg.trace_calls = enabled && trace_calls;
-            cfg.trace_dom_mutations = enabled && trace_dom_mutations;
-            cfg.trace_missing_access = enabled && trace_missing_access;
-            cfg.capture_console = enabled && capture_console;
-            cfg.echo_console_stderr = echo_console_stderr;
-            cfg.max_trace_entries = max_trace_entries;
-            if (missing_access_mode == "stub") {
-              cfg.missing_access_mode =
-                  scraper::js::MissingAccessMode::AutoStub;
-            } else if (missing_access_mode == "strict") {
-              cfg.missing_access_mode =
-                  scraper::js::MissingAccessMode::StrictThrow;
+            if (detect_mocks && enabled) {
+              cfg = scraper::js::JsDebugConfig::detect_mocks(echo_console_stderr);
+              cfg.max_trace_entries = max_trace_entries;
             } else {
-              cfg.missing_access_mode =
-                  scraper::js::MissingAccessMode::LogOnly;
+              cfg.enabled = enabled;
+              cfg.trace_calls = enabled && trace_calls;
+              cfg.trace_dom_mutations = enabled && trace_dom_mutations;
+              cfg.trace_missing_access = enabled && trace_missing_access;
+              cfg.capture_console = enabled && capture_console;
+              cfg.echo_console_stderr = echo_console_stderr;
+              cfg.max_trace_entries = max_trace_entries;
+              if (missing_access_mode == "stub") {
+                cfg.missing_access_mode =
+                    scraper::js::MissingAccessMode::AutoStub;
+              } else if (missing_access_mode == "strict") {
+                cfg.missing_access_mode =
+                    scraper::js::MissingAccessMode::StrictThrow;
+              } else {
+                cfg.missing_access_mode =
+                    scraper::js::MissingAccessMode::LogOnly;
+              }
             }
             self.set_js_debug(cfg);
           },
@@ -568,7 +580,8 @@ PYBIND11_MODULE(_scraperpy, m) {
           py::arg("missing_access_mode") = "log",
           py::arg("capture_console") = true,
           py::arg("echo_console_stderr") = false,
-          py::arg("max_trace_entries") = 4096)
+          py::arg("max_trace_entries") = 4096,
+          py::arg("detect_mocks") = false)
       .def(
           "js_mock_value",
           [](ScraperPy &self, std::string_view path, const py::object &val) {
@@ -607,6 +620,16 @@ PYBIND11_MODULE(_scraperpy, m) {
              return xsel::python::json_to_python(
                  self.js_debug_report().to_json());
            })
+      .def("js_needed_mocks",
+           [](const ScraperPy &self) {
+             return xsel::python::json_to_python(
+                 self.js_debug_report().to_json()["needed_mocks"]);
+           })
+      .def("js_shim_state",
+           [](const ScraperPy &self) {
+             return xsel::python::json_to_python(
+                 self.js_shim_state().to_json());
+           })
       .def(
           "js_mock",
           [](ScraperPy &self, std::string_view path,
@@ -618,6 +641,11 @@ PYBIND11_MODULE(_scraperpy, m) {
       .def("js_debug",
            [](ScraperPy &self, std::string_view key) -> ScraperPy & {
              return self.JsDebug(key);
+           },
+           py::arg("key") = "", py::return_value_policy::reference_internal)
+      .def("js_shim_state",
+           [](ScraperPy &self, std::string_view key) -> ScraperPy & {
+             return self.JsShimState(key);
            },
            py::arg("key") = "", py::return_value_policy::reference_internal)
       .def("exec_scripts", &ScraperPy::ExecScripts,

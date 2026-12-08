@@ -119,6 +119,13 @@ public:
     return js_config_.enable_browser_shims;
   }
 
+  void set_js_shim_config(js::JsShimConfig cfg) {
+    js_config_.shims = std::move(cfg);
+  }
+  [[nodiscard]] const js::JsShimConfig &js_shim_config() const noexcept {
+    return js_config_.shims;
+  }
+
   [[nodiscard]] const js::JsConfig &js_config() const noexcept {
     return js_config_;
   }
@@ -152,6 +159,10 @@ public:
 
   [[nodiscard]] const js::JsDebugReport &js_debug_report() const noexcept {
     return last_js_debug_report_;
+  }
+
+  [[nodiscard]] const js::JsShimState &js_shim_state() const noexcept {
+    return last_js_shim_state_;
   }
 
   [[nodiscard]] const std::vector<std::shared_ptr<Extractor>> &
@@ -201,6 +212,7 @@ protected:
   std::vector<js::JsMockSpec> js_mocks_;
   std::vector<std::string> js_spies_;
   js::JsDebugReport last_js_debug_report_;
+  js::JsShimState last_js_shim_state_;
 };
 
 template <typename Derived> class ScraperBuilderBase : public Scraper {
@@ -1239,6 +1251,12 @@ public:
 
   Derived &JsDebug(std::string_view key = "", InsertOptions insert_opts = {}) {
     add_step(std::make_shared<JsDebugStep>(key, insert_opts));
+    return self();
+  }
+
+  Derived &JsShimState(std::string_view key = "",
+                       InsertOptions insert_opts = {}) {
+    add_step(std::make_shared<JsShimStateStep>(key, insert_opts));
     return self();
   }
 

@@ -31,7 +31,8 @@ Scraper::Scraper(const Scraper &other)
       max_digger_tokens_(other.max_digger_tokens_),
       js_config_(other.js_config_), js_mocks_(other.js_mocks_),
       js_spies_(other.js_spies_),
-      last_js_debug_report_(other.last_js_debug_report_) {}
+      last_js_debug_report_(other.last_js_debug_report_),
+      last_js_shim_state_(other.last_js_shim_state_) {}
 
 Scraper &Scraper::operator=(const Scraper &other) {
   if (this != &other) {
@@ -48,6 +49,7 @@ Scraper &Scraper::operator=(const Scraper &other) {
     js_mocks_ = other.js_mocks_;
     js_spies_ = other.js_spies_;
     last_js_debug_report_ = other.last_js_debug_report_;
+    last_js_shim_state_ = other.last_js_shim_state_;
   }
   return *this;
 }
@@ -194,8 +196,10 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
           active_session->dom_mutation_count();
     }
     last_js_debug_report_ = active_session->debug_report();
+    last_js_shim_state_ = active_session->shim_state();
   } else {
     last_js_debug_report_ = js::JsDebugReport{};
+    last_js_shim_state_ = js::JsShimState{};
   }
 }
 

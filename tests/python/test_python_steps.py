@@ -489,6 +489,41 @@ def test_quickjs_debug_and_mocks():
     assert any(m["property"] == "chrome" for m in rep["missing_accesses"])
 
 
+@pytest.mark.skipif(
+    not getattr(sp, "HAS_QUICKJS", True),
+    reason="Built without QuickJS (XSEL_USE_QUICKJS=OFF)",
+)
+def test_quickjs_needed_mocks_and_shim_state():
+    html = """
+    <html><body>
+      <script>
+        const key = window.apiConfig.secretKey;
+        const ls = localStorage.getItem("auth");
+        localStorage.setItem("saved", "yes");
+        document.cookie = "session=s1";
+        window.extracted = { ok: true };
+        fetch("https://api.example.com/v1").catch(() => {});
+      </script>
+    </body></html>
+    """
+    s = sp.ScraperPy()
+    s.set_js_debug(True, detect_mocks=True)
+    s.exec_scripts("script")
+    s.js_shim_state("shim")
+
+    out = s.from_string(html)
+    assert out["shim"]["local_storage"]["saved"] == "yes"
+    assert out["shim"]["cookies"]["session"] == "s1"
+    assert out["shim"]["window_globals"]["extracted"]["ok"] is True
+
+    st = s.js_shim_state()
+    assert st["local_storage"]["saved"] == "yes"
+    needed = s.js_needed_mocks()
+    assert any(m["kind"] == "fetch" and "api.example.com/v1" in m["key"] for m in needed)
+    assert any(m["kind"] == "storage" and m["key"] == "auth" for m in needed)
+    assert any(m["kind"] == "value" and "apiConfig" in m["path"] for m in needed)
+
+
 def test_new_wave_steps_python_bindings():
     html = """
     <div class="card" data-id="99">

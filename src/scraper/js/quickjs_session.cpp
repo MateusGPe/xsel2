@@ -17,9 +17,35 @@ namespace scraper::js {
 
 namespace {
 
-const char kBrowserShimsJs[] =
+std::string assemble_browser_shims_js() {
+  std::string s = "(function(global) {\n\"use strict\";\n";
+  s +=
+#include "scraper/js/shims/00_core.inc"
+      ;
+  s +=
+#include "scraper/js/shims/10_url.inc"
+      ;
+  s +=
+#include "scraper/js/shims/20_encoding_crypto.inc"
+      ;
+  s +=
+#include "scraper/js/shims/30_storage_bom.inc"
+      ;
+  s +=
+#include "scraper/js/shims/40_dom.inc"
+      ;
+  s +=
+#include "scraper/js/shims/50_events_timers.inc"
+      ;
+  s +=
+#include "scraper/js/shims/60_fetch_observers.inc"
+      ;
+  s +=
 #include "scraper/js/browser_shims.inc"
-    ;
+      ;
+  s += "\n})(globalThis);\n";
+  return s;
+}
 
 constexpr size_t kMaxDomMutations = 100'000;
 
@@ -924,10 +950,11 @@ int interrupt_handler(JSContext *, void *opaque) {
 
 const std::vector<uint8_t> &get_compiled_browser_shims() {
   static const std::vector<uint8_t> kBytecode = []() {
+    const std::string shims_src = assemble_browser_shims_js();
     detail::JsRuntimeGuard rt;
     detail::JsContextGuard ctx(rt.rt);
     detail::JsValueGuard compiled(
-        ctx.ctx, JS_Eval(ctx.ctx, kBrowserShimsJs, sizeof(kBrowserShimsJs) - 1,
+        ctx.ctx, JS_Eval(ctx.ctx, shims_src.data(), shims_src.size(),
                          "<browser_shims>",
                          JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY));
     if (JS_IsException(compiled.val)) {
@@ -991,6 +1018,9 @@ public:
       JS_SetPropertyStr(
           ctx_.ctx, global.val, "__XSEL_URL__",
           JS_NewStringLen(ctx_.ctx, config_.url.data(), config_.url.size()));
+      const jsoncons::json shim_json = shim_config_to_json(config_.shims);
+      JS_SetPropertyStr(ctx_.ctx, global.val, "__XSEL_SHIM_CONFIG__",
+                        detail::json_to_js(ctx_.ctx, shim_json));
       const auto &bytecode = get_compiled_browser_shims();
       detail::JsValueGuard fn(
           ctx_.ctx, JS_ReadObject(ctx_.ctx, bytecode.data(), bytecode.size(),
@@ -1002,6 +1032,9 @@ public:
           ctx_.ctx, JS_EvalFunction(ctx_.ctx, fn.release()));
       if (JS_IsException(shims_res.val)) {
         throw std::runtime_error(detail::format_js_exception(ctx_.ctx));
+      }
+      if (!config_.shims.custom_init_js.empty()) {
+        (void)eval(config_.shims.custom_init_js, {}, "<shim_init>");
       }
     }
 
@@ -1026,6 +1059,29 @@ public:
     detail::JsValueGuard global(ctx_.ctx, JS_GetGlobalObject(ctx_.ctx));
     bind_eval_context(global.val, bindings);
 
+    struct CurrentScriptGuard {
+      JSContext *ctx = nullptr;
+      JSValue doc_obj = JS_UNDEFINED;
+      bool active = false;
+      CurrentScriptGuard(JSContext *c, JSValueConst g, lxq::NativeNodePtr sc,
+                         const std::function<JSValue(lxq::NativeNodePtr)> &wrap)
+          : ctx(c) {
+        if (sc == nullptr) return;
+        doc_obj = JS_GetPropertyStr(ctx, g, "document");
+        if (JS_IsObject(doc_obj)) {
+          JS_SetPropertyStr(ctx, doc_obj, "__xsel_current_script", wrap(sc));
+          active = true;
+        }
+      }
+      ~CurrentScriptGuard() {
+        if (active && JS_IsObject(doc_obj)) {
+          JS_SetPropertyStr(ctx, doc_obj, "__xsel_current_script", JS_NULL);
+        }
+        JS_FreeValue(ctx, doc_obj);
+      }
+    } cs_guard(ctx_.ctx, global.val, bindings.current_script,
+               [this](lxq::NativeNodePtr n) { return wrap_node(ctx_.ctx, n); });
+
     const std::string fname(filename);
     const std::string code_str(code);
     detail::JsValueGuard res(
@@ -1034,7 +1090,12 @@ public:
                 JS_EVAL_TYPE_GLOBAL));
 
     if (JS_IsException(res.val)) {
-      throw std::runtime_error(detail::format_js_exception(ctx_.ctx));
+      std::string msg = detail::format_js_exception(ctx_.ctx);
+      if (state_.debug_store.config().enabled ||
+          state_.debug_store.config().trace_missing_access) {
+        qjs_debug::record_eval_error(state_.debug_store, msg);
+      }
+      throw std::runtime_error(std::move(msg));
     }
 
     JsEvalResult out;
@@ -1058,8 +1119,13 @@ public:
     for (int i = 0; i < 1024 && JS_IsJobPending(rt_.rt); ++i) {
       int rc = JS_ExecutePendingJob(rt_.rt, &job_ctx);
       if (rc < 0) {
-        throw std::runtime_error(
-            detail::format_js_exception(job_ctx ? job_ctx : ctx_.ctx));
+        std::string msg =
+            detail::format_js_exception(job_ctx ? job_ctx : ctx_.ctx);
+        if (state_.debug_store.config().enabled ||
+            state_.debug_store.config().trace_missing_access) {
+          qjs_debug::record_eval_error(state_.debug_store, msg);
+        }
+        throw std::runtime_error(std::move(msg));
       }
       if (rc == 0) {
         break;
@@ -1086,6 +1152,10 @@ public:
   }
 
   void clear_debug_report() override { state_.debug_store.clear(); }
+
+  JsShimState shim_state() const override {
+    return qjs_debug::collect_shim_state(ctx_.ctx);
+  }
 
 private:
   struct DeadlineReset {

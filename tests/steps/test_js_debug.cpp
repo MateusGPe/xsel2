@@ -372,3 +372,153 @@ TEST_CASE("JsSession: missing access detection, modes, __xsel_debug__, and zero 
     REQUIRE(s_off->debug_report().empty());
   }
 }
+
+TEST_CASE("Slice 1: JsDebugStore needed_mocks deduplication, formatting, and JsShimState serialization",
+          "[quickjs][debug][tdd]") {
+  JsDebugConfig cfg = JsDebugConfig::detect_mocks();
+  REQUIRE(cfg.enabled);
+  REQUIRE(cfg.trace_missing_access);
+  REQUIRE(cfg.missing_access_mode == MissingAccessMode::AutoStub);
+
+  JsDebugStore store(cfg);
+  store.record_missing_access({0, "window", "apiKey", "read", jsoncons::json::array()});
+  store.record_missing_access({0, "window", "apiKey", "read", jsoncons::json::array()});
+  store.record_missing_access({0, "window.gtag", "", "call", jsoncons::json::array({"event", "view"})});
+  auto make_nm = [](std::string k, std::string t, std::string key, std::string p) {
+    JsNeededMockRecord r;
+    r.kind = std::move(k);
+    r.target = std::move(t);
+    r.key = std::move(key);
+    r.path = std::move(p);
+    return r;
+  };
+  store.record_needed_mock(make_nm("fetch", "fetch", "https://api.example.com/v1", "https://api.example.com/v1"));
+  store.record_needed_mock(make_nm("storage", "localStorage", "auth_token", "localStorage.auth_token"));
+  store.record_needed_mock(make_nm("cookie", "document.cookie", "", "document.cookie"));
+  store.record_needed_mock(make_nm("match_media", "matchMedia", "(prefers-color-scheme: dark)", "(prefers-color-scheme: dark)"));
+  store.record_needed_mock(make_nm("global_error", "globalThis", "myMissingGlobal", "window.myMissingGlobal"));
+
+  JsDebugReport rep = store.report();
+  REQUIRE(rep.needed_mocks.size() == 7);
+  REQUIRE(rep.needed_mocks[0].kind == "value");
+  REQUIRE(rep.needed_mocks[0].count == 2);
+  REQUIRE(rep.needed_mocks[0].suggested_dsl.find("js_mock(\"window.apiKey\"") != std::string::npos);
+  REQUIRE(rep.needed_mocks[0].suggested_python.find("js_mock_value(\"window.apiKey\"") != std::string::npos);
+  REQUIRE(rep.needed_mocks[0].suggested_cli.find("--js-mock window.apiKey=") != std::string::npos);
+
+  REQUIRE(rep.needed_mocks[1].kind == "fn");
+  REQUIRE(rep.needed_mocks[1].suggested_dsl.find("js_mock_fn(\"window.gtag\"") != std::string::npos);
+
+  REQUIRE(rep.needed_mocks[2].kind == "fetch");
+  REQUIRE(rep.needed_mocks[2].suggested_dsl.find("js_mock_fetch(\"https://api.example.com/v1\"") != std::string::npos);
+
+  REQUIRE(rep.needed_mocks[3].kind == "storage");
+  REQUIRE(rep.needed_mocks[3].suggested_python.find("initial_local_storage") != std::string::npos);
+
+  REQUIRE(rep.needed_mocks[4].kind == "cookie");
+  REQUIRE(rep.needed_mocks[4].suggested_python.find("initial_cookies") != std::string::npos);
+
+  REQUIRE(rep.needed_mocks[5].kind == "match_media");
+  REQUIRE(rep.needed_mocks[5].suggested_dsl.find("matchMedia") != std::string::npos);
+
+  REQUIRE(rep.needed_mocks[6].kind == "global_error");
+  REQUIRE(rep.needed_mocks[6].suggested_dsl.find("js_mock(\"window.myMissingGlobal\"") != std::string::npos);
+
+  jsoncons::json rep_json = rep.to_json();
+  REQUIRE(rep_json.contains("needed_mocks"));
+  REQUIRE(rep_json["needed_mocks"].size() == 7);
+
+  JsShimState state;
+  REQUIRE(state.empty());
+  state.local_storage["token"] = "abc";
+  state.cookies["sid"] = "123";
+  state.location_href = "https://example.com/app";
+  state.history_length = 2;
+  state.history_state = jsoncons::json::object({{"page", 2}});
+  state.fetch_requests.push_back({"https://example.com/api", "POST", jsoncons::json::object(), "{\"x\":1}", true});
+  state.beacons.push_back({"https://example.com/beacon", "ping"});
+  state.window_globals.insert_or_assign("customVal", 42);
+  state.extra["custom_provider"] = jsoncons::json::object({{"ok", true}});
+  REQUIRE_FALSE(state.empty());
+
+  jsoncons::json sj = state.to_json();
+  REQUIRE(sj["local_storage"]["token"] == "abc");
+  REQUIRE(sj["cookies"]["sid"] == "123");
+  REQUIRE(sj["location_href"] == "https://example.com/app");
+  REQUIRE(sj["history_length"] == 2);
+  REQUIRE(sj["history_state"]["page"] == 2);
+  REQUIRE(sj["fetch_requests"].size() == 1);
+  REQUIRE(sj["beacons"].size() == 1);
+  REQUIRE(sj["window_globals"]["customVal"] == 42);
+  REQUIRE(sj["extra"]["custom_provider"]["ok"] == true);
+}
+
+TEST_CASE("Slice 2 & 3: QuickJsSession recovers shim_state and detects shim/error needed mocks",
+          "[quickjs][debug][tdd]") {
+  Document doc;
+  REQUIRE(doc.parseMemory("<html><body><div id='app'></div></body></html>"));
+
+  JsConfig cfg;
+  cfg.url = "https://example.com/start";
+  cfg.debug = JsDebugConfig::detect_mocks();
+  auto session = make_js_session(doc.getNativeDoc(), cfg);
+  session->mock_fetch("/mocked", 200, "{\"ok\":true}");
+
+  session->eval(R"JS(
+    const c0 = document.cookie;
+    document.cookie = "sid=xyz; path=/";
+    const lsMiss = localStorage.getItem("missing_ls");
+    const ssMiss = sessionStorage.getItem("missing_ss");
+    localStorage.setItem("k1", "v1");
+    sessionStorage.setItem("s1", "v2");
+    matchMedia("(prefers-color-scheme: dark)");
+    history.pushState({ step: 2 }, "", "/next");
+    performance.mark("hydrated");
+    navigator.sendBeacon("https://track.example.com/e", "payload");
+    fetch("https://api.example.com/mocked");
+    fetch("https://api.example.com/unmocked", { method: "POST", body: '{"a":1}' }).catch(() => {});
+    window.myAppData = { ready: true, items: [1, 2] };
+  )JS");
+  session->flush_events();
+
+  JsShimState st = session->shim_state();
+  REQUIRE(st.local_storage.at("k1") == "v1");
+  REQUIRE(st.session_storage.at("s1") == "v2");
+  REQUIRE(st.cookies.at("sid") == "xyz");
+  REQUIRE(st.location_href == "https://example.com/next");
+  REQUIRE(st.history_length == 2);
+  REQUIRE(st.history_state["step"] == 2);
+  REQUIRE(st.fetch_requests.size() == 2);
+  REQUIRE(st.fetch_requests[0].matched == true);
+  REQUIRE(st.fetch_requests[1].matched == false);
+  REQUIRE(st.fetch_requests[1].method == "POST");
+  REQUIRE(st.fetch_requests[1].body == "{\"a\":1}");
+  REQUIRE(st.beacons.size() == 1);
+  REQUIRE(st.beacons[0].url == "https://track.example.com/e");
+  REQUIRE(st.beacons[0].data == "payload");
+  REQUIRE(st.performance_entries.size() == 1);
+  REQUIRE(st.window_globals["myAppData"]["ready"] == true);
+
+  JsDebugReport rep = session->debug_report();
+  auto has_needed = [&](std::string_view kind, std::string_view key) {
+    for (const auto &nm : rep.needed_mocks) {
+      if (nm.kind == kind && nm.key == key) return true;
+    }
+    return false;
+  };
+  REQUIRE(has_needed("fetch", "https://api.example.com/unmocked"));
+  REQUIRE(has_needed("storage", "missing_ls"));
+  REQUIRE(has_needed("storage", "missing_ss"));
+  REQUIRE(has_needed("cookie", ""));
+  REQUIRE(has_needed("match_media", "(prefers-color-scheme: dark)"));
+
+  REQUIRE_THROWS(session->eval("totallyUndeclaredGlobalVar + 1"));
+  JsDebugReport rep_err = session->debug_report();
+  bool has_ref_err = false;
+  for (const auto &nm : rep_err.needed_mocks) {
+    if (nm.kind == "global_error" && nm.key == "totallyUndeclaredGlobalVar") {
+      has_ref_err = true;
+    }
+  }
+  REQUIRE(has_ref_err);
+}

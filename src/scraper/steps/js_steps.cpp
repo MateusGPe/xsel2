@@ -57,12 +57,15 @@ void ExecScriptsStep::apply(Node node, std::vector<std::string> &values,
       node.valid() ? lxq::dom::ownerDoc(node.getRaw()) : nullptr;
   js::JsSession &session = ctx.ensure_js_session(doc);
 
-  auto run_one = [&](std::string_view code, std::string_view fname) {
+  auto run_one = [&](std::string_view code, std::string_view fname,
+                     lxq::NativeNodePtr script_node) {
     if (xsel::common::trim_ws(code).empty()) {
       return;
     }
     try {
-      (void)session.eval(code, {}, fname);
+      js::JsEvalBindings bindings;
+      bindings.current_script = script_node;
+      (void)session.eval(code, bindings, fname);
       ctx.inc(&ExtractionMetrics::js_scripts_executed);
     } catch (...) {
       ctx.inc(&ExtractionMetrics::js_eval_errors);
@@ -83,12 +86,12 @@ void ExecScriptsStep::apply(Node node, std::vector<std::string> &values,
         continue;
       }
       if (auto text = sc.Text(); text.has_value()) {
-        run_one(*text, "<script>");
+        run_one(*text, "<script>", sc.getRaw());
       }
     }
   } else {
     for (const auto &v : values) {
-      run_one(v, "<script_value>");
+      run_one(v, "<script_value>", nullptr);
     }
   }
 
@@ -153,18 +156,36 @@ void JsSpyStep::apply(Node node, std::vector<std::string> &, jsoncons::json &,
   ctx.ensure_js_session(doc).spy(path_);
 }
 
+namespace {
+
+void emit_session_json(jsoncons::json payload, std::string_view key,
+                       const InsertOptions &insert_opts,
+                       std::vector<std::string> &values, jsoncons::json &dict) {
+  if (!key.empty()) {
+    xml_helpers::store_step_json(key, std::move(payload), insert_opts, values,
+                                 dict);
+  } else {
+    values.clear();
+    values.push_back(payload.to_string());
+  }
+}
+
+} // namespace
+
 void JsDebugStep::apply(Node node, std::vector<std::string> &values,
                         jsoncons::json &dict, ExecutionContext &ctx) {
   lxq::NativeDocPtr doc =
       node.valid() ? lxq::dom::ownerDoc(node.getRaw()) : nullptr;
-  jsoncons::json report = ctx.ensure_js_session(doc).debug_report().to_json();
-  if (!key_.empty()) {
-    xml_helpers::store_step_json(key_, std::move(report), insert_opts_, values,
-                                 dict);
-  } else {
-    values.clear();
-    values.push_back(report.to_string());
-  }
+  emit_session_json(ctx.ensure_js_session(doc).debug_report().to_json(), key_,
+                    insert_opts_, values, dict);
+}
+
+void JsShimStateStep::apply(Node node, std::vector<std::string> &values,
+                            jsoncons::json &dict, ExecutionContext &ctx) {
+  lxq::NativeDocPtr doc =
+      node.valid() ? lxq::dom::ownerDoc(node.getRaw()) : nullptr;
+  emit_session_json(ctx.ensure_js_session(doc).shim_state().to_json(), key_,
+                    insert_opts_, values, dict);
 }
 
 } // namespace scraper

@@ -1127,6 +1127,10 @@ get_method_registry() {
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
          b.JsDebug(opt_str(args, 0, "key", ""));
        }},
+      {"js_shim_state",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         b.JsShimState(opt_str(args, 0, "key", ""));
+       }},
 #ifdef XSEL_USE_AES
       {"decrypt_aes128",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {

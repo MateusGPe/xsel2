@@ -58,10 +58,14 @@ struct CliOptions {
   size_t js_timeout_ms = 0;
   size_t js_memory_mb = 0;
   std::string js_url;
+  std::string js_shim_config_json;
   bool js_debug = false;
+  bool js_detect_mocks = false;
   bool js_strict_missing = false;
   bool js_auto_stub_missing = false;
+  bool js_shim_state = false;
   std::string js_trace_file;
+  std::string js_state_file;
   std::vector<std::pair<std::string, jsoncons::json>> js_mocks;
 };
 
@@ -97,7 +101,10 @@ void print_usage() {
       << "      --max-scan-bytes <N>    Cap bytes scanned by js_block (0 = unlimited)\n"
       << "      --max-digger-tokens <N> Cap tokens parsed by parse_js (0 = unlimited)\n"
       << "      --js-debug         Enable JS debug tracing (calls, DOM mutations, missing access, console)\n"
+      << "      --js-detect-mocks  Auto-stub missing JS accesses and print suggested mocks to stderr\n"
       << "      --js-trace-file <p> Write JSON JS debug trace report to file\n"
+      << "      --js-shim-state    Print recovered JS shim state JSON to stderr\n"
+      << "      --js-state-file <p> Write recovered JS shim state JSON to file\n"
       << "      --js-strict-missing Throw on missing JS property/method access\n"
       << "      --js-auto-stub-missing Auto-stub missing JS property/method access\n"
       << "      --js-mock <path=json> Mock a JS dotted path before script execution (repeatable)\n"
@@ -222,11 +229,22 @@ CliOptions parse_args(const std::vector<std::string_view> &args) {
           parse_non_negative_int(require_flag_value(args, i), arg));
     } else if (arg == "--js-url") {
       opts.js_url = require_flag_value(args, i);
+    } else if (arg == "--js-shim-config") {
+      opts.js_shim_config_json = require_flag_value(args, i);
     } else if (arg == "--js-debug") {
+      opts.js_debug = true;
+    } else if (arg == "--js-detect-mocks") {
+      opts.js_detect_mocks = true;
+      opts.js_auto_stub_missing = true;
       opts.js_debug = true;
     } else if (arg == "--js-trace-file") {
       opts.js_trace_file = require_flag_value(args, i);
       opts.js_debug = true;
+    } else if (arg == "--js-shim-state") {
+      opts.js_shim_state = true;
+    } else if (arg == "--js-state-file") {
+      opts.js_state_file = require_flag_value(args, i);
+      opts.js_shim_state = true;
     } else if (arg == "--js-strict-missing") {
       opts.js_strict_missing = true;
       opts.js_debug = true;
@@ -335,7 +353,13 @@ void configure_builder(scraper::ScraperBuilder &b, const CliOptions &opts) {
   if (!opts.js_url.empty()) {
     b.set_js_url(opts.js_url);
   }
-  if (opts.js_debug) {
+  if (!opts.js_shim_config_json.empty()) {
+    b.set_js_shim_config(scraper::js::json_to_shim_config(
+        jsoncons::json::parse(opts.js_shim_config_json)));
+  }
+  if (opts.js_detect_mocks) {
+    b.set_js_debug(scraper::js::JsDebugConfig::detect_mocks(/*echo_stderr=*/false));
+  } else if (opts.js_debug) {
     auto mode = scraper::js::MissingAccessMode::LogOnly;
     if (opts.js_strict_missing) {
       mode = scraper::js::MissingAccessMode::StrictThrow;
@@ -349,6 +373,32 @@ void configure_builder(scraper::ScraperBuilder &b, const CliOptions &opts) {
   }
 }
 
+template <typename Fn>
+void visit_template_scrapers(const ScraperTemplate &tpl, Fn &&fn) {
+  if (tpl.use_selector) {
+    fn(tpl.selector_builder);
+  } else if (!tpl.scraper_name.empty()) {
+    auto it = tpl.dsl_scrapers.find(tpl.scraper_name);
+    if (it != tpl.dsl_scrapers.end()) {
+      fn(it->second);
+    }
+  } else {
+    for (const auto &[name, builder] : tpl.dsl_scrapers) {
+      (void)name;
+      fn(builder);
+    }
+  }
+}
+
+void write_json_file(const std::string &path, const jsoncons::json &j,
+                     std::string_view label) {
+  std::ofstream ofs{path};
+  if (!ofs.is_open()) {
+    throw std::runtime_error("Cannot write " + std::string(label) + ": " + path);
+  }
+  ofs << j.to_string() << '\n';
+}
+
 void append_js_debug_report(scraper::js::JsDebugReport &dst,
                           const scraper::js::JsDebugReport &src) {
   dst.calls.insert(dst.calls.end(), src.calls.begin(), src.calls.end());
@@ -359,6 +409,8 @@ void append_js_debug_report(scraper::js::JsDebugReport &dst,
                               src.missing_accesses.end());
   dst.console_logs.insert(dst.console_logs.end(), src.console_logs.begin(),
                           src.console_logs.end());
+  dst.needed_mocks.insert(dst.needed_mocks.end(), src.needed_mocks.begin(),
+                          src.needed_mocks.end());
   dst.mocked_paths.insert(dst.mocked_paths.end(), src.mocked_paths.begin(),
                           src.mocked_paths.end());
   dst.dropped_entries += src.dropped_entries;
@@ -366,20 +418,34 @@ void append_js_debug_report(scraper::js::JsDebugReport &dst,
 
 scraper::js::JsDebugReport collect_js_debug_report(const ScraperTemplate &tpl) {
   scraper::js::JsDebugReport merged;
-  if (tpl.use_selector) {
-    append_js_debug_report(merged, tpl.selector_builder.js_debug_report());
-  } else if (!tpl.scraper_name.empty()) {
-    auto it = tpl.dsl_scrapers.find(tpl.scraper_name);
-    if (it != tpl.dsl_scrapers.end()) {
-      append_js_debug_report(merged, it->second.js_debug_report());
-    }
-  } else {
-    for (const auto &[name, builder] : tpl.dsl_scrapers) {
-      (void)name;
-      append_js_debug_report(merged, builder.js_debug_report());
-    }
-  }
+  visit_template_scrapers(tpl, [&](const scraper::Scraper &s) {
+    append_js_debug_report(merged, s.js_debug_report());
+  });
   return merged;
+}
+
+scraper::js::JsShimState collect_js_shim_state(const ScraperTemplate &tpl) {
+  scraper::js::JsShimState out;
+  visit_template_scrapers(tpl, [&](const scraper::Scraper &s) {
+    const auto &st = s.js_shim_state();
+    for (const auto &[k, v] : st.local_storage) out.local_storage[k] = v;
+    for (const auto &[k, v] : st.session_storage) out.session_storage[k] = v;
+    for (const auto &[k, v] : st.cookies) out.cookies[k] = v;
+    if (!st.location_href.empty()) out.location_href = st.location_href;
+    if (st.history_length > 1) out.history_length = st.history_length;
+    if (!st.history_state.is_null()) out.history_state = st.history_state;
+    out.fetch_requests.insert(out.fetch_requests.end(),
+                              st.fetch_requests.begin(), st.fetch_requests.end());
+    out.beacons.insert(out.beacons.end(), st.beacons.begin(), st.beacons.end());
+    for (const auto &pe : st.performance_entries.array_range()) {
+      out.performance_entries.push_back(pe);
+    }
+    for (const auto &kv : st.window_globals.object_range()) {
+      out.window_globals.insert_or_assign(kv.key(), kv.value());
+    }
+    for (const auto &[k, v] : st.extra) out.extra[k] = v;
+  });
+  return out;
 }
 
 void emit_js_debug_report(const CliOptions &opts,
@@ -387,28 +453,37 @@ void emit_js_debug_report(const CliOptions &opts,
   if (!opts.js_debug && opts.js_trace_file.empty()) {
     return;
   }
-  const std::string json_str = merged.to_json().to_string();
   if (!opts.js_trace_file.empty()) {
-    std::ofstream ofs{opts.js_trace_file};
-    if (!ofs.is_open()) {
-      throw std::runtime_error("Cannot write JS trace file: " +
-                               opts.js_trace_file);
-    }
-    ofs << json_str << '\n';
+    write_json_file(opts.js_trace_file, merged.to_json(), "JS trace file");
   } else if (opts.js_debug) {
     std::cerr << "[xsel2:js_debug] calls=" << merged.calls.size()
               << " mutations=" << merged.mutations.size()
               << " missing=" << merged.missing_accesses.size()
+              << " needed_mocks=" << merged.needed_mocks.size()
               << " console=" << merged.console_logs.size() << '\n';
+    if (opts.js_detect_mocks) {
+      for (const auto &nm : merged.needed_mocks) {
+        std::cerr << "[xsel2:needed_mock] (" << nm.kind << " x" << nm.count
+                  << ") dsl=" << nm.suggested_dsl
+                  << " | cli=" << nm.suggested_cli << '\n';
+      }
+    }
   }
 }
 
 void emit_js_debug_if_requested(const CliOptions &opts,
                                 const ScraperTemplate &tpl) {
-  if (!opts.js_debug && opts.js_trace_file.empty()) {
-    return;
+  if (opts.js_debug || !opts.js_trace_file.empty()) {
+    emit_js_debug_report(opts, collect_js_debug_report(tpl));
   }
-  emit_js_debug_report(opts, collect_js_debug_report(tpl));
+  if (opts.js_shim_state || !opts.js_state_file.empty()) {
+    jsoncons::json sj = collect_js_shim_state(tpl).to_json();
+    if (!opts.js_state_file.empty()) {
+      write_json_file(opts.js_state_file, sj, "JS shim state file");
+    } else {
+      std::cerr << "[xsel2:js_shim_state] " << sj.to_string() << '\n';
+    }
+  }
 }
 
 void emit_metrics_if_requested(const CliOptions &opts,
