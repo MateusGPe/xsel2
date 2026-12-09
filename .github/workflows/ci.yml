@@ -51,7 +51,7 @@ jobs:
         run: cmake --preset debug -B build ${{ matrix.variant.cmake_flags }}
 
       - name: Build (${{ matrix.variant.name }})
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel 2
 
       - name: Test (${{ matrix.variant.name }})
         run: ctest --test-dir build --output-on-failure
@@ -132,7 +132,7 @@ jobs:
           ${{ env.VCPKG_CMAKE_ARGS }}
 
       - name: Build xsel2 CLI (${{ matrix.variant.name }})
-        run: cmake --build build-cli --config Release --target xsel2 --parallel
+        run: cmake --build build-cli --config Release --target xsel2 --parallel 2
 
       - name: Smoke test xsel2 CLI (Unix)
         if: runner.os != 'Windows'

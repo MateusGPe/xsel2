@@ -21,7 +21,7 @@ emcmake cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
   -DXSEL_BUILD_WASM=ON \
   -DXSEL_ENABLE_DEBUG_TRACE=ON
 
-cmake --build "${BUILD_DIR}" --target xsel2_wasm -j
+cmake --build "${BUILD_DIR}" --target xsel2_wasm --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
 
 mkdir -p "${OUT_DIR}"
 cp "${BUILD_DIR}/xsel2.js" "${OUT_DIR}/xsel2.js"

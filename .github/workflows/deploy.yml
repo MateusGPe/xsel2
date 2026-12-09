@@ -40,6 +40,8 @@ jobs:
             wasm-cpm-${{ runner.os }}-
 
       - name: Build xsel2 WebAssembly module
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 2
         run: ./scripts/build_wasm.sh
 
       - name: Set up Node.js
