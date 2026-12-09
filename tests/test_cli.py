@@ -857,4 +857,24 @@ def test_large_size_flags_accept_64bit_values():
     assert "Invalid non-negative integer" in bad.stderr
 
 
+def test_cli_hardening_outdir_empty_pack_conflict_and_html_dash_h(tmp_path):
+    f1 = tmp_path / "item.html"
+    f1.write_text("<h1>First</h1>", encoding="utf-8")
+
+    # 1. Empty --out-dir must be rejected
+    res_empty_od = run_cli(["-s", "h1", "--batch", str(f1), "--out-dir", ""])
+    assert res_empty_od.returncode == 1
+
+    # 2. --pack-warc combined with --selector must be rejected
+    res_pack = run_cli(["--pack-warc", str(tmp_path / "out.warc"), "-s", "h1"])
+    assert res_pack.returncode == 1
+
+    # 3. --html "-h" must be treated as HTML value, not --help
+    res_h = run_cli(["-s", "p", "--html", "<p>-h</p>"])
+    assert res_h.returncode == 0
+    res_h2 = run_cli(["-s", "body", "--html", "-h"])
+    assert res_h2.returncode == 0
+    assert json.loads(res_h2.stdout)["matches"]["text"] == "-h"
+
+
 

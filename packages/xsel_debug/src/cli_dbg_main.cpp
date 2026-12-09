@@ -90,12 +90,19 @@ int main(int argc, char **argv) {
       print_usage();
       return 1;
     }
+    if (!dsl_path.empty() && !dsl_eval.empty()) {
+      throw std::runtime_error("Cannot specify both -d/--dsl and -e/--eval.");
+    }
 
     xsel_debug::DslDebugParser parser;
     auto parsed = !dsl_path.empty() ? parser.parse_file(dsl_path)
                                     : parser.parse(dsl_eval, "<eval>");
     if (parsed.scrapers.empty()) {
       throw std::runtime_error("No scrapers found in DSL.");
+    }
+    if (scraper_name.empty() && parsed.scrapers.size() > 1) {
+      throw std::runtime_error(
+          "Multiple scrapers found in DSL; specify -n/--name.");
     }
 
     auto it = scraper_name.empty() ? parsed.scrapers.begin()

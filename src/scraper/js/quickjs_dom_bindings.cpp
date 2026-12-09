@@ -586,8 +586,11 @@ JSValue js_node_append_child(JSContext *ctx, JSValueConst this_val, int argc,
     return JS_ThrowTypeError(ctx, "appendChild requires 1 argument");
   }
   lxq::NativeNodePtr parent = unwrap_node(ctx, this_val);
+  if (!parent) {
+    return JS_EXCEPTION;
+  }
   lxq::NativeNodePtr child = unwrap_node(ctx, argv[0]);
-  if (!parent || !child) {
+  if (!child) {
     return JS_EXCEPTION;
   }
   if (!check_mutation_budget(ctx)) {
@@ -613,8 +616,11 @@ JSValue js_node_remove_child(JSContext *ctx, JSValueConst this_val, int argc,
     return JS_ThrowTypeError(ctx, "removeChild requires 1 argument");
   }
   lxq::NativeNodePtr parent = unwrap_node(ctx, this_val);
+  if (!parent) {
+    return JS_EXCEPTION;
+  }
   lxq::NativeNodePtr child = unwrap_node(ctx, argv[0]);
-  if (!parent || !child) {
+  if (!child) {
     return JS_EXCEPTION;
   }
   if (!check_mutation_budget(ctx)) {
@@ -623,9 +629,11 @@ JSValue js_node_remove_child(JSContext *ctx, JSValueConst this_val, int argc,
   const bool trace = is_tracing_mutations(ctx);
   std::string parent_desc = trace ? describe_node(parent) : std::string{};
   std::string child_desc = trace ? describe_node(child) : std::string{};
-  invalidate_node_tree(get_state(ctx), child, /*include_root=*/true);
-  if (dom_mut::remove_child(parent, child)) {
-    note_dom_mutation(ctx, "removeChild", parent_desc, {}, child_desc, {});
+  if (child->parent == parent) {
+    invalidate_node_tree(get_state(ctx), child, /*include_root=*/true);
+    if (dom_mut::remove_child(parent, child)) {
+      note_dom_mutation(ctx, "removeChild", parent_desc, {}, child_desc, {});
+    }
   }
   return JS_UNDEFINED;
 }
@@ -640,9 +648,11 @@ JSValue js_node_remove(JSContext *ctx, JSValueConst this_val, int,
     return JS_EXCEPTION;
   }
   std::string desc = is_tracing_mutations(ctx) ? describe_node(raw) : std::string{};
-  invalidate_node_tree(get_state(ctx), raw, /*include_root=*/true);
-  if (dom_mut::remove_node(raw)) {
-    note_dom_mutation(ctx, "remove", desc);
+  if (raw->parent != nullptr) {
+    invalidate_node_tree(get_state(ctx), raw, /*include_root=*/true);
+    if (dom_mut::remove_node(raw)) {
+      note_dom_mutation(ctx, "remove", desc);
+    }
   }
   return JS_UNDEFINED;
 }

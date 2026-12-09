@@ -100,3 +100,75 @@ TEST_CASE("Steps hardening: SliceSelectionStep and type step boundaries",
   REQUIRE(out_bytes["bytes"].is_number());
   CHECK(out_bytes["bytes"].as<uint64_t>() == 1610612736ULL);
 }
+
+TEST_CASE("Steps hardening: ClosestStep and SiblingsStep validate selectors and propagate error policy",
+          "[steps][control_flow][hardening]") {
+  // Invalid or empty selectors must fail fast at construction
+  CHECK_THROWS(scraper::ClosestStep(""));
+  CHECK_THROWS(scraper::ClosestStep("[[[invalid"));
+  CHECK_THROWS(scraper::SiblingsStep("[[[invalid"));
+
+  // Sub-extractor error policy must propagate through Each / Closest / Parent / Siblings
+  const std::string html = "<div><p class='a'><span>ok</span></p></div>";
+  scraper::ScraperBuilder sb_each;
+  sb_each.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+  sb_each.Select("div").Each("p", "", {
+      std::make_shared<scraper::QueryAllStep>("missing", scraper::QueryAllStep::Type::Text,
+                                              std::vector<std::string>{}, true, true),
+      std::make_shared<scraper::SetStep>("x"),
+  });
+  CHECK_THROWS(sb_each.scrape_from_string(html));
+
+  scraper::ScraperBuilder sb_collect;
+  sb_collect.set_error_policy(scraper::ErrorPolicy::CollectErrors);
+  auto sub_ext = std::make_shared<scraper::Extractor>();
+  sub_ext->append_step(std::make_shared<scraper::QueryAllStep>(
+      "missing", scraper::QueryAllStep::Type::Text, std::vector<std::string>{}, true, true));
+  sub_ext->append_step(std::make_shared<scraper::SetStep>("x"));
+  sb_collect.Select("span").Closest("p", "", false, false, false, sub_ext);
+  (void)sb_collect.scrape_from_string(html);
+  CHECK(sb_collect.errors().size() == 1);
+}
+
+TEST_CASE("Steps hardening: RegexCountStep nested key, Lists/Headings clear, ExtractMeta/FormatMetadata validation",
+          "[steps][hardening]") {
+  // RegexCountStep respects nested dot-path keys via insert_into_json
+  scraper::ScraperBuilder sb_rc;
+  sb_rc.Select("p").Text().RegexCount("[0-9]+", std::nullopt, "stats.digits");
+  const auto rc_out = sb_rc.scrape_from_string("<p>a1 b22 c333</p>");
+  REQUIRE(rc_out.contains("stats"));
+  REQUIRE(rc_out["stats"].is_object());
+  CHECK(rc_out["stats"]["digits"].as<int64_t>() == 3);
+
+  // ListsStep and HeadingsStep clear stale values when node is invalid and key is non-empty
+  scraper::ScraperBuilder sb_clear;
+  sb_clear.Select("div").Text().Lists("lists");
+  const auto clr_out = sb_clear.scrape_from_string("<div>hello</div>");
+  CHECK_FALSE(clr_out.contains("lists"));
+
+  // ExtractMetaStep and FormatMetadataStep reject unknown format / profile
+  CHECK_THROWS_AS(scraper::ExtractMetaStep("meta", true, {}, false, "bogus_format"),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(scraper::FormatMetadataStep("meta", "", "bogus_profile"), std::invalid_argument);
+
+  // JsonPointerStep & GroupByStep increment dict_key_misses on missing target/key
+  scraper::ScraperBuilder sb_miss;
+  sb_miss.JsonPointer("/missing", "out");
+  (void)sb_miss.scrape_from_string("<div></div>");
+  CHECK(sb_miss.metrics().dict_key_misses >= 1);
+
+  scraper::ScraperBuilder sb_gb;
+  sb_gb.Select("p").Text().Set("items").GroupBy("items", "missing_key", "grouped");
+  (void)sb_gb.scrape_from_string("<p>a</p>");
+  CHECK(sb_gb.metrics().dict_key_misses >= 1);
+}
+
+#ifndef XSEL_USE_QUICKJS
+TEST_CASE("Steps hardening: ExecScriptsStep ignore_errors works when QuickJS is disabled",
+          "[steps][js][hardening]") {
+  scraper::ScraperBuilder sb;
+  sb.Select("body").ExecScripts("out", true);
+  // Empty script set and ignore_errors=true must not throw even when QuickJS is disabled
+  CHECK_NOTHROW(sb.scrape_from_string("<body><p>no scripts</p></body>"));
+}
+#endif

@@ -9,6 +9,7 @@
 #include "warc/warc_record.hpp"
 #include "warc/warc_writer.hpp"
 #endif
+#include <absl/container/flat_hash_set.h>
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -300,12 +301,8 @@ int write_batch_results(const CliOptions &opts,
 
   switch (opts.batch_format) {
   case BatchFormat::Ndjson: {
-    std::string out;
     for (auto &r : results) {
-      jsoncons::json row = make_batch_row(r);
-      out.clear();
-      row.dump(out);
-      std::cout << out << '\n';
+      xsel::cli::print_json(make_batch_row(r), true);
     }
     break;
   }
@@ -442,7 +439,7 @@ jsoncons::json scrape_warc_record(ScraperTemplate &tpl,
                                   const xsel::warc::WarcRecord &rec,
                                   bool &had_error) {
   try {
-    if (opts.js_url.empty() && !rec.target_uri.empty()) {
+    if (opts.js_url.empty()) {
       tpl.set_js_url(rec.target_uri);
     }
     jsoncons::json data = tpl.run(rec.body);

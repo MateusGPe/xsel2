@@ -297,9 +297,7 @@ std::optional<std::string> extract_number_string(std::string_view input,
           val >= -9007199254740992.0 && val <= 9007199254740992.0) {
         return std::to_string(static_cast<int64_t>(intpart));
       }
-      std::ostringstream oss;
-      oss << std::setprecision(15) << val;
-      return oss.str();
+      return xsel::common::format_double_short(val);
     }
   }
 

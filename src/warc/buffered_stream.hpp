@@ -12,7 +12,8 @@ namespace xsel::warc {
 /// Buffered streaming reader over a ByteSource with transparent compression detection.
 class BufferedStream {
 public:
-  explicit BufferedStream(std::unique_ptr<ByteSource> source);
+  explicit BufferedStream(std::unique_ptr<ByteSource> source,
+                          size_t max_buffered_bytes = 0);
 
   /// Reads one line (stripping trailing \r\n or \n). Returns false on clean EOF
   /// with no bytes read. Throws if line exceeds `max_bytes`.
@@ -35,6 +36,7 @@ private:
   std::string raw_buf_;
   std::string buf_;
   size_t pos_ = 0;
+  size_t max_buffered_bytes_ = 0;
   bool compression_checked_ = false;
   bool source_eof_ = false;
 };

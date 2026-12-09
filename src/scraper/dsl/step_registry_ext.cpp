@@ -3,6 +3,14 @@
 
 namespace scraper::dsl::detail {
 
+static void zero_arg_consume_all(ScraperBuilder &, const DslArgList &args,
+                                 std::string_view) {
+  args.max_positional_used = args.positional.size();
+  for (const auto &[k, _] : args.named) {
+    args.named_used.insert(k);
+  }
+}
+
 void register_ext_steps(MethodRegistryMap &reg) {
   static constexpr std::pair<std::string_view, MethodHandler> kEntries[] = {
       {"resolve_url",
@@ -246,8 +254,8 @@ void register_ext_steps(MethodRegistryMap &reg) {
          b.Readability(opt_str(args, 0, "key", ""),
                        opt_bool(args, 1, "include_html", false),
                        opt_bool(args, 2, "include_headings", true),
-                       static_cast<size_t>(
-                           std::max<int64_t>(0, opt_int(args, 3, "min_text_len", 25))));
+                       opt_non_negative_size(args, 3, "min_text_len",
+                                             "readability", 25));
        }},
       {"extract_meta",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
@@ -473,9 +481,20 @@ void register_ext_steps(MethodRegistryMap &reg) {
        }},
       {"js_mock_fetch",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         absl::flat_hash_map<std::string, std::string> headers;
+         if (const DslValue *hv = find_arg(args, 3, "headers");
+             hv && !hv->is_null()) {
+           if (!hv->is_object()) {
+             throw std::runtime_error(
+                 "js_mock_fetch: 'headers' must be an object/dict");
+           }
+           for (const auto &[k, v] : hv->get_object()) {
+             headers.insert_or_assign(k, as_str(v));
+           }
+         }
          b.JsMockFetch(as_str(require_arg(args, 0, "pattern", name)),
                        static_cast<int>(opt_int(args, 1, "status", 200)),
-                       opt_str(args, 2, "body", ""));
+                       opt_str(args, 2, "body", ""), std::move(headers));
        }},
       {"js_spy",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
@@ -514,83 +533,17 @@ void register_ext_steps(MethodRegistryMap &reg) {
 #endif
       // Portable no-op fallbacks for xsel_debug steps when XSEL_ENABLE_DEBUG_TRACE=OFF.
       // When xsel_debug is linked/initialized, it overrides these via register_external_dsl_step().
-      {"trace",
-       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
-         args.max_positional_used = args.positional.size();
-         for (const auto &[k, _] : args.named) {
-           args.named_used.insert(k);
-         }
-       }},
-      {"trace_on",
-       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
-         args.max_positional_used = args.positional.size();
-         for (const auto &[k, _] : args.named) {
-           args.named_used.insert(k);
-         }
-       }},
-      {"trace_off",
-       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
-         args.max_positional_used = args.positional.size();
-         for (const auto &[k, _] : args.named) {
-           args.named_used.insert(k);
-         }
-       }},
-      {"inspect_node",
-       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
-         args.max_positional_used = args.positional.size();
-         for (const auto &[k, _] : args.named) {
-           args.named_used.insert(k);
-         }
-       }},
-      {"dump_slots",
-       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
-         args.max_positional_used = args.positional.size();
-         for (const auto &[k, _] : args.named) {
-           args.named_used.insert(k);
-         }
-       }},
-      {"snapshot",
-       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
-         args.max_positional_used = args.positional.size();
-         for (const auto &[k, _] : args.named) {
-           args.named_used.insert(k);
-         }
-       }},
-      {"diff",
-       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
-         args.max_positional_used = args.positional.size();
-         for (const auto &[k, _] : args.named) {
-           args.named_used.insert(k);
-         }
-       }},
-      {"breakpoint",
-       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
-         args.max_positional_used = args.positional.size();
-         for (const auto &[k, _] : args.named) {
-           args.named_used.insert(k);
-         }
-       }},
-      {"assert_not_empty",
-       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
-         args.max_positional_used = args.positional.size();
-         for (const auto &[k, _] : args.named) {
-           args.named_used.insert(k);
-         }
-       }},
-      {"assert_match",
-       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
-         args.max_positional_used = args.positional.size();
-         for (const auto &[k, _] : args.named) {
-           args.named_used.insert(k);
-         }
-       }},
-      {"assert_key",
-       [](ScraperBuilder &, const DslArgList &args, std::string_view) {
-         args.max_positional_used = args.positional.size();
-         for (const auto &[k, _] : args.named) {
-           args.named_used.insert(k);
-         }
-       }},
+      {"trace", &zero_arg_consume_all},
+      {"trace_on", &zero_arg_consume_all},
+      {"trace_off", &zero_arg_consume_all},
+      {"inspect_node", &zero_arg_consume_all},
+      {"dump_slots", &zero_arg_consume_all},
+      {"snapshot", &zero_arg_consume_all},
+      {"diff", &zero_arg_consume_all},
+      {"breakpoint", &zero_arg_consume_all},
+      {"assert_not_empty", &zero_arg_consume_all},
+      {"assert_match", &zero_arg_consume_all},
+      {"assert_key", &zero_arg_consume_all},
   };
   for (const auto &[k, v] : kEntries) {
     reg.emplace(k, v);

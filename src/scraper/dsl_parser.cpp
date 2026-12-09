@@ -1,4 +1,5 @@
 #include "scraper/dsl_parser.hpp"
+#include "common/file_utils.hpp"
 #include "common/number_parse.hpp"
 #include "scraper/dsl/step_registry.hpp"
 #include <charconv>
@@ -656,28 +657,12 @@ DslParser::parse(const std::string &dsl_source) {
 
 absl::flat_hash_map<std::string, ScraperBuilder>
 DslParser::parse_file(const std::string &filepath) {
-  std::error_code ec;
-  if (std::filesystem::is_directory(filepath, ec)) {
-    throw std::runtime_error("Failed to open DSL file (path is a directory): " +
-                             filepath);
-  }
-  std::ifstream file(filepath, std::ios::binary | std::ios::ate);
-  if (!file.is_open()) {
-    throw std::runtime_error("Failed to open DSL file: " + filepath);
-  }
-  const auto sz = file.tellg();
-  if (sz < 0) {
-    throw std::runtime_error("Failed to determine size of DSL file: " +
-                             filepath);
-  }
   std::string content;
-  if (sz > 0) {
-    content.resize(static_cast<size_t>(sz));
-    file.seekg(0, std::ios::beg);
-    if (!file.read(content.data(), sz) && !file.eof()) {
-      throw std::runtime_error("Failed to read DSL file: " + filepath);
-    }
-    content.resize(static_cast<size_t>(file.gcount()));
+  try {
+    content = xsel::common::read_file_bytes(filepath);
+  } catch (const std::exception &e) {
+    throw std::runtime_error(std::string("Failed to open DSL file: ") +
+                             e.what());
   }
   return parse(content);
 }

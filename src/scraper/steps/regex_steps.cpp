@@ -451,7 +451,8 @@ void RegexCountStep::apply(Node, std::vector<std::string> &values,
     }
   }
   if (!key_.empty()) {
-    dict.insert_or_assign(key_, static_cast<uint64_t>(total));
+    insert_into_json(dict, key_, jsoncons::json(static_cast<uint64_t>(total)),
+                     InsertOptions{});
   }
 }
 

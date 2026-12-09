@@ -1,8 +1,10 @@
+#include "xsel_debug/debug_steps.hpp"
 #include "xsel_debug/step_trace.hpp"
 #include "scraper/dsl_parser.hpp"
 #include "scraper/scraper.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -170,4 +172,28 @@ s = Scraper()
   REQUIRE(hook->seen_steps.size() >= 3);
   REQUIRE(session.report().total_aborts == 1);
   REQUIRE_FALSE(out.contains("val"));
+}
+
+TEST_CASE("StepDebugSession hardening: concurrent registration and max_nodes cap",
+          "[xsel_debug][hardening]") {
+  // Concurrent register_debug_dsl_steps() across threads must be race-free
+  std::vector<std::thread> threads;
+  for (int i = 0; i < 4; ++i) {
+    threads.emplace_back([] { xsel_debug::register_debug_dsl_steps(); });
+  }
+  for (auto &t : threads) {
+    t.join();
+  }
+
+  // max_nodes cap records dropped_nodes without crashing or corrupting stack_
+  xsel_debug::StepDebugConfig cfg;
+  cfg.max_nodes = 2;
+  xsel_debug::StepDebugSession session;
+  session.set_config(cfg);
+  xsel_debug::DslDebugParser parser;
+  auto parsed = parser.parse(R"(s = Scraper() | $("li") { text | trim | lower -> "v" };)");
+  auto sb = parsed.scrapers.at("s");
+  xsel_debug::ScraperInstrumenter::instrument(sb, session, &parsed.loc_map);
+  (void)sb.scrape_from_string("<ul><li> A </li><li> B </li></ul>");
+  CHECK(session.report().dropped_nodes > 0);
 }

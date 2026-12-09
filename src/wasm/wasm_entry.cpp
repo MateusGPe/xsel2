@@ -217,6 +217,9 @@ std::string run_dsl(const std::string &html, const std::string &dsl,
                          elapsed_since(start));
   } catch (const std::exception &e) {
     return make_envelope(false, "", e.what(), elapsed_since(start));
+  } catch (...) {
+    return make_envelope(false, "", "Unknown C++ exception",
+                         elapsed_since(start));
   }
 }
 
@@ -234,6 +237,9 @@ std::string run_selector(const std::string &html, const std::string &selector,
                          elapsed_since(start));
   } catch (const std::exception &e) {
     return make_envelope(false, "", e.what(), elapsed_since(start));
+  } catch (...) {
+    return make_envelope(false, "", "Unknown C++ exception",
+                         elapsed_since(start));
   }
 }
 
@@ -384,6 +390,9 @@ std::string run_cli(const std::string &command_line, const std::string &html,
   } catch (const std::exception &e) {
     return make_cli_envelope(false, "", std::string("Error: ") + e.what(), 1,
                              elapsed_since(start));
+  } catch (...) {
+    return make_cli_envelope(false, "", "Error: Unknown C++ exception", 1,
+                             elapsed_since(start));
   }
 }
 
@@ -412,6 +421,9 @@ std::string run_dsl_trace(const std::string &html, const std::string &dsl,
 #endif
   } catch (const std::exception &e) {
     return make_envelope(false, "", e.what(), elapsed_since(start));
+  } catch (...) {
+    return make_envelope(false, "", "Unknown C++ exception",
+                         elapsed_since(start));
   }
 }
 

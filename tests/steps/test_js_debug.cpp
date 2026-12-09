@@ -522,3 +522,41 @@ TEST_CASE("Slice 2 & 3: QuickJsSession recovers shim_state and detects shim/erro
   }
   REQUIRE(has_ref_err);
 }
+
+TEST_CASE("JsDebug hardening: bounded needed_mocks, quote_str escaping, primitive intermediate mock",
+          "[quickjs][debug][hardening]") {
+  // needed_mocks must be bounded (<= 4096) even if many distinct properties are accessed
+  JsDebugConfig cfg = JsDebugConfig::detect_mocks();
+  JsDebugStore store(cfg);
+  for (int i = 0; i < 5000; ++i) {
+    JsNeededMockRecord r;
+    r.kind = "value";
+    r.target = "window";
+    r.key = "k_" + std::to_string(i);
+    r.path = "window.k_" + std::to_string(i);
+    store.record_needed_mock(r);
+  }
+  const JsDebugReport rep = store.report();
+  CHECK(rep.needed_mocks.size() <= 4096);
+
+  // quote_str in suggested_cli / suggested_dsl must escape single quotes & newlines
+  JsDebugStore esc_store(cfg);
+  JsNeededMockRecord r;
+  r.kind = "storage";
+  r.target = "localStorage";
+  r.key = "a'b\nc";
+  r.path = "localStorage.a'b\nc";
+  esc_store.record_needed_mock(r);
+  const auto esc_rep = esc_store.report();
+  REQUIRE(esc_rep.needed_mocks.size() == 1);
+  CHECK(esc_rep.needed_mocks[0].suggested_cli.find('\n') == std::string::npos);
+
+  // Primitive intermediate path in apply_mock must throw instead of silently failing
+  Document doc;
+  REQUIRE(doc.parseMemory("<html><body></body></html>"));
+  auto sess = make_js_session(doc.getNativeDoc());
+  MockValueSpec m1{"window.prim", jsoncons::json(123)};
+  sess->apply_mock(m1);
+  MockValueSpec m2{"window.prim.nested", jsoncons::json("x")};
+  CHECK_THROWS_AS(sess->apply_mock(m2), std::runtime_error);
+}

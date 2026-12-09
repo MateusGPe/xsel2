@@ -87,3 +87,29 @@ def test_cli_dbg_abort_from_stepper():
     )
     out = json.loads(proc.stdout)
     assert "v" not in out
+
+
+def test_cli_dbg_hardening_rejects_conflicting_and_missing_inputs():
+    # Conflicting -d and -e
+    p1 = subprocess.run(
+        [_xsel_dbg_bin(), "-d", "a.dsl", "-e", 's = Scraper() | $("p") { text -> "v" }', "--html", "<p>x</p>"],
+        capture_output=True,
+        text=True,
+    )
+    assert p1.returncode != 0
+
+    # Nonexistent -f HTML file
+    p2 = subprocess.run(
+        [_xsel_dbg_bin(), "-e", 's = Scraper() | $("p") { text -> "v" }', "-f", "/nonexistent_file_12345.html"],
+        capture_output=True,
+        text=True,
+    )
+    assert p2.returncode != 0
+
+    # Ambiguous multi-scraper DSL without -n
+    p3 = subprocess.run(
+        [_xsel_dbg_bin(), "-e", 'a = Scraper() | $("p") { text -> "x" }; b = Scraper() | $("p") { text -> "y" };', "--html", "<p>x</p>"],
+        capture_output=True,
+        text=True,
+    )
+    assert p3.returncode != 0

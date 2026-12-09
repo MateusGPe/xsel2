@@ -179,9 +179,7 @@ void XPathStep::apply(Node node, std::vector<std::string> &values,
     }
     break;
   case XPATH_NUMBER: {
-    std::ostringstream oss;
-    oss << obj->floatval;
-    values.push_back(oss.str());
+    values.push_back(xsel::common::format_double_short(obj->floatval));
     break;
   }
   case XPATH_BOOLEAN:

@@ -43,13 +43,13 @@ public:
     if (committed_) {
       return;
     }
-    committed_ = true;
 
     const auto &exts = sub_->get_extractors();
     if (exts.size() > 1) {
       throw std::runtime_error(
           "Cannot call select() inside a block (use find() or each() instead).");
     }
+    committed_ = true;
 
     std::vector<std::shared_ptr<scraper::Step>> steps;
     if (!exts.empty() && exts.front()) {
@@ -105,6 +105,9 @@ py::object run_or_open_block(const py::object &self_obj,
   if (fn.is_none()) {
     return py::cast(std::move(ctx));
   }
+  if (!PyCallable_Check(fn.ptr())) {
+    throw py::type_error("Block callback must be callable");
+  }
   fn(py::cast(ctx->enter()));
   ctx->commit();
   return self_obj;
@@ -113,6 +116,9 @@ py::object run_or_open_block(const py::object &self_obj,
 std::vector<std::string> py_str_or_list(const py::object &obj) {
   if (obj.is_none()) {
     return {};
+  }
+  if (py::isinstance<py::dict>(obj)) {
+    throw py::type_error("Expected str or sequence of str, not dict");
   }
   if (py::isinstance<py::str>(obj)) {
     return {obj.cast<std::string>()};
@@ -123,6 +129,9 @@ std::vector<std::string> py_str_or_list(const py::object &obj) {
 std::vector<std::string> py_attr_list(const py::object &obj) {
   if (obj.is_none()) {
     return {};
+  }
+  if (py::isinstance<py::dict>(obj)) {
+    throw py::type_error("Expected str or sequence of str, not dict");
   }
   if (py::isinstance<py::str>(obj)) {
     std::string s = obj.cast<std::string>();
@@ -168,9 +177,13 @@ std::optional<jsoncons::json> py_optional_json(const py::object &obj) {
 xsel::query::CsvOptions make_csv_options(bool assume_header,
                                          const std::string &delimiter,
                                          bool trim) {
+  if (delimiter.size() != 1) {
+    throw std::invalid_argument(
+        "CSV delimiter must be a single character");
+  }
   xsel::query::CsvOptions opts;
   opts.assume_header = assume_header;
-  opts.delimiter = delimiter.empty() ? ',' : delimiter[0];
+  opts.delimiter = delimiter[0];
   opts.trim = trim;
   return opts;
 }
@@ -378,9 +391,14 @@ void register_scraper_bindings(py::module_ &m) {
               } else if (missing_access_mode == "strict") {
                 cfg.missing_access_mode =
                     scraper::js::MissingAccessMode::StrictThrow;
-              } else {
+              } else if (missing_access_mode == "log") {
                 cfg.missing_access_mode =
                     scraper::js::MissingAccessMode::LogOnly;
+              } else {
+                throw std::invalid_argument(
+                    std::string("Unknown missing_access_mode: ") +
+                    std::string(missing_access_mode) +
+                    " (expected 'log', 'stub', or 'strict')");
               }
             }
             self.set_js_debug(cfg);

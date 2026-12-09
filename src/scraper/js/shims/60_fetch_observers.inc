@@ -66,7 +66,7 @@ function installFetchAndObservers(ctx) {
           if (obs._records.length === 1 && typeof global.queueMicrotask === "function") {
             global.queueMicrotask(() => {
               const batch = obs.takeRecords();
-              if (batch.length > 0) obs._cb(batch, obs);
+              if (batch.length > 0) ctx.safeCall(obs._cb, obs, [batch, obs]);
             });
           }
         }

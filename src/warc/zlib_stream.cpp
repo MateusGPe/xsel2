@@ -124,6 +124,10 @@ bool ZlibDecompressor::decompress_chunk(const char *in, size_t in_len,
           break;
         }
       } else if (rc == Z_BUF_ERROR && have == 0) {
+        if (impl_->zs.avail_in == chunk) {
+          throw std::runtime_error(
+              "zlib inflate made no progress (corrupt stream)");
+        }
         break;
       }
     }
@@ -180,7 +184,8 @@ void GzipCompressor::compress_record(std::string_view in, std::string &out) {
       zs.next_out = reinterpret_cast<Bytef *>(buf);
       zs.avail_out = sizeof(buf);
       const int rc = deflate(&zs, flush);
-      if (rc == Z_STREAM_ERROR) {
+      if (rc != Z_OK && rc != Z_STREAM_END &&
+          !(rc == Z_BUF_ERROR && zs.avail_out == 0)) {
         throw std::runtime_error("zlib deflate failed");
       }
       const size_t have = sizeof(buf) - zs.avail_out;

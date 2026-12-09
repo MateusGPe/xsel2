@@ -46,3 +46,27 @@ def test_scraperpy_reexports_debug_session():
     assert scraperpy.HAS_DEBUG_TRACE is True
     assert scraperpy.DebugSession is dbg.DebugSession
     assert scraperpy.__version__ == "0.8.1"
+
+
+def test_py_debug_breakpoint_receives_slots_and_rejects_ambiguous_scraper():
+    import pytest
+    import _scraperpy_debug as dbg
+
+    seen = []
+
+    def on_break(view):
+        seen.append(view)
+        return "continue"
+
+    sess = dbg.DebugSession()
+    sess.set_breakpoint_handler(on_break)
+    dsl = 's = Scraper() | $("p") { text | save("saved") | breakpoint() -> "v" }'
+    sess.run_dsl(dsl, "<p>hello</p>")
+    assert len(seen) >= 1
+    assert "slots" in seen[0]
+    assert seen[0]["slots"].get("saved") == ["hello"]
+
+    # Ambiguous multi-scraper DSL without scraper_name must raise
+    multi = 'a = Scraper() | $("p") { text -> "x" }; b = Scraper() | $("p") { text -> "y" };'
+    with pytest.raises(Exception):
+        sess.run_dsl(multi, "<p>hello</p>")

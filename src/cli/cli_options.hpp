@@ -13,6 +13,7 @@ namespace xsel::cli {
 enum class BatchFormat { Ndjson, JsonArray, JsonObject, OutDir };
 
 struct CliOptions {
+  bool help = false;
   std::string dsl_path;
   std::string dsl_eval;
   bool has_eval = false;

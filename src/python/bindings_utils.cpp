@@ -36,8 +36,20 @@ void register_utility_bindings(py::module_ &m) {
       .def("build", &AhoCorasick::Compile)
       .def("clear", &AhoCorasick::Clear)
       .def("pattern_count", &AhoCorasick::PatternCount)
-      .def("contains_any", &AhoCorasick::HasAnyPattern, py::arg("text"))
-      .def("has_all", &AhoCorasick::HasAllPatterns, py::arg("text"))
+      .def(
+          "contains_any",
+          [](const AhoCorasick &ac, const std::string &text) {
+            py::gil_scoped_release release;
+            return ac.HasAnyPattern(text);
+          },
+          py::arg("text"))
+      .def(
+          "has_all",
+          [](const AhoCorasick &ac, const std::string &text) {
+            py::gil_scoped_release release;
+            return ac.HasAllPatterns(text);
+          },
+          py::arg("text"))
       .def(
           "search",
           [](const AhoCorasick &ac, const std::string &text) {

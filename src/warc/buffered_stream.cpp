@@ -9,8 +9,9 @@ namespace {
 constexpr size_t kReadChunkSize = 65536;
 } // namespace
 
-BufferedStream::BufferedStream(std::unique_ptr<ByteSource> source)
-    : source_(std::move(source)) {
+BufferedStream::BufferedStream(std::unique_ptr<ByteSource> source,
+                               size_t max_buffered_bytes)
+    : source_(std::move(source)), max_buffered_bytes_(max_buffered_bytes) {
   if (!source_) {
     throw std::invalid_argument("BufferedStream requires a non-null ByteSource");
   }
@@ -55,12 +56,20 @@ bool BufferedStream::ensure_buffered() {
       }
     }
 
+    if (pos_ > 0) {
+      buf_.erase(0, pos_);
+      pos_ = 0;
+    }
+
     if (!raw_buf_.empty()) {
       if (decompressor_) {
         decompressor_->decompress_chunk(raw_buf_.data(), raw_buf_.size(), buf_);
         raw_buf_.clear();
       } else {
         buf_.swap(raw_buf_);
+      }
+      if (max_buffered_bytes_ > 0 && buf_.size() > max_buffered_bytes_) {
+        throw std::runtime_error("Decompressed WARC stream exceeds buffer limit");
       }
     }
 
@@ -80,6 +89,9 @@ bool BufferedStream::read_line(std::string &out, size_t max_bytes) {
 
   while (true) {
     if (pos_ >= buf_.size() && !ensure_buffered()) {
+      if (any_read && !out.empty() && out.back() == '\r') {
+        out.pop_back();
+      }
       return any_read;
     }
 
@@ -137,6 +149,9 @@ bool BufferedStream::skip_exact(size_t n) {
   return true;
 }
 
-bool BufferedStream::eof() const { return pos_ >= buf_.size() && source_eof_; }
+bool BufferedStream::eof() const {
+  return pos_ >= buf_.size() && source_eof_ &&
+         (!decompressor_ || decompressor_->stream_ended());
+}
 
 } // namespace xsel::warc

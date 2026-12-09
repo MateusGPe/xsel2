@@ -214,3 +214,35 @@ TEST_CASE("pack_ndjson_to_warc coerces scalar headers and write_response strips 
   REQUIRE_FALSE(reader.next(rec, err));
   REQUIRE(err.empty());
 }
+
+TEST_CASE("WarcWriter hardening: write_record strips CRLF from WARC metadata fields",
+          "[warc][writer][hardening]") {
+  std::string archive;
+  {
+    auto sink = std::make_unique<xsel::warc::MemoryByteSink>(archive);
+    xsel::warc::WarcWriterOptions opts;
+    opts.write_warcinfo = false;
+    xsel::warc::WarcWriter writer(
+        std::move(sink), std::make_unique<xsel::warc::NullCompressor>(), opts);
+
+    xsel::warc::WarcRecord dirty;
+    dirty.warc_type = "resource\r\nWARC-Injected: evil";
+    dirty.target_uri = "https://a.test/\r\nBad: 1";
+    dirty.warc_content_type = "text/plain\r\nEvil: 2";
+    dirty.warc_headers["X-Custom"] = "v1\r\nX-Evil: 3";
+    dirty.body = "ok";
+    writer.write_record(dirty);
+    writer.close();
+  }
+
+  xsel::warc::WarcReader reader(
+      std::make_unique<xsel::warc::MemoryByteSource>(archive));
+  xsel::warc::WarcRecord rec;
+  std::string err;
+  REQUIRE(reader.next(rec, err));
+  CHECK(rec.warc_type.find('\n') == std::string::npos);
+  CHECK_FALSE(rec.warc_headers.contains("warc-injected"));
+  CHECK_FALSE(rec.warc_headers.contains("bad"));
+  CHECK_FALSE(rec.warc_headers.contains("evil"));
+  CHECK_FALSE(rec.warc_headers.contains("x-evil"));
+}

@@ -38,6 +38,10 @@ void CliStepDebugger::print_state(std::string_view what,
     out_ << "Loc: " << view.loc.file << ":" << view.loc.line << ":"
          << view.loc.column << '\n';
   }
+  if (what != "values" && what != "dict" && what != "slots" && what != "node" &&
+      what != "loc" && what != "all") {
+    out_ << "Unknown inspect target: " << what << '\n';
+  }
 }
 
 BreakpointAction CliStepDebugger::on_break(const StepBreakpointView &view) {

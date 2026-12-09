@@ -372,3 +372,47 @@ TEST_CASE("ExecScriptsStep sets document.currentScript during script execution",
   REQUIRE(result["out"]["tok"].as<std::string>() == "abc");
   REQUIRE(result["out"]["after"].is_null());
 }
+
+TEST_CASE("Shims hardening: IPv6 URL, encodeInto count, el.style sync, dataset keys, DocumentFragment",
+          "[js][shims][hardening]") {
+  Document doc;
+  REQUIRE(doc.parseMemory("<html><body><div id='d'></div></body></html>"));
+  auto sess = make_js_session(doc.getNativeDoc());
+
+  auto res = sess->eval(R"(
+    const u = new URL('http://[::1]:8080/path?a=1');
+    const enc = new TextEncoder();
+    const buf = new Uint8Array(3);
+    const er = enc.encodeInto('abcd', buf);
+    const bi = new BigUint64Array(2);
+    crypto.getRandomValues(bi);
+    const d = document.getElementById('d');
+    d.style.color = 'red';
+    d.dataset.fooBar = '42';
+    const frag = document.createDocumentFragment();
+    const s = document.createElement('span');
+    s.textContent = 'ok';
+    frag.appendChild(s);
+    d.appendChild(frag);
+    ({
+      hostname: u.hostname,
+      port: u.port,
+      enc_read: er.read,
+      enc_written: er.written,
+      bi_type: typeof bi[0],
+      style_attr: d.getAttribute('style'),
+      dataset_keys: Object.keys(d.dataset),
+      frag_html: d.innerHTML
+    });
+  )");
+
+  CHECK(res.value["hostname"].as<std::string>() == "[::1]");
+  CHECK(res.value["port"].as<std::string>() == "8080");
+  CHECK(res.value["enc_read"].as<int>() == 3);
+  CHECK(res.value["enc_written"].as<int>() == 3);
+  CHECK(res.value["bi_type"].as<std::string>() == "bigint");
+  CHECK(res.value["style_attr"].as<std::string>().find("color") != std::string::npos);
+  REQUIRE(res.value["dataset_keys"].is_array());
+  CHECK(res.value["dataset_keys"].size() == 1);
+  CHECK(res.value["frag_html"].as<std::string>() == "<span>ok</span>");
+}

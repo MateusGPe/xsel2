@@ -480,11 +480,13 @@ JsonPointerStep::JsonPointerStep(std::string_view pointer, std::string_view key)
   }
 }
 
-jsoncons::json JsonPointerStep::transform(const jsoncons::json &input) const {
+jsoncons::json JsonPointerStep::transform(const jsoncons::json &input,
+                                          ExecutionContext &ctx) const {
   std::error_code ec;
   const jsoncons::json &resolved =
       jsoncons::jsonpointer::get(input, pointer_, ec);
   if (ec) {
+    ctx.inc(&ExtractionMetrics::dict_key_misses);
     return key_.empty() ? jsoncons::json(jsoncons::null_type{}) : input;
   }
   if (key_.empty()) {
@@ -533,14 +535,17 @@ jsoncons::json JsonPatchStep::transform(const jsoncons::json &input) const {
   return out;
 }
 
-jsoncons::json GroupByStep::transform(const jsoncons::json &input) const {
+jsoncons::json GroupByStep::transform(const jsoncons::json &input,
+                                      ExecutionContext &ctx) const {
   if (!input.is_object() || !input.contains(array_key_) ||
       !input[array_key_].is_array()) {
+    ctx.inc(&ExtractionMetrics::dict_key_misses);
     return input;
   }
   jsoncons::json grouped = jsoncons::json::object();
   for (const auto &item : input[array_key_].array_range()) {
     if (!item.is_object() || !item.contains(by_key_)) {
+      ctx.inc(&ExtractionMetrics::dict_key_misses);
       continue;
     }
     const std::string group_key = xsel::common::json_to_string(item[by_key_]);

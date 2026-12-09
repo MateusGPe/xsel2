@@ -114,7 +114,9 @@ struct JsStr {
   std::string out = msg ? msg.str() : "Unknown JS error";
   if (JS_IsObject(ex.val)) {
     JsValueGuard stack(ctx, JS_GetPropertyStr(ctx, ex.val, "stack"));
-    if (!JS_IsUndefined(stack.val)) {
+    if (JS_IsException(stack.val)) {
+      JS_FreeValue(ctx, JS_GetException(ctx));
+    } else if (!JS_IsUndefined(stack.val)) {
       JsStr stack_str(ctx, stack.val);
       if (stack_str && !stack_str.view().empty()) {
         out.push_back('\n');
@@ -233,6 +235,9 @@ struct JsStr {
   if (JS_IsArray(val)) {
     constexpr int64_t kMaxArrayLength = 1'000'000;
     JsValueGuard len_val(ctx, JS_GetPropertyStr(ctx, val, "length"));
+    if (JS_IsException(len_val.val)) {
+      throw std::runtime_error(format_js_exception(ctx));
+    }
     int64_t len = 0;
     if (JS_ToInt64(ctx, &len, len_val.val) < 0 || len < 0) {
       throw std::runtime_error("Invalid JS array length");
@@ -246,29 +251,46 @@ struct JsStr {
     for (int64_t i = 0; i < len; ++i) {
       JsValueGuard el(ctx,
                       JS_GetPropertyUint32(ctx, val, static_cast<uint32_t>(i)));
+      if (JS_IsException(el.val)) {
+        throw std::runtime_error(format_js_exception(ctx));
+      }
       arr.push_back(js_to_json(ctx, el.val, depth + 1));
     }
     return arr;
   }
   if (JS_IsObject(val)) {
     jsoncons::json obj = jsoncons::json::object();
-    JSPropertyEnum *props = nullptr;
-    uint32_t count = 0;
-    if (JS_GetOwnPropertyNames(ctx, &props, &count, val,
-                               JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
-      for (uint32_t i = 0; i < count; ++i) {
-        JsValueGuard key_val(ctx, JS_AtomToString(ctx, props[i].atom));
-        JsStr key_s(ctx, key_val.val);
-        if (!key_s) {
-          continue;
-        }
-        JsValueGuard prop_val(ctx, JS_GetProperty(ctx, val, props[i].atom));
-        if (!JS_IsUndefined(prop_val.val) && !JS_IsFunction(ctx, prop_val.val)) {
-          obj.insert_or_assign(key_s.view(),
-                               js_to_json(ctx, prop_val.val, depth + 1));
+    struct PropEnumGuard {
+      JSContext *c = nullptr;
+      JSPropertyEnum *props = nullptr;
+      uint32_t count = 0;
+      ~PropEnumGuard() {
+        if (props != nullptr) {
+          JS_FreePropertyEnum(c, props, count);
         }
       }
-      JS_FreePropertyEnum(ctx, props, count);
+    } peg{ctx};
+    if (JS_GetOwnPropertyNames(ctx, &peg.props, &peg.count, val,
+                               JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
+      throw std::runtime_error(format_js_exception(ctx));
+    }
+    for (uint32_t i = 0; i < peg.count; ++i) {
+      JsValueGuard key_val(ctx, JS_AtomToString(ctx, peg.props[i].atom));
+      if (JS_IsException(key_val.val)) {
+        throw std::runtime_error(format_js_exception(ctx));
+      }
+      JsStr key_s(ctx, key_val.val);
+      if (!key_s) {
+        continue;
+      }
+      JsValueGuard prop_val(ctx, JS_GetProperty(ctx, val, peg.props[i].atom));
+      if (JS_IsException(prop_val.val)) {
+        throw std::runtime_error(format_js_exception(ctx));
+      }
+      if (!JS_IsUndefined(prop_val.val) && !JS_IsFunction(ctx, prop_val.val)) {
+        obj.insert_or_assign(key_s.view(),
+                             js_to_json(ctx, prop_val.val, depth + 1));
+      }
     }
     return obj;
   }

@@ -59,6 +59,9 @@ PathTarget resolve_path(JSContext *ctx, std::string_view path,
       }
       next = JS_NewObject(ctx);
       JS_SetPropertyStr(ctx, cur.val, key.c_str(), JS_DupValue(ctx, next));
+    } else if (!JS_IsObject(next)) {
+      JS_FreeValue(ctx, next);
+      throw std::runtime_error("Cannot traverse non-object path segment: " + key);
     }
     cur = detail::JsValueGuard(ctx, next);
   }
@@ -273,7 +276,11 @@ void apply_mock_spec(JSContext *ctx, JsDebugStore &store,
         if constexpr (std::is_same_v<T, MockValueSpec>) {
           auto target = resolve_path(ctx, s.path, true);
           JSValue val = detail::json_to_js(ctx, s.value);
-          JS_SetPropertyStr(ctx, target.parent.val, target.leaf.c_str(), val);
+          if (JS_IsException(val) ||
+              JS_SetPropertyStr(ctx, target.parent.val, target.leaf.c_str(),
+                                val) < 0) {
+            throw std::runtime_error(detail::format_js_exception(ctx));
+          }
           store.add_mocked_path(s.path);
         } else if constexpr (std::is_same_v<T, MockFnSpec>) {
           auto target = resolve_path(ctx, s.path, true);
@@ -625,6 +632,9 @@ void record_dom_mutation(JSContext *ctx, JsDebugStore &store,
       JSValueConst args[1] = {js_rec.val};
       detail::JsValueGuard res(
           ctx, JS_Call(ctx, notify.val, global.val, 1, args));
+      if (JS_IsException(res.val)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+      }
     }
   }
 }

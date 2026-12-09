@@ -26,18 +26,6 @@ bool is_js_mime_type(std::string_view raw) {
          absl::EqualsIgnoreCase(mime, "module");
 }
 
-std::string json_to_value_string(const jsoncons::json &j) {
-  if (j.is_string()) {
-    return j.as<std::string>();
-  }
-  if (j.is_null()) {
-    return "null";
-  }
-  std::string dumped;
-  j.dump(dumped);
-  return dumped;
-}
-
 } // namespace
 
 ExecScriptsStep::ExecScriptsStep(std::string_view selector, bool ignore_errors)
@@ -53,27 +41,12 @@ ExecScriptsStep::ExecScriptsStep(std::string_view selector, bool ignore_errors)
 
 void ExecScriptsStep::apply(Node node, std::vector<std::string> &values,
                             jsoncons::json &, ExecutionContext &ctx) {
-  lxq::NativeDocPtr doc =
-      node.valid() ? lxq::dom::ownerDoc(node.getRaw()) : nullptr;
-  js::JsSession &session = ctx.ensure_js_session(doc);
-
-  auto run_one = [&](std::string_view code, std::string_view fname,
-                     lxq::NativeNodePtr script_node) {
-    if (xsel::common::trim_ws(code).empty()) {
-      return;
-    }
-    try {
-      js::JsEvalBindings bindings;
-      bindings.current_script = script_node;
-      (void)session.eval(code, bindings, fname);
-      ctx.inc(&ExtractionMetrics::js_scripts_executed);
-    } catch (...) {
-      ctx.inc(&ExtractionMetrics::js_eval_errors);
-      if (!ignore_errors_) {
-        throw;
-      }
-    }
+  struct ScriptWork {
+    std::string code;
+    std::string fname;
+    lxq::NativeNodePtr script_node = nullptr;
   };
+  std::vector<ScriptWork> work;
 
   if (selector_ != nullptr && node.valid()) {
     QueryResult scripts = node.Find(selector_);
@@ -85,18 +58,52 @@ void ExecScriptsStep::apply(Node node, std::vector<std::string> &values,
           type.has_value() && !is_js_mime_type(*type)) {
         continue;
       }
-      if (auto text = sc.Text(); text.has_value()) {
-        run_one(*text, "<script>", sc.getRaw());
+      if (auto text = sc.Text();
+          text.has_value() && !xsel::common::trim_ws(*text).empty()) {
+        work.push_back({*text, "<script>", sc.getRaw()});
       }
     }
   } else {
     for (const auto &v : values) {
-      run_one(v, "<script_value>", nullptr);
+      if (!xsel::common::trim_ws(v).empty()) {
+        work.push_back({v, "<script_value>", nullptr});
+      }
+    }
+  }
+
+  if (work.empty()) {
+    return;
+  }
+
+  lxq::NativeDocPtr doc =
+      node.valid() ? lxq::dom::ownerDoc(node.getRaw()) : nullptr;
+  js::JsSession *session = nullptr;
+  try {
+    session = &ctx.ensure_js_session(doc);
+  } catch (...) {
+    ctx.inc(&ExtractionMetrics::js_eval_errors);
+    if (!ignore_errors_) {
+      throw;
+    }
+    return;
+  }
+
+  for (const auto &item : work) {
+    try {
+      js::JsEvalBindings bindings;
+      bindings.current_script = item.script_node;
+      (void)session->eval(item.code, bindings, item.fname);
+      ctx.inc(&ExtractionMetrics::js_scripts_executed);
+    } catch (...) {
+      ctx.inc(&ExtractionMetrics::js_eval_errors);
+      if (!ignore_errors_) {
+        throw;
+      }
     }
   }
 
   try {
-    session.flush_events();
+    session->flush_events();
   } catch (...) {
     ctx.inc(&ExtractionMetrics::js_eval_errors);
     if (!ignore_errors_) {
@@ -109,14 +116,13 @@ void EvalJsStep::apply(Node node, std::vector<std::string> &values,
                        jsoncons::json &dict, ExecutionContext &ctx) {
   lxq::NativeDocPtr doc =
       node.valid() ? lxq::dom::ownerDoc(node.getRaw()) : nullptr;
-  js::JsSession &session = ctx.ensure_js_session(doc);
-
   ctx.inc(&ExtractionMetrics::js_eval_attempts);
   js::JsEvalBindings bindings{node.valid() ? node.getRaw() : nullptr, &values,
                               &dict};
 
   js::JsEvalResult res;
   try {
+    js::JsSession &session = ctx.ensure_js_session(doc);
     res = session.eval(code_, bindings, "<eval_js>");
   } catch (...) {
     ctx.inc(&ExtractionMetrics::js_eval_errors);
@@ -134,10 +140,10 @@ void EvalJsStep::apply(Node node, std::vector<std::string> &values,
     values.clear();
     if (res.value.is_array()) {
       for (const auto &item : res.value.array_range()) {
-        values.push_back(json_to_value_string(item));
+        values.push_back(xsel::common::json_to_string(item));
       }
     } else {
-      values.push_back(json_to_value_string(res.value));
+      values.push_back(xsel::common::json_to_string(res.value));
     }
   }
 }

@@ -44,7 +44,14 @@ std::unique_ptr<xsel::warc::WarcReader> open_py_warc_reader(
     return std::make_unique<xsel::warc::WarcReader>(
         std::make_unique<xsel::warc::MemoryByteSource>(std::move(raw)), limits);
   }
-  const std::string path = py::str(path_or_bytes);
+  std::string path;
+  if (py::isinstance<py::str>(path_or_bytes)) {
+    path = path_or_bytes.cast<std::string>();
+  } else if (py::hasattr(path_or_bytes, "__fspath__")) {
+    path = py::module_::import("os").attr("fspath")(path_or_bytes).cast<std::string>();
+  } else {
+    throw py::type_error("WarcReader path must be str or os.PathLike");
+  }
   py::gil_scoped_release release;
   return xsel::warc::WarcReader::from_file(path, limits);
 }
@@ -71,7 +78,11 @@ public:
     if (!reader_) {
       return py::none();
     }
-    const auto meta = reader_->wacz_metadata();
+    std::optional<xsel::warc::WaczMetadata> meta;
+    {
+      py::gil_scoped_release release;
+      meta = reader_->wacz_metadata();
+    }
     if (!meta.has_value()) {
       return py::none();
     }
@@ -243,6 +254,7 @@ public:
     if (!gzip_obj.is_none()) {
       opts.gzip = gzip_obj.cast<bool>();
     }
+    py::gil_scoped_release release;
     writer_ = xsel::warc::WarcWriter::to_file(path, std::move(opts));
   }
 
@@ -269,8 +281,12 @@ public:
     }
     xsel::warc::HeaderMap hdrs;
     for (auto item : headers) {
-      hdrs.insert_or_assign(py::str(item.first).cast<std::string>(),
-                            py::str(item.second).cast<std::string>());
+      if (!py::isinstance<py::str>(item.first) ||
+          !py::isinstance<py::str>(item.second)) {
+        throw py::type_error("HTTP header keys and values must be strings");
+      }
+      hdrs.insert_or_assign(item.first.cast<std::string>(),
+                            item.second.cast<std::string>());
     }
     std::string raw = body;
     py::gil_scoped_release release;
@@ -279,12 +295,14 @@ public:
 
   void flush() {
     if (writer_) {
+      py::gil_scoped_release release;
       writer_->flush();
     }
   }
 
   void close() {
     if (writer_) {
+      py::gil_scoped_release release;
       writer_->close();
       writer_.reset();
     }

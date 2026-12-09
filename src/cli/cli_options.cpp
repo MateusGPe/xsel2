@@ -142,9 +142,15 @@ void set_batch_format(CliOptions &opts, BatchFormat fmt,
 
 CliOptions parse_args(const std::vector<std::string_view> &args) {
   CliOptions opts;
+  std::string first_error;
   for (size_t i = 1; i < args.size(); ++i) {
     const std::string_view arg = args[i];
-    if (arg == "-d" || arg == "--dsl") {
+    if (arg == "-h" || arg == "--help") {
+      opts.help = true;
+      return opts;
+    }
+    try {
+      if (arg == "-d" || arg == "--dsl") {
       opts.dsl_path = require_flag_value(args, i);
     } else if (arg == "-e" || arg == "--eval") {
       opts.dsl_eval = require_flag_value(args, i);
@@ -269,9 +275,17 @@ CliOptions parse_args(const std::vector<std::string_view> &args) {
         jval = jsoncons::json(raw_val);
       }
       opts.js_mocks.emplace_back(std::move(path), std::move(jval));
-    } else {
-      throw std::runtime_error("Unknown flag: " + std::string(arg));
+      } else {
+        throw std::runtime_error("Unknown flag: " + std::string(arg));
+      }
+    } catch (const std::exception &e) {
+      if (first_error.empty()) {
+        first_error = e.what();
+      }
     }
+  }
+  if (!first_error.empty()) {
+    throw std::runtime_error(first_error);
   }
   return opts;
 }
@@ -289,9 +303,10 @@ void validate_options(const CliOptions &opts) {
       throw std::runtime_error(
           "--pack-warc requires --pack-inputs or --pack-ndjson.");
     }
-    if (opts.has_html || opts.has_batch || opts.has_warc) {
+    if (opts.has_html || opts.has_batch || opts.has_warc || mode_count > 0 ||
+        opts.has_batch_format || opts.threads != 1) {
       throw std::runtime_error(
-          "--pack-warc cannot be combined with --html, --batch, or --warc.");
+          "--pack-warc cannot be combined with --html, --batch, --warc, or extraction/batch flags.");
     }
     return;
   }
@@ -318,6 +333,9 @@ void validate_options(const CliOptions &opts) {
       (opts.has_batch_format || opts.threads != 1)) {
     throw std::runtime_error(
         "Batch output/thread flags require --batch.");
+  }
+  if (opts.batch_format == BatchFormat::OutDir && opts.out_dir.empty()) {
+    throw std::runtime_error("--out-dir requires a non-empty directory path.");
   }
 }
 

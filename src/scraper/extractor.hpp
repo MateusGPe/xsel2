@@ -11,12 +11,6 @@
 
 namespace scraper {
 
-enum class ErrorPolicy {
-  LogAndContinue, ///< Format error to error_stream, clear values, continue
-  ThrowOnError,   ///< Rethrow step exceptions immediately
-  CollectErrors   ///< Append formatted error to errors vector, clear values, continue
-};
-
 #ifdef XSEL_ENABLE_DEBUG_TRACE
 #include <cstdint>
 struct StepDebugObserver {
@@ -49,9 +43,12 @@ struct ExtractionOptions {
   StepDebugObserver *step_observer = nullptr;
 #endif
 
-  [[nodiscard]] ExecutionContext make_context() const noexcept {
+  [[nodiscard]] ExecutionContext make_context(std::ostream *err_stream = nullptr) const noexcept {
     ExecutionContext ctx;
     ctx.metrics = metrics;
+    ctx.error_policy = error_policy;
+    ctx.errors = errors;
+    ctx.error_stream = err_stream;
     ctx.strict_js = strict_js;
     ctx.max_scan_bytes = max_scan_bytes;
     ctx.max_digger_tokens = max_digger_tokens;
@@ -67,6 +64,8 @@ struct ExtractionOptions {
 
   void inherit_from(const ExecutionContext &ctx) noexcept {
     metrics = ctx.metrics;
+    error_policy = ctx.error_policy;
+    errors = ctx.errors;
     strict_js = ctx.strict_js;
     max_scan_bytes = ctx.max_scan_bytes;
     max_digger_tokens = ctx.max_digger_tokens;

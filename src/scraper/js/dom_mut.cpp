@@ -62,14 +62,15 @@ bool set_text_content(lxq::NativeDocPtr doc, lxq::NativeNodePtr node,
   if (!is_element_node(node)) {
     return false;
   }
-  clear_children(node);
   if (text.empty()) {
+    clear_children(node);
     return true;
   }
   lxq::NativeNodePtr txt = create_text_node(doc, text);
   if (txt == nullptr) {
     return false;
   }
+  clear_children(node);
   return append_child(node, txt);
 }
 
@@ -106,6 +107,11 @@ lxq::NativeNodePtr create_text_node(lxq::NativeDocPtr doc,
 bool append_child(lxq::NativeNodePtr parent, lxq::NativeNodePtr child) {
   if (parent == nullptr || child == nullptr || parent == child) {
     return false;
+  }
+  for (lxq::NativeNodePtr cur = parent; cur != nullptr; cur = cur->parent) {
+    if (cur == child) {
+      return false;
+    }
   }
   lxb_dom_node_remove(child);
   lxb_dom_node_insert_child(parent, child);
@@ -262,13 +268,18 @@ lxq::NativeNodePtr create_text_node(lxq::NativeDocPtr doc,
   if (text.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
     return nullptr;
   }
-  return xmlNewDocTextLen(doc, BAD_CAST text.data(),
-                          static_cast<int>(text.size()));
+  const char *raw = text.empty() ? "" : text.data();
+  return xmlNewDocTextLen(doc, BAD_CAST raw, static_cast<int>(text.size()));
 }
 
 bool append_child(lxq::NativeNodePtr parent, lxq::NativeNodePtr child) {
   if (parent == nullptr || child == nullptr || parent == child) {
     return false;
+  }
+  for (lxq::NativeNodePtr cur = parent; cur != nullptr; cur = cur->parent) {
+    if (cur == child) {
+      return false;
+    }
   }
   xmlUnlinkNode(child);
   return xmlAddChild(parent, child) != nullptr;

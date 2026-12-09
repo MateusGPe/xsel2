@@ -42,11 +42,33 @@ std::string build_dotted_path(std::string_view target,
 
 std::string quote_str(std::string_view s) {
   std::string out = "\"";
-  for (char c : s) {
-    if (c == '\\' || c == '"') {
-      out.push_back('\\');
+  for (unsigned char c : s) {
+    switch (c) {
+    case '\\':
+      out.append("\\\\");
+      break;
+    case '"':
+      out.append("\\\"");
+      break;
+    case '\n':
+      out.append("\\n");
+      break;
+    case '\r':
+      out.append("\\r");
+      break;
+    case '\t':
+      out.append("\\t");
+      break;
+    default:
+      if (c < 0x20) {
+        char buf[7];
+        std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+        out.append(buf);
+      } else {
+        out.push_back(static_cast<char>(c));
+      }
+      break;
     }
-    out.push_back(c);
   }
   out.push_back('"');
   return out;
@@ -266,6 +288,10 @@ void JsDebugStore::record_needed_mock(JsNeededMockRecord rec) {
       }
       return;
     }
+  }
+  if (config_.max_trace_entries > 0 &&
+      report_.needed_mocks.size() >= config_.max_trace_entries) {
+    return;
   }
   populate_mock_suggestions(rec);
   report_.needed_mocks.push_back(std::move(rec));

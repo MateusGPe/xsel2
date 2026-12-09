@@ -366,3 +366,39 @@ TEST_CASE("QuickJsSession hardening: invalid Document receiver throws TypeError"
                  "p.xpath.call({}, '//div');"),
       std::runtime_error);
 }
+
+TEST_CASE("QuickJsSession hardening: failed removeChild preserves wrapper, deep json_to_js/js_to_json safety, shim_state timeout",
+          "[js][quickjs][hardening]") {
+  Document doc;
+  REQUIRE(doc.parseMemory("<html><body><div id='a'><span id='s'>1</span></div><div id='b'></div></body></html>"));
+  JsConfig cfg;
+  cfg.limits.timeout_ms = 30;
+  auto sess = make_js_session(doc.getNativeDoc(), cfg);
+
+  // Failed removeChild (s is not a child of b) must NOT invalidate s's JS wrapper
+  auto res = sess->eval(R"(
+    const b = document.getElementById('b');
+    const s = document.getElementById('s');
+    try { b.removeChild(s); } catch (_) {}
+    s.textContent;
+  )");
+  REQUIRE(res.value.as<std::string>() == "1");
+
+  // Throwing getter during js_to_json must not leave a pending exception on ctx
+  REQUIRE_THROWS_AS(
+      sess->eval("({ get bad() { throw new Error('boom'); } })"),
+      std::runtime_error);
+  // Subsequent eval must work cleanly with no stale exception
+  auto ok = sess->eval("1 + 2");
+  REQUIRE(ok.value.as<int>() == 3);
+
+  // shim_state() with an infinite loop in a global's toJSON() must be bounded by timeout, not hang
+  (void)sess->eval("window.evilHang = { toJSON() { while(true) {} } };");
+  // Must either throw timeout or recover cleanly without hanging
+  try {
+    (void)sess->shim_state();
+  } catch (const std::exception &) {
+  }
+  auto ok2 = sess->eval("40 + 2");
+  REQUIRE(ok2.value.as<int>() == 42);
+}

@@ -427,3 +427,31 @@ TEST_CASE("Scraper core methods, copy/self-Include, finalize_steps_, and Extract
   custom.set_finalize_steps({nullptr});
   CHECK(custom.scrape_from_string("<h1>x</h1>") == jsoncons::json::object());
 }
+
+TEST_CASE("Scraper hardening: JS limits/shims config propagation and CollectErrors reset",
+          "[scraper][hardening]") {
+  // CollectErrors must reset errors_ and last_metrics_ on subsequent scrape_from_string calls
+  scraper::ScraperBuilder sb;
+  sb.set_error_policy(scraper::ErrorPolicy::CollectErrors);
+  sb.Select("div").Find("missing", scraper::QueryAllStep::Type::Text, {}, true, true).Set("v");
+  (void)sb.scrape_from_string("<div>ok</div>");
+  REQUIRE(sb.errors().size() == 1);
+  // Second scrape with invalid HTML (empty/null) or another scrape must not accumulate stale errors
+  (void)sb.scrape_from_string("<div>ok</div>");
+  CHECK(sb.errors().size() == 1);
+
+#ifdef XSEL_USE_QUICKJS
+  // set_js_timeout_ms and set_js_browser_shims must propagate through perform_extraction
+  scraper::ScraperBuilder js_timeout_sb;
+  js_timeout_sb.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+  js_timeout_sb.set_js_timeout_ms(20);
+  js_timeout_sb.Select("body").EvalJs("while(true){}", "out");
+  CHECK_THROWS(js_timeout_sb.scrape_from_string("<body></body>"));
+
+  scraper::ScraperBuilder js_noshim_sb;
+  js_noshim_sb.set_js_browser_shims(false);
+  js_noshim_sb.Select("body").EvalJs("typeof fetch", "t");
+  const auto noshim_res = js_noshim_sb.scrape_from_string("<body></body>");
+  CHECK(noshim_res["t"].as<std::string>() == "undefined");
+#endif
+}

@@ -80,3 +80,24 @@ TEST_CASE("dom_mut: create_element, create_text_node, append_child, remove",
   REQUIRE(dom_mut::remove_node(bye->getRaw()));
   REQUIRE_FALSE(doc.FindFirst("#bye").has_value());
 }
+
+TEST_CASE("dom_mut hardening: rejects ancestor cycles, self-append, and invalid parents",
+          "[dom_mut][hardening]") {
+  Document doc;
+  REQUIRE(doc.parseMemory("<html><body><div id='p'><span id='c'>hi</span></div></body></html>"));
+  auto p = doc.FindFirst("#p");
+  auto c = doc.FindFirst("#c");
+  REQUIRE(p.has_value());
+  REQUIRE(c.has_value());
+
+  // Self-append and ancestor-cycle append must fail safely
+  CHECK_FALSE(dom_mut::append_child(p->getRaw(), p->getRaw()));
+  CHECK_FALSE(dom_mut::append_child(c->getRaw(), p->getRaw()));
+
+  // Empty text node creation must succeed cleanly on both backends
+  lxq::NativeNodePtr empty_txt = dom_mut::create_text_node(doc.getNativeDoc(), "");
+  CHECK(empty_txt != nullptr);
+  if (empty_txt != nullptr) {
+    CHECK(dom_mut::append_child(c->getRaw(), empty_txt));
+  }
+}

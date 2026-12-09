@@ -44,7 +44,8 @@ void SubExtractStep::apply(Node node, std::vector<std::string> &,
   ExtractionOptions opts;
   opts.inherit_from(ctx);
   opts.aborted = &ctx.abort_scraper;
-  sub_extractor_->extract(sub_sel, dict, "each", std::cerr, opts);
+  std::ostream &err_out = ctx.error_stream ? *ctx.error_stream : std::cerr;
+  sub_extractor_->extract(sub_sel, dict, "each", err_out, opts);
 }
 
 std::shared_ptr<ConditionalStep>
@@ -209,7 +210,8 @@ void apply_nav_node(Node target, std::string_view attr, bool own_text,
     ExtractionOptions opts;
     opts.inherit_from(ctx);
     opts.aborted = &ctx.abort_scraper;
-    sub_extractor->extract(sub_sel, dict, "each", std::cerr, opts);
+    std::ostream &err_out = ctx.error_stream ? *ctx.error_stream : std::cerr;
+    sub_extractor->extract(sub_sel, dict, "each", err_out, opts);
     return;
   }
   if (!attr.empty()) {
@@ -240,7 +242,12 @@ ClosestStep::ClosestStep(std::string_view selector, std::string_view attr,
                          std::shared_ptr<Extractor> sub_extractor)
     : selector_(SelectorParser::Create(std::string(selector))), attr_(attr),
       own_text_(own_text), html_(html), include_self_(include_self),
-      sub_extractor_(std::move(sub_extractor)) {}
+      sub_extractor_(std::move(sub_extractor)) {
+  if (!selector_) {
+    throw std::invalid_argument(
+        "closest: failed to parse CSS selector: " + std::string(selector));
+  }
+}
 
 void ClosestStep::apply(Node node, std::vector<std::string> &values,
                         jsoncons::json &dict) {
@@ -291,6 +298,10 @@ SiblingsStep::SiblingsStep(std::string_view selector,
       sub_extractor_(std::move(sub_extractor)) {
   if (!selector.empty()) {
     selector_ = SelectorParser::Create(std::string(selector));
+    if (!selector_) {
+      throw std::invalid_argument(
+          "siblings: failed to parse CSS selector: " + std::string(selector));
+    }
   }
   if (direction == "all" || direction.empty()) {
     direction_ = Direction::All;

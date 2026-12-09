@@ -35,10 +35,22 @@ function installEncodingAndCrypto(ctx) {
         return new Uint8Array(bytes);
       }
       encodeInto(str, dest) {
-        const encoded = this.encode(str);
-        const n = Math.min(encoded.length, dest.length);
-        dest.set(encoded.subarray(0, n));
-        return { read: str.length, written: n };
+        const s = String(str);
+        let read = 0;
+        let written = 0;
+        for (let i = 0; i < s.length;) {
+          const cp = s.codePointAt(i);
+          const cu = cp > 0xffff ? 2 : 1;
+          const b = this.encode(s.slice(i, i + cu));
+          if (written + b.length > dest.length) {
+            break;
+          }
+          dest.set(b, written);
+          written += b.length;
+          read += cu;
+          i += cu;
+        }
+        return { read, written };
       }
     }
 
@@ -68,8 +80,12 @@ function installEncodingAndCrypto(ctx) {
             const b2 = u8[i++] & 0x3f;
             const b3 = u8[i++] & 0x3f;
             let cp = ((b0 & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3;
-            cp -= 0x10000;
-            out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+            if (cp < 0x10000 || cp > 0x10ffff) {
+              out += "\ufffd";
+            } else {
+              cp -= 0x10000;
+              out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+            }
           } else {
             out += "\ufffd";
           }
@@ -90,8 +106,16 @@ function installEncodingAndCrypto(ctx) {
         if (!arr || typeof arr.length !== "number") {
           throw new TypeError("Expected TypedArray");
         }
+        const isBigInt = (typeof BigInt64Array !== "undefined" && arr instanceof BigInt64Array) ||
+                         (typeof BigUint64Array !== "undefined" && arr instanceof BigUint64Array);
         for (let i = 0; i < arr.length; ++i) {
-          arr[i] = (Math.random() * 0x100000000) >>> 0;
+          if (isBigInt) {
+            const hi = BigInt((Math.random() * 0x100000000) >>> 0);
+            const lo = BigInt((Math.random() * 0x100000000) >>> 0);
+            arr[i] = (hi << 32n) | lo;
+          } else {
+            arr[i] = (Math.random() * 0x100000000) >>> 0;
+          }
         }
         return arr;
       },

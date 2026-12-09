@@ -3,6 +3,7 @@
 #include "scraper/dsl/value.hpp"
 #include <algorithm>
 #include <iomanip>
+#include <mutex>
 #include <stdexcept>
 
 namespace xsel_debug {
@@ -295,7 +296,9 @@ void AssertStep::apply(Node, std::vector<std::string> &values,
 }
 
 void register_debug_dsl_steps() {
-  using namespace scraper::dsl;
+  static std::once_flag once;
+  std::call_once(once, [] {
+    using namespace scraper::dsl;
   register_external_dsl_step(
       "debug", [](scraper::ScraperBuilder &b, const DslArgList &args,
                   std::string_view) {
@@ -386,6 +389,7 @@ void register_debug_dsl_steps() {
         const std::string key = as_str(require_arg(args, 0, "key", name));
         b.AddStep(AssertStep::make_key(key, opt_str(args, 1, "message", "")));
       });
+  });
 }
 
 } // namespace xsel_debug

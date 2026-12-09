@@ -118,7 +118,11 @@ bool WarcReader::advance_stream() {
     stream_.reset();
     return false;
   }
-  stream_ = std::make_unique<BufferedStream>(std::move(next_src));
+  const size_t buf_cap =
+      limits_.max_record_bytes > 0
+          ? (limits_.max_record_bytes + limits_.max_header_bytes + 65536)
+          : 0;
+  stream_ = std::make_unique<BufferedStream>(std::move(next_src), buf_cap);
   return true;
 }
 
@@ -150,11 +154,24 @@ bool WarcReader::next(WarcRecord &out, std::string &error_out) {
       }
     }
 
-    if (!absl::StartsWith(line, "WARC/")) {
+    const std::string_view trimmed_ver = absl::StripAsciiWhitespace(line);
+    if (!absl::StartsWith(trimmed_ver, "WARC/")) {
       error_out = "Expected WARC version header, got: " + line;
       return false;
     }
-    out.warc_version = std::string(absl::StripAsciiWhitespace(line));
+    const std::string_view ver_num = trimmed_ver.substr(5);
+    const size_t dot = ver_num.find('.');
+    auto all_digits = [](std::string_view s) {
+      return !s.empty() &&
+             std::all_of(s.begin(), s.end(),
+                         [](unsigned char c) { return std::isdigit(c) != 0; });
+    };
+    if (dot == std::string_view::npos || !all_digits(ver_num.substr(0, dot)) ||
+        !all_digits(ver_num.substr(dot + 1))) {
+      error_out = "Malformed WARC version header: " + line;
+      return false;
+    }
+    out.warc_version = std::string(trimmed_ver);
     header_bytes += line.size() + 2;
 
     bool has_content_length = false;
@@ -172,8 +189,9 @@ bool WarcReader::next(WarcRecord &out, std::string &error_out) {
       }
 
       const size_t colon = line.find(':');
-      if (colon == std::string::npos) {
-        continue;
+      if (colon == std::string::npos || colon == 0) {
+        error_out = "Malformed WARC header line (missing ':'): " + line;
+        return false;
       }
       std::string key =
           absl::AsciiStrToLower(absl::StripAsciiWhitespace(

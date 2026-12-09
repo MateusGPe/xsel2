@@ -371,11 +371,7 @@ public:
   ExtractMetaStep(std::string_view key = "meta", bool include_json_ld = true,
                   InsertOptions opts = {}, bool index_json_ld = false,
                   std::string_view format = "raw", bool resolve_urls = false,
-                  std::string_view base_url = "")
-      : key_(key), include_json_ld_(include_json_ld), opts_(opts),
-        index_json_ld_(index_json_ld),
-        format_(format.empty() ? "raw" : format), resolve_urls_(resolve_urls),
-        base_url_(base_url) {}
+                  std::string_view base_url = "");
 
   void apply(Node node, std::vector<std::string> &values,
              jsoncons::json &dict) override;

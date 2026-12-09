@@ -80,6 +80,7 @@ struct ZstdDecompressor::Impl {
                            size_t max_output_bytes, bool stop_on_frame_end) {
     char out_buf[32768];
     while (zin.pos < zin.size) {
+      const size_t prev_pos = zin.pos;
       ZSTD_outBuffer zout{out_buf, sizeof(out_buf), 0};
       const size_t rc = ZSTD_decompressStream(dstream, &zout, &zin);
       if (ZSTD_isError(rc)) {
@@ -92,6 +93,8 @@ struct ZstdDecompressor::Impl {
           throw std::runtime_error("Decompressed WARC output exceeds limit");
         }
         out.append(out_buf, zout.pos);
+      } else if (rc > 0 && zin.pos == prev_pos) {
+        throw std::runtime_error("zstd decompress made no progress");
       }
       ended = (rc == 0);
       if (rc == 0) {

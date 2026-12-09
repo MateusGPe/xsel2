@@ -153,3 +153,17 @@ def test_warc_writer_roundtrip_and_wacz(tmp_path):
     rows = list(scraperpy.scrape_warc(str(wacz_path), s))
     assert [row["result"] for row in rows] == [{"h1": "Resource"}, {"h1": "Response"}]
 
+
+def test_warc_python_input_validation(tmp_path):
+    import pytest
+
+    with pytest.raises(TypeError):
+        scraperpy.WarcReader(None)
+    with pytest.raises(TypeError):
+        scraperpy.WarcReader(123)
+
+    out_warc = tmp_path / "val.warc"
+    with scraperpy.WarcWriter(str(out_warc), write_warcinfo=False) as w:
+        with pytest.raises(TypeError):
+            w.write_response("https://a.test/", 200, "OK", {"X-Num": 123}, b"hi")
+

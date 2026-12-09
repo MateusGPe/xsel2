@@ -690,6 +690,20 @@ jsoncons::json spec_meta_to_common(const jsoncons::json &spec) {
 
 } // namespace metadata_detail
 
+FormatMetadataStep::FormatMetadataStep(std::string_view profile,
+                                           std::string_view source_key,
+                                           std::string_view target_key)
+    : profile_(profile.empty() ? "common" : profile),
+      source_key_(source_key), target_key_(target_key) {
+  const std::string p = absl::AsciiStrToLower(profile_);
+  if (p != "spec" && p != "common" && p != "ogp" && p != "dublin_core" &&
+      p != "robots" && p != "citation") {
+    throw std::invalid_argument(
+        "format_metadata: unknown profile '" + profile_ +
+        "' (expected 'spec', 'common', 'ogp', 'dublin_core', 'robots', or 'citation')");
+  }
+}
+
 jsoncons::json FormatMetadataStep::transform(const jsoncons::json &input) const {
   if (!input.is_object()) {
     return input;

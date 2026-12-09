@@ -868,6 +868,22 @@ void TableStep::apply(Node node, std::vector<std::string> &values,
   xml_helpers::store_step_json(key_, std::move(result), opts_, values, dict);
 }
 
+ExtractMetaStep::ExtractMetaStep(std::string_view key, bool include_json_ld,
+                                 InsertOptions opts, bool index_json_ld,
+                                 std::string_view format, bool resolve_urls,
+                                 std::string_view base_url)
+    : key_(key), include_json_ld_(include_json_ld), opts_(opts),
+      index_json_ld_(index_json_ld),
+      format_(format.empty() ? "raw" : format), resolve_urls_(resolve_urls),
+      base_url_(base_url) {
+  if (!absl::EqualsIgnoreCase(format_, "raw") &&
+      !absl::EqualsIgnoreCase(format_, "spec") &&
+      !absl::EqualsIgnoreCase(format_, "common")) {
+    throw std::invalid_argument("extract_meta: unknown format '" + format_ +
+                                "' (expected 'raw', 'spec', or 'common')");
+  }
+}
+
 void ExtractMetaStep::apply(Node node, std::vector<std::string> &,
                             jsoncons::json &dict) {
   if (!node.valid()) {

@@ -161,3 +161,36 @@ TEST_CASE("WarcReader rejects truncated WARC header block before blank line",
   REQUIRE_FALSE(reader.next(rec, err));
   REQUIRE_FALSE(err.empty());
 }
+
+TEST_CASE("WarcReader hardening: rejects malformed WARC version and header lines without colon",
+          "[warc][reader][hardening]") {
+  // Malformed version "WARC/foo"
+  {
+    const std::string bad_ver =
+        "WARC/foo\r\n"
+        "WARC-Type: resource\r\n"
+        "Content-Length: 0\r\n"
+        "\r\n";
+    xsel::warc::WarcReader reader(
+        std::make_unique<xsel::warc::MemoryByteSource>(bad_ver));
+    xsel::warc::WarcRecord rec;
+    std::string err;
+    CHECK_FALSE(reader.next(rec, err));
+    CHECK_FALSE(err.empty());
+  }
+
+  // Header line missing ':'
+  {
+    const std::string bad_hdr =
+        "WARC/1.0\r\n"
+        "MalformedHeaderWithoutColon\r\n"
+        "Content-Length: 0\r\n"
+        "\r\n";
+    xsel::warc::WarcReader reader(
+        std::make_unique<xsel::warc::MemoryByteSource>(bad_hdr));
+    xsel::warc::WarcRecord rec;
+    std::string err;
+    CHECK_FALSE(reader.next(rec, err));
+    CHECK_FALSE(err.empty());
+  }
+}

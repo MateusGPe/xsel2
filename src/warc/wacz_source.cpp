@@ -44,6 +44,12 @@ public:
     }
     const size_t n = mz_zip_reader_extract_iter_read(iter_, dst, max_bytes);
     if (n == 0) {
+      const mz_zip_error err = mz_zip_get_last_error(zip_);
+      if (err != MZ_ZIP_NO_ERROR) {
+        throw std::runtime_error(
+            std::string("WACZ zip entry decompression error: ") +
+            mz_zip_get_error_string(err));
+      }
       eof_ = true;
     }
     return n;

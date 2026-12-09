@@ -14,8 +14,8 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
 #include <shellapi.h>
+#include <windows.h>
 #endif
 
 namespace {
@@ -66,21 +66,20 @@ int main(int argc, char *argv[]) {
     xsel::cli::print_usage();
     return 1;
   }
-  for (size_t i = 1; i < args.size(); ++i) {
-    if (args[i] == "-h" || args[i] == "--help") {
-      xsel::cli::print_usage();
-      return 0;
-    }
-  }
 
   try {
     const xsel::cli::CliOptions opts = xsel::cli::parse_args(args);
+    if (opts.help) {
+      xsel::cli::print_usage();
+      return 0;
+    }
     xsel::cli::validate_options(opts);
     if (opts.has_pack_warc) {
 #ifdef XSEL_USE_WARC
       return xsel::cli::run_pack_warc(opts);
 #else
-      throw std::runtime_error("xsel2 was built without WARC support (XSEL_USE_WARC=OFF).");
+      throw std::runtime_error(
+          "xsel2 was built without WARC support (XSEL_USE_WARC=OFF).");
 #endif
     }
     xsel::cli::ScraperTemplate tpl = xsel::cli::build_template(opts);
@@ -92,12 +91,14 @@ int main(int argc, char *argv[]) {
 #ifdef XSEL_USE_WARC
       return xsel::cli::run_warc(opts, tpl);
 #else
-      throw std::runtime_error("xsel2 was built without WARC support (XSEL_USE_WARC=OFF).");
+      throw std::runtime_error(
+          "xsel2 was built without WARC support (XSEL_USE_WARC=OFF).");
 #endif
     }
 
-    const std::string html =
-        opts.has_html ? xsel::cli::read_arg_or_file(opts.html_input) : xsel::cli::read_stream(std::cin);
+    const std::string html = opts.has_html
+                                 ? xsel::cli::read_arg_or_file(opts.html_input)
+                                 : xsel::cli::read_stream(std::cin);
     xsel::cli::print_json(tpl.run(html), opts.compact);
     xsel::cli::emit_metrics_if_requested(opts, tpl.collect_metrics());
     xsel::cli::emit_js_debug_if_requested(opts, tpl);

@@ -345,9 +345,7 @@ void ParseDurationStep::apply(Node, std::vector<std::string> &values,
       out_str.push_back(std::to_string(iv));
       out_json.emplace_back(iv);
     } else {
-      std::ostringstream oss;
-      oss << std::setprecision(12) << scaled;
-      out_str.push_back(oss.str());
+      out_str.push_back(xsel::common::format_double_short(scaled));
       out_json.emplace_back(scaled);
     }
   }

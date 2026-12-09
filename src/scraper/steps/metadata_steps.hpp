@@ -101,9 +101,7 @@ class FormatMetadataStep final : public JsonTransformStep {
 public:
   FormatMetadataStep(std::string_view profile = "common",
                      std::string_view source_key = "meta",
-                     std::string_view target_key = "")
-      : profile_(profile.empty() ? "common" : profile),
-        source_key_(source_key), target_key_(target_key) {}
+                     std::string_view target_key = "");
 
 protected:
   [[nodiscard]] jsoncons::json

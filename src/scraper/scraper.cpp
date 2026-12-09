@@ -130,6 +130,9 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
   if (!local_opts.js_config.debug.enabled && js_config_.debug.enabled) {
     local_opts.js_config.debug = js_config_.debug;
   }
+  local_opts.js_config.limits = js_config_.limits;
+  local_opts.js_config.enable_browser_shims = js_config_.enable_browser_shims;
+  local_opts.js_config.shims = js_config_.shims;
   if (local_opts.js_mocks == nullptr) {
     local_opts.js_mocks = &js_mocks_;
   }
@@ -159,7 +162,7 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
     }
 #endif
     Node root_node = selection.front().value_or(Node(nullptr));
-    ExecutionContext ctx = local_opts.make_context();
+    ExecutionContext ctx = local_opts.make_context(&error_stream);
     std::vector<std::string> empty_vals;
     for (const auto &step : finalize_steps_) {
       if (!step) {
@@ -206,12 +209,11 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
 jsoncons::json Scraper::scrape_from_string(std::string_view content) {
   Document doc;
   if (!doc.parseMemory(content)) {
+    errors_.clear();
+    last_metrics_.reset();
     std::runtime_error err("Failed to parse HTML/XML content from string");
     ExtractionOptions opts{error_policy_, &errors_, nullptr, &last_metrics_,
                            strict_js_, max_scan_bytes_, max_digger_tokens_};
-    if (error_policy_ == ErrorPolicy::LogAndContinue) {
-      errors_.clear();
-    }
     handle_step_error(err, "string_content", "parse", std::cerr, opts);
     return jsoncons::json::object();
   }
@@ -223,6 +225,8 @@ jsoncons::json Scraper::scrape_from_string(std::string_view content) {
 jsoncons::json Scraper::scrape_from_file(std::string_view filename) {
   Document doc;
   if (!doc.parse(filename)) {
+    errors_.clear();
+    last_metrics_.reset();
     std::runtime_error err("Failed to open or parse file: " +
                            std::string(filename));
     ExtractionOptions opts{error_policy_, &errors_, nullptr, &last_metrics_,

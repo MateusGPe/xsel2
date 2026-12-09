@@ -102,7 +102,7 @@ void Extractor::extract(QueryResult &selection, jsoncons::json &dest,
   }
 #endif
 
-  ExecutionContext ctx = opts.make_context();
+  ExecutionContext ctx = opts.make_context(&stream);
   std::vector<std::string> values;
 #ifdef XSEL_ENABLE_DEBUG_TRACE
   const bool multi_match = sel_ptr->size() > 1;

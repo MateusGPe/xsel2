@@ -374,4 +374,14 @@ TEST_CASE("DslParser security bounds and NUL-dollar preservation",
   CHECK_THROWS_AS(
       parser.parse(R"(pipe p { finalize { set("k", "v") } })"),
       std::runtime_error);
+
+  // Undefined identifier inside list/dict literal must throw instead of becoming a string
+  CHECK_THROWS_AS(
+      parser.parse(R"(s = Scraper() | $("div") | attr([undefined_ident]) -> "a";)"),
+      std::runtime_error);
+
+  // readability(min_text_len=-1) must be rejected
+  CHECK_THROWS_AS(
+      parser.parse(R"(s = Scraper() | $("body") | readability("r", min_text_len=-1);)"),
+      std::runtime_error);
 }

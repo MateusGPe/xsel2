@@ -234,24 +234,24 @@ void WarcWriter::write_record(WarcRecord rec) {
 
   std::string serialized;
   serialized.reserve(256 + rec.body.size());
-  serialized += rec.warc_version + "\r\n";
-  serialized += "WARC-Type: " + rec.warc_type + "\r\n";
-  serialized += "WARC-Record-ID: " + rec.record_id + "\r\n";
-  serialized += "WARC-Date: " + rec.date + "\r\n";
+  serialized += strip_crlf(rec.warc_version) + "\r\n";
+  serialized += "WARC-Type: " + strip_crlf(rec.warc_type) + "\r\n";
+  serialized += "WARC-Record-ID: " + strip_crlf(rec.record_id) + "\r\n";
+  serialized += "WARC-Date: " + strip_crlf(rec.date) + "\r\n";
   if (!rec.target_uri.empty()) {
-    serialized += "WARC-Target-URI: " + rec.target_uri + "\r\n";
+    serialized += "WARC-Target-URI: " + strip_crlf(rec.target_uri) + "\r\n";
   }
-  serialized += "Content-Type: " + rec.warc_content_type + "\r\n";
+  serialized += "Content-Type: " + strip_crlf(rec.warc_content_type) + "\r\n";
   serialized += "Content-Length: " + std::to_string(rec.body.size()) + "\r\n";
 
   for (const auto &[k, v] : rec.warc_headers) {
-    const std::string lk = absl::AsciiStrToLower(k);
+    const std::string lk = absl::AsciiStrToLower(strip_crlf(k));
     if (lk == "warc-type" || lk == "warc-record-id" || lk == "warc-date" ||
         lk == "warc-target-uri" || lk == "content-type" ||
         lk == "content-length") {
       continue;
     }
-    serialized += k + ": " + v + "\r\n";
+    serialized += strip_crlf(k) + ": " + strip_crlf(v) + "\r\n";
   }
 
   serialized += "\r\n";

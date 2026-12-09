@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <algorithm>
 #include <filesystem>
+#include <limits>
 #include <stdexcept>
 
 namespace xsel::warc {
@@ -28,7 +30,12 @@ size_t IstreamByteSource::read(char *dst, size_t max_bytes) {
   if (eof_ || max_bytes == 0) {
     return 0;
   }
-  stream_.read(dst, static_cast<std::streamsize>(max_bytes));
+  const size_t clamped = std::min<size_t>(
+      max_bytes, static_cast<size_t>(std::numeric_limits<std::streamsize>::max()));
+  stream_.read(dst, static_cast<std::streamsize>(clamped));
+  if (stream_.bad()) {
+    throw std::runtime_error("I/O read error on WARC input stream");
+  }
   const auto got = static_cast<size_t>(stream_.gcount());
   if (got == 0) {
     eof_ = true;
@@ -53,7 +60,12 @@ size_t FileByteSource::read(char *dst, size_t max_bytes) {
   if (eof_ || max_bytes == 0) {
     return 0;
   }
-  file_.read(dst, static_cast<std::streamsize>(max_bytes));
+  const size_t clamped = std::min<size_t>(
+      max_bytes, static_cast<size_t>(std::numeric_limits<std::streamsize>::max()));
+  file_.read(dst, static_cast<std::streamsize>(clamped));
+  if (file_.bad()) {
+    throw std::runtime_error("I/O read error on WARC input file");
+  }
   const auto got = static_cast<size_t>(file_.gcount());
   if (got == 0) {
     eof_ = true;

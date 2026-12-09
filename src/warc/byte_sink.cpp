@@ -71,8 +71,12 @@ void FileByteSink::flush() {
 void FileByteSink::close() {
   if (!closed_ && file_.is_open()) {
     file_.flush();
+    const bool flush_ok = static_cast<bool>(file_);
     file_.close();
     closed_ = true;
+    if (!flush_ok || file_.fail()) {
+      throw std::runtime_error("Failed closing WARC output file");
+    }
   }
 }
 

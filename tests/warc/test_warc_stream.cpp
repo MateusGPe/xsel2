@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "warc/byte_source.hpp"
+#include "warc/buffered_stream.hpp"
+#include "warc/warc_reader.hpp"
 #include "warc/zlib_stream.hpp"
 
 #include <filesystem>
@@ -123,4 +125,34 @@ TEST_CASE("ZlibDecompressor enforces max_output_bytes and rejects corrupt data",
   REQUIRE_THROWS(xsel::warc::decompress_buffer(
       "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff" "not-valid-deflate",
       xsel::warc::ZlibDecompressor::Mode::Gzip));
+}
+
+TEST_CASE("Warc stream hardening: WarcReader decompression bomb, BufferedStream trailing CR, and I/O badbit",
+          "[warc][stream][hardening]") {
+  // 1. WarcReader with max_record_bytes rejects decompression bomb before expanding unboundedly
+  const std::string bomb_payload(256 * 1024, 'Z');
+  const std::string gz_bomb = gzip_compress(bomb_payload);
+  xsel::warc::WarcLimits limits;
+  limits.max_record_bytes = 1024;
+  xsel::warc::WarcReader bomb_reader(
+      std::make_unique<xsel::warc::MemoryByteSource>(gz_bomb), limits);
+  xsel::warc::WarcRecord rec;
+  std::string err;
+  CHECK_FALSE(bomb_reader.next(rec, err));
+  CHECK_FALSE(err.empty());
+
+  // 2. BufferedStream::read_line strips trailing \r at EOF
+  std::string line;
+  const std::string cr_eof = "WARC/1.0\r";
+  xsel::warc::BufferedStream bs_cr(
+      std::make_unique<xsel::warc::MemoryByteSource>(cr_eof));
+  REQUIRE(bs_cr.read_line(line, 1024));
+  CHECK(line == "WARC/1.0");
+
+  // 3. IstreamByteSource throws on stream badbit instead of returning clean EOF
+  std::istringstream bad_ss("hello");
+  bad_ss.setstate(std::ios::badbit);
+  xsel::warc::IstreamByteSource bad_src(bad_ss);
+  char buf[16];
+  CHECK_THROWS_AS(bad_src.read(buf, sizeof(buf)), std::runtime_error);
 }

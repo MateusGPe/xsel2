@@ -1,6 +1,7 @@
 #include "python/json_py_bridge.hpp"
 #include "xsel_debug/debug_steps.hpp"
 #include "xsel_debug/step_trace.hpp"
+#include <mutex>
 #include <pybind11/functional.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
@@ -24,6 +25,13 @@ public:
     d["values"] = view.values ? *view.values : std::vector<std::string>{};
     d["dict"] = view.dict ? xsel::python::json_to_python(*view.dict)
                           : py::none();
+    py::dict slots_dict;
+    if (view.slots) {
+      for (const auto &[k, v] : *view.slots) {
+        slots_dict[py::str(k)] = v;
+      }
+    }
+    d["slots"] = std::move(slots_dict);
     d["call_stack"] = view.call_stack;
 
     py::object res = fn_(d);
@@ -65,11 +73,16 @@ public:
     cfg.step_by_step = step_by_step;
     cfg.break_on_error = break_on_error;
     cfg.max_nodes = max_nodes;
+    py::gil_scoped_release release;
+    std::lock_guard<std::recursive_mutex> lk(mu_);
     session_.set_config(cfg);
   }
 
   void set_breakpoint_handler(py::function fn) {
-    session_.set_hook(std::make_shared<PyBreakpointHook>(std::move(fn)));
+    auto hook = std::make_shared<PyBreakpointHook>(std::move(fn));
+    py::gil_scoped_release release;
+    std::lock_guard<std::recursive_mutex> lk(mu_);
+    session_.set_hook(std::move(hook));
   }
 
   py::object run_dsl(const std::string &dsl, const std::string &html,
@@ -79,13 +92,16 @@ public:
     if (parsed.scrapers.empty()) {
       throw std::runtime_error("No scrapers found in DSL");
     }
+    if (scraper_name.empty() && parsed.scrapers.size() > 1) {
+      throw std::runtime_error(
+          "Multiple scrapers found in DSL; specify scraper_name");
+    }
     auto it = scraper_name.empty() ? parsed.scrapers.begin()
                                    : parsed.scrapers.find(scraper_name);
     if (it == parsed.scrapers.end()) {
       throw std::runtime_error("Scraper not found: " + scraper_name);
     }
     scraper::Scraper &sc = it->second;
-    xsel_debug::ScraperInstrumenter::instrument(sc, session_, &parsed.loc_map);
 
     Document doc;
     if (!doc.parseMemory(html)) {
@@ -94,18 +110,31 @@ public:
     jsoncons::json out = jsoncons::json::object();
     {
       py::gil_scoped_release release;
+      std::lock_guard<std::recursive_mutex> lk(mu_);
+      xsel_debug::ScraperInstrumenter::instrument(sc, session_, &parsed.loc_map);
       session_.run(sc, doc, out, it->first);
     }
     return xsel::python::json_to_python(out);
   }
 
   py::object report() const {
-    return xsel::python::json_to_python(session_.report().to_json());
+    jsoncons::json rep;
+    {
+      py::gil_scoped_release release;
+      std::lock_guard<std::recursive_mutex> lk(mu_);
+      rep = session_.report().to_json();
+    }
+    return xsel::python::json_to_python(rep);
   }
 
-  std::string pretty_text() const { return session_.report().to_pretty_text(); }
+  std::string pretty_text() const {
+    py::gil_scoped_release release;
+    std::lock_guard<std::recursive_mutex> lk(mu_);
+    return session_.report().to_pretty_text();
+  }
 
 private:
+  mutable std::recursive_mutex mu_;
   xsel_debug::StepDebugSession session_;
 };
 

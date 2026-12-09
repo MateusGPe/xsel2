@@ -150,9 +150,6 @@ public:
 
   JsEvalResult eval(std::string_view code, const JsEvalBindings &bindings,
                     std::string_view filename) override {
-    set_deadline();
-    DeadlineReset reset{deadline_};
-
     detail::JsValueGuard global(ctx_.ctx, JS_GetGlobalObject(ctx_.ctx));
     bind_eval_context(global.val, bindings);
 
@@ -180,6 +177,9 @@ public:
                [this](lxq::NativeNodePtr n) {
                  return qjs_dom::wrap_node(ctx_.ctx, n);
                });
+
+    set_deadline();
+    DeadlineReset reset{deadline_};
 
     const std::string fname(filename);
     const std::string code_str(code);
@@ -209,24 +209,31 @@ public:
     if (!config_.enable_browser_shims) {
       return;
     }
-    (void)eval("if (typeof globalThis.__xsel_flush_events === 'function') "
-               "globalThis.__xsel_flush_events();",
-               {}, "<flush_events>");
-    set_deadline();
-    DeadlineReset reset{deadline_};
-    JSContext *job_ctx = nullptr;
-    for (int i = 0; i < 1024 && JS_IsJobPending(rt_.rt); ++i) {
-      int rc = JS_ExecutePendingJob(rt_.rt, &job_ctx);
-      if (rc < 0) {
-        std::string msg =
-            detail::format_js_exception(job_ctx ? job_ctx : ctx_.ctx);
-        if (state_.debug_store.config().enabled ||
-            state_.debug_store.config().trace_missing_access) {
-          qjs_debug::record_eval_error(state_.debug_store, msg);
+    for (int outer = 0; outer < 16; ++outer) {
+      (void)eval("if (typeof globalThis.__xsel_flush_events === 'function') "
+                 "globalThis.__xsel_flush_events();",
+                 {}, "<flush_events>");
+      set_deadline();
+      DeadlineReset reset{deadline_};
+      JSContext *job_ctx = nullptr;
+      bool ran_job = false;
+      for (int i = 0; i < 1024 && JS_IsJobPending(rt_.rt); ++i) {
+        int rc = JS_ExecutePendingJob(rt_.rt, &job_ctx);
+        if (rc < 0) {
+          std::string msg =
+              detail::format_js_exception(job_ctx ? job_ctx : ctx_.ctx);
+          if (state_.debug_store.config().enabled ||
+              state_.debug_store.config().trace_missing_access) {
+            qjs_debug::record_eval_error(state_.debug_store, msg);
+          }
+          throw std::runtime_error(std::move(msg));
         }
-        throw std::runtime_error(std::move(msg));
+        if (rc == 0) {
+          break;
+        }
+        ran_job = true;
       }
-      if (rc == 0) {
+      if (!ran_job) {
         break;
       }
     }
@@ -253,6 +260,8 @@ public:
   void clear_debug_report() override { state_.debug_store.clear(); }
 
   JsShimState shim_state() const override {
+    set_deadline();
+    DeadlineReset reset{deadline_};
     return qjs_debug::collect_shim_state(ctx_.ctx);
   }
 
@@ -262,7 +271,7 @@ private:
     ~DeadlineReset() { d = std::chrono::steady_clock::time_point::max(); }
   };
 
-  void set_deadline() noexcept {
+  void set_deadline() const noexcept {
     if (config_.limits.timeout_ms > 0) {
       deadline_ = std::chrono::steady_clock::now() +
                   std::chrono::milliseconds(config_.limits.timeout_ms);
@@ -278,23 +287,33 @@ private:
     }
     if (bindings.values != nullptr) {
       JSValue arr = JS_NewArray(ctx_.ctx);
-      for (uint32_t i = 0; i < bindings.values->size(); ++i) {
+      if (JS_IsException(arr)) {
+        throw std::runtime_error(detail::format_js_exception(ctx_.ctx));
+      }
+      for (size_t i = 0; i < bindings.values->size(); ++i) {
         const auto &s = (*bindings.values)[i];
-        JS_DefinePropertyValueUint32(
-            ctx_.ctx, arr, i, JS_NewStringLen(ctx_.ctx, s.data(), s.size()),
-            JS_PROP_C_W_E);
+        if (JS_DefinePropertyValueUint32(
+                ctx_.ctx, arr, static_cast<uint32_t>(i),
+                JS_NewStringLen(ctx_.ctx, s.data(), s.size()),
+                JS_PROP_C_W_E) < 0) {
+          JS_FreeValue(ctx_.ctx, arr);
+          throw std::runtime_error(detail::format_js_exception(ctx_.ctx));
+        }
       }
       JS_SetPropertyStr(ctx_.ctx, global, "values", arr);
     }
     if (bindings.dict != nullptr) {
       JSValue d = detail::json_to_js(ctx_.ctx, *bindings.dict);
+      if (JS_IsException(d)) {
+        throw std::runtime_error(detail::format_js_exception(ctx_.ctx));
+      }
       JS_SetPropertyStr(ctx_.ctx, global, "dict", d);
     }
   }
 
   JsConfig config_;
   qjs_dom::SessionState state_;
-  std::chrono::steady_clock::time_point deadline_ =
+  mutable std::chrono::steady_clock::time_point deadline_ =
       std::chrono::steady_clock::time_point::max();
   detail::JsRuntimeGuard rt_;
   detail::JsContextGuard ctx_{rt_.rt};

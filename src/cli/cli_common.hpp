@@ -59,7 +59,9 @@ make_quick_selector_builder(std::string_view selector) {
   }
 
   Document doc;
-  doc.parseMemory(html);
+  if (!doc.parseMemory(html)) {
+    throw std::runtime_error("Failed to parse HTML/XML content.");
+  }
   jsoncons::json all = jsoncons::json::object();
   for (auto &[name, builder] : scrapers) {
     jsoncons::json out = jsoncons::json::object();

@@ -956,6 +956,9 @@ void collect_headings_recursive(lxq::NativeNodePtr cur, int min_lvl,
 void ListsStep::apply(Node node, std::vector<std::string> &values,
                       jsoncons::json &dict) {
   if (!node.valid()) {
+    if (!key_.empty()) {
+      values.clear();
+    }
     return;
   }
   jsoncons::json result = jsoncons::json::array();
@@ -980,6 +983,9 @@ HeadingsStep::HeadingsStep(std::string_view key, int min_level,
 void HeadingsStep::apply(Node node, std::vector<std::string> &values,
                          jsoncons::json &dict) {
   if (!node.valid()) {
+    if (!key_.empty()) {
+      values.clear();
+    }
     return;
   }
   jsoncons::json result = jsoncons::json::array();

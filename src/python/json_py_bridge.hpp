@@ -87,7 +87,11 @@ namespace xsel::python {
     throw std::overflow_error("Python integer out of 64-bit range");
   }
   if (py::isinstance<py::float_>(obj)) {
-    return jsoncons::json(PyFloat_AsDouble(obj.ptr()));
+    const double d = PyFloat_AsDouble(obj.ptr());
+    if (d == -1.0 && PyErr_Occurred()) {
+      throw py::error_already_set();
+    }
+    return jsoncons::json(d);
   }
   if (py::isinstance<py::str>(obj)) {
     Py_ssize_t sz = 0;

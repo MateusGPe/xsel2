@@ -165,7 +165,8 @@ jsoncons::json dsl_value_to_json(const DslValue &v, int depth) {
     return jsoncons::json(v.get_bool());
   }
   if (v.is_identifier()) {
-    return jsoncons::json(v.get_identifier());
+    throw std::runtime_error("Undefined identifier in literal: '" +
+                             v.get_identifier() + "'");
   }
   if (v.is_list()) {
     jsoncons::json arr = jsoncons::json::array();

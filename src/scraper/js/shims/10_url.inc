@@ -115,21 +115,35 @@ function installUrl(ctx) {
       if (!m) {
         this._opaque = true;
         this.href = raw;
-        this.protocol = raw.startsWith("about:") ? "about:" : "";
+        const colon = raw.indexOf(":");
+        this.protocol = colon > 0 ? raw.slice(0, colon + 1).toLowerCase() : "";
         this.host = "";
         this.hostname = "";
         this.port = "";
-        this._pathname = raw.startsWith("about:") ? raw.slice(6) : raw;
+        this._pathname = colon > 0 ? raw.slice(colon + 1) : raw;
         this._search = "";
         this._hash = "";
         this.origin = "null";
       } else {
         this._opaque = false;
-        this.protocol = m[1];
-        this.host = m[2] || "";
-        const colon = this.host.indexOf(":");
-        this.hostname = colon >= 0 ? this.host.slice(0, colon) : this.host;
-        this.port = colon >= 0 ? this.host.slice(colon + 1) : "";
+        this.protocol = m[1].toLowerCase();
+        const authority = m[2] || "";
+        const at = authority.lastIndexOf("@");
+        this.host = at >= 0 ? authority.slice(at + 1) : authority;
+        if (this.host.startsWith("[")) {
+          const rb = this.host.indexOf("]");
+          if (rb >= 0) {
+            this.hostname = this.host.slice(0, rb + 1);
+            this.port = this.host[rb + 1] === ":" ? this.host.slice(rb + 2) : "";
+          } else {
+            this.hostname = this.host;
+            this.port = "";
+          }
+        } else {
+          const colon = this.host.indexOf(":");
+          this.hostname = colon >= 0 ? this.host.slice(0, colon) : this.host;
+          this.port = colon >= 0 ? this.host.slice(colon + 1) : "";
+        }
         this._pathname = m[3] || "/";
         this._search = m[4] || "";
         this._hash = m[5] || "";

@@ -483,3 +483,41 @@ def test_block_context_lifetime_and_errors():
         with s3.tee() as b:
             b.select("p")
             b.select("span")
+
+
+def test_python_bindings_validation_and_multithreaded_gil():
+    from concurrent.futures import ThreadPoolExecutor
+
+    # Invalid missing_access_mode in set_js_debug
+    with pytest.raises((ValueError, RuntimeError)):
+        sp.ScraperPy().set_js_debug(missing_access_mode="bogus_mode")
+
+    # Invalid CSV delimiter (empty or multi-char)
+    with pytest.raises((ValueError, RuntimeError)):
+        sp.ScraperPy().csv_parse(delimiter="")
+    with pytest.raises((ValueError, RuntimeError)):
+        sp.ScraperPy().csv_parse(delimiter="ab")
+
+    # Non-callable passed to tee()
+    with pytest.raises(TypeError):
+        sp.ScraperPy().tee(123)
+
+    # dict passed to attr() / py_str_or_list
+    with pytest.raises(TypeError):
+        sp.ScraperPy().select("a").attr({"href": 1})
+
+    # Multithreaded GIL release safety for ScraperPy and AhoCorasick
+    ac = sp.AhoCorasick()
+    ac.add_pattern("needle")
+    ac.build()
+
+    def worker(i: int):
+        s = sp.ScraperPy().select("p").text().set("p")
+        out = s.from_string(f"<p>item {i}</p>")
+        assert out == {"p": f"item {i}"}
+        assert ac.contains_any(f"haystack needle {i}") is True
+        return i
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(worker, range(20)))
+    assert results == list(range(20))

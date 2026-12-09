@@ -92,12 +92,40 @@ function installDomPolyfills(ctx) {
     });
   }
 
-  ctx.installFnIfMissing(doc, "createDocumentFragment", function() { return doc.createElement("div"); });
+  ctx.installFnIfMissing(doc, "createDocumentFragment", function() {
+    const frag = doc.createElement("div");
+    frag.__xsel_is_fragment = true;
+    frag.__xsel_frag_kids = [];
+    const origFragAppend = frag.appendChild;
+    frag.appendChild = function(k) {
+      frag.__xsel_frag_kids.push(k);
+      return origFragAppend.call(this, k);
+    };
+    return frag;
+  });
   ctx.installFnIfMissing(doc, "createComment", function(text) { return doc.createTextNode(text || ""); });
 
   const sample = doc.documentElement || doc.createElement("div");
   const elProto = sample ? Object.getPrototypeOf(sample) : null;
   if (!elProto) return;
+
+  if (typeof elProto.appendChild === "function" && !elProto.__xsel_frag_patched) {
+    const origAppendChild = elProto.appendChild;
+    elProto.appendChild = function(child) {
+      if (child && child.__xsel_is_fragment) {
+        const kids = (child.__xsel_frag_kids && child.__xsel_frag_kids.length > 0)
+          ? child.__xsel_frag_kids.slice()
+          : Array.from(child.children || []);
+        child.__xsel_frag_kids = [];
+        for (const k of kids) {
+          origAppendChild.call(this, k);
+        }
+        return child;
+      }
+      return origAppendChild.call(this, child);
+    };
+    elProto.__xsel_frag_patched = true;
+  }
 
   ctx.installFnIfMissing(elProto, "getElementsByTagName", function(tag) { return queryTag(this, tag); });
   ctx.installFnIfMissing(elProto, "getElementsByClassName", function(names) { return queryClass(this, names); });
@@ -189,6 +217,21 @@ function installDomPolyfills(ctx) {
           },
           has(_t, k) {
             return typeof k === "string" && el.hasAttribute(toDataAttr(k));
+          },
+          ownKeys() {
+            const keys = [];
+            for (const name of Object.keys(el.attributes || {})) {
+              if (name.startsWith("data-")) {
+                keys.push(name.slice(5).replace(/-([a-z])/g, (_m, c) => c.toUpperCase()));
+              }
+            }
+            return keys;
+          },
+          getOwnPropertyDescriptor(_t, k) {
+            if (typeof k !== "string") return undefined;
+            const v = el.getAttribute(toDataAttr(k));
+            if (v === null) return undefined;
+            return { value: v, writable: true, enumerable: true, configurable: true };
           }
         });
       },
@@ -210,20 +253,38 @@ function installDomPolyfills(ctx) {
             if (idx > 0) map.set(decl.slice(0, idx).trim().toLowerCase(), decl.slice(idx + 1).trim());
           }
         }
+        const el = this;
         const toCss = k => String(k).replace(/([A-Z])/g, "-$1").toLowerCase();
+        const syncAttr = () => {
+          const css = api.cssText;
+          if (css) {
+            el.setAttribute("style", css);
+          } else {
+            el.removeAttribute("style");
+          }
+        };
         const api = {
-          setProperty(k, v) { map.set(String(k).toLowerCase(), String(v)); },
+          setProperty(k, v) { map.set(String(k).toLowerCase(), String(v)); syncAttr(); },
           getPropertyValue(k) { return map.get(String(k).toLowerCase()) || ""; },
           removeProperty(k) {
             const key = String(k).toLowerCase();
             const prev = map.get(key) || "";
             map.delete(key);
+            syncAttr();
             return prev;
           },
           get cssText() {
             const parts = [];
             for (const [k, v] of map.entries()) parts.push(k + ": " + v);
             return parts.join("; ");
+          },
+          set cssText(v) {
+            map.clear();
+            for (const decl of String(v || "").split(";")) {
+              const idx = decl.indexOf(":");
+              if (idx > 0) map.set(decl.slice(0, idx).trim().toLowerCase(), decl.slice(idx + 1).trim());
+            }
+            syncAttr();
           }
         };
         s = new Proxy(api, {
@@ -234,7 +295,12 @@ function installDomPolyfills(ctx) {
           },
           set(t, k, v) {
             if (typeof k === "symbol") return false;
+            if (k === "cssText") {
+              t.cssText = v;
+              return true;
+            }
             map.set(toCss(k), String(v));
+            syncAttr();
             return true;
           }
         });

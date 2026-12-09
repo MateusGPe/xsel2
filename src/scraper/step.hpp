@@ -6,11 +6,18 @@
 #include <cstddef>
 #include <jsoncons/json.hpp>
 #include <lxml2-query.h>
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace scraper {
+
+enum class ErrorPolicy {
+  LogAndContinue, ///< Format error to error_stream, clear values, continue
+  ThrowOnError,   ///< Rethrow step exceptions immediately
+  CollectErrors   ///< Append formatted error to errors vector, clear values, continue
+};
 
 /**
  * Per-node execution context shared across steps inside an Extractor pass
@@ -22,6 +29,9 @@ struct ExecutionContext {
   bool skip_item = false;
   bool abort_scraper = false;
   ExtractionMetrics *metrics = nullptr;
+  ErrorPolicy error_policy = ErrorPolicy::LogAndContinue;
+  std::vector<std::string> *errors = nullptr;
+  std::ostream *error_stream = nullptr;
   bool strict_js = false;
   size_t max_scan_bytes = 0;
   size_t max_digger_tokens = 0;
