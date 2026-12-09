@@ -74,7 +74,77 @@ std::string extract_node_value_opts(const Node &n, QueryAllStep::Type type,
   return out;
 }
 
+bool handle_query_preamble(std::string_view step_name, Node node,
+                           const Selector &selector,
+                           QueryAllStep::Type query_type, bool required,
+                           std::vector<std::string> &values,
+                           ExecutionContext &ctx) {
+  ctx.inc(&ExtractionMetrics::selector_attempts);
+  if (!node.valid()) {
+    ctx.inc(&ExtractionMetrics::selector_misses);
+    if (query_type == QueryAllStep::Type::ElementExists ||
+        query_type == QueryAllStep::Type::AttributeExists) {
+      values.emplace_back("false");
+    } else if (required) {
+      throw std::runtime_error(std::string(step_name) + "(" +
+                               selector.toString() + "): invalid node.");
+    }
+    return true;
+  }
+  if (query_type == QueryAllStep::Type::ElementExists) {
+    const bool found =
+        detail::find_first_match(node.getRaw(), selector) != nullptr;
+    if (!found) {
+      ctx.inc(&ExtractionMetrics::selector_misses);
+    }
+    values.emplace_back(found ? "true" : "false");
+    return true;
+  }
+  return false;
+}
+
 } // namespace
+
+QueryAllStep::Type parse_query_value_type(std::string_view s) {
+  static constexpr std::array<std::pair<std::string_view, QueryAllStep::Type>, 18>
+      kMap = {{
+          {"Value.Text", QueryAllStep::Type::Text},
+          {"Text", QueryAllStep::Type::Text},
+          {"text", QueryAllStep::Type::Text},
+          {"Value.OwnText", QueryAllStep::Type::OwnText},
+          {"OwnText", QueryAllStep::Type::OwnText},
+          {"own_text", QueryAllStep::Type::OwnText},
+          {"Value.Attribute", QueryAllStep::Type::Attribute},
+          {"Attribute", QueryAllStep::Type::Attribute},
+          {"attr", QueryAllStep::Type::Attribute},
+          {"Value.ElementExists", QueryAllStep::Type::ElementExists},
+          {"ElementExists", QueryAllStep::Type::ElementExists},
+          {"exists", QueryAllStep::Type::ElementExists},
+          {"Value.AttributeExists", QueryAllStep::Type::AttributeExists},
+          {"AttributeExists", QueryAllStep::Type::AttributeExists},
+          {"attr_exists", QueryAllStep::Type::AttributeExists},
+          {"Value.Adjacent", QueryAllStep::Type::AdjacentText},
+          {"Adjacent", QueryAllStep::Type::AdjacentText},
+          {"adjacent", QueryAllStep::Type::AdjacentText},
+      }};
+  for (const auto &[name, val] : kMap) {
+    if (s == name) {
+      return val;
+    }
+  }
+  throw std::runtime_error("Unknown Value type: " + std::string(s));
+}
+
+void finalize_field_spec(FieldSpec &spec, bool has_sel, bool has_type,
+                         bool has_attr) {
+  if (!has_sel) {
+    throw std::runtime_error(
+        "extract_fields: missing 'sel' in field spec for '" + spec.key + "'");
+  }
+  if (!has_type && has_attr) {
+    spec.type = QueryAllStep::Type::Attribute;
+  }
+}
 
 namespace detail {
 
@@ -132,26 +202,8 @@ void QueryAllStep::apply(Node node, std::vector<std::string> &values,
 
 void QueryAllStep::apply(Node node, std::vector<std::string> &values,
                          jsoncons::json &, ExecutionContext &ctx) {
-  ctx.inc(&ExtractionMetrics::selector_attempts);
-  if (!node.valid()) {
-    ctx.inc(&ExtractionMetrics::selector_misses);
-    if (query_type_ == Type::ElementExists ||
-        query_type_ == Type::AttributeExists) {
-      values.emplace_back("false");
-    } else if (required_) {
-      throw std::runtime_error("find_all(" + selector_->toString() +
-                               "): invalid node.");
-    }
-    return;
-  }
-
-  if (query_type_ == Type::ElementExists) {
-    const bool found =
-        detail::find_first_match(node.getRaw(), *selector_) != nullptr;
-    if (!found) {
-      ctx.inc(&ExtractionMetrics::selector_misses);
-    }
-    values.emplace_back(found ? "true" : "false");
+  if (handle_query_preamble("find_all", node, *selector_, query_type_,
+                            required_, values, ctx)) {
     return;
   }
 
@@ -221,26 +273,8 @@ void FindFirstStep::apply(Node node, std::vector<std::string> &values,
 
 void FindFirstStep::apply(Node node, std::vector<std::string> &values,
                           jsoncons::json &, ExecutionContext &ctx) {
-  ctx.inc(&ExtractionMetrics::selector_attempts);
-  if (!node.valid()) {
-    ctx.inc(&ExtractionMetrics::selector_misses);
-    if (query_type_ == QueryAllStep::Type::ElementExists ||
-        query_type_ == QueryAllStep::Type::AttributeExists) {
-      values.emplace_back("false");
-    } else if (required_) {
-      throw std::runtime_error("find(" + selector_->toString() +
-                               "): invalid node.");
-    }
-    return;
-  }
-
-  if (query_type_ == QueryAllStep::Type::ElementExists) {
-    const bool found =
-        detail::find_first_match(node.getRaw(), *selector_) != nullptr;
-    if (!found) {
-      ctx.inc(&ExtractionMetrics::selector_misses);
-    }
-    values.emplace_back(found ? "true" : "false");
+  if (handle_query_preamble("find", node, *selector_, query_type_, required_,
+                            values, ctx)) {
     return;
   }
 

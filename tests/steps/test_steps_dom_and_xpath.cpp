@@ -515,3 +515,30 @@ s = Scraper()
                       .scrape_from_string(deep_html));
   }
 }
+
+TEST_CASE("parse_query_value_type and finalize_field_spec unify DOM option parsing",
+          "[steps][dom]") {
+  CHECK(scraper::parse_query_value_type("text") == scraper::QueryAllStep::Type::Text);
+  CHECK(scraper::parse_query_value_type("Value.Text") == scraper::QueryAllStep::Type::Text);
+  CHECK(scraper::parse_query_value_type("OwnText") == scraper::QueryAllStep::Type::OwnText);
+  CHECK(scraper::parse_query_value_type("attr") == scraper::QueryAllStep::Type::Attribute);
+  CHECK(scraper::parse_query_value_type("Value.ElementExists") ==
+        scraper::QueryAllStep::Type::ElementExists);
+  CHECK(scraper::parse_query_value_type("attr_exists") ==
+        scraper::QueryAllStep::Type::AttributeExists);
+  CHECK(scraper::parse_query_value_type("adjacent") ==
+        scraper::QueryAllStep::Type::AdjacentText);
+  CHECK_THROWS_AS(scraper::parse_query_value_type("bogus_type"), std::runtime_error);
+
+  scraper::FieldSpec missing_sel;
+  missing_sel.key = "title";
+  CHECK_THROWS_AS(scraper::finalize_field_spec(missing_sel, false, false, false),
+                  std::runtime_error);
+
+  scraper::FieldSpec auto_attr;
+  auto_attr.key = "href";
+  auto_attr.selector_str = "a";
+  auto_attr.attrs = {"href"};
+  scraper::finalize_field_spec(auto_attr, true, false, true);
+  CHECK(auto_attr.type == scraper::QueryAllStep::Type::Attribute);
+}

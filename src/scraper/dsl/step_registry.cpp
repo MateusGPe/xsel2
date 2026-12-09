@@ -1,6 +1,5 @@
 #include "scraper/dsl/step_registry.hpp"
 #include <absl/container/flat_hash_map.h>
-#include <array>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -8,36 +7,6 @@
 namespace scraper::dsl {
 
 namespace {
-
-QueryAllStep::Type parse_value_type(std::string_view s) {
-  static constexpr std::array<std::pair<std::string_view, QueryAllStep::Type>, 18>
-      kMap = {{
-          {"Value.Text", QueryAllStep::Type::Text},
-          {"Text", QueryAllStep::Type::Text},
-          {"text", QueryAllStep::Type::Text},
-          {"Value.OwnText", QueryAllStep::Type::OwnText},
-          {"OwnText", QueryAllStep::Type::OwnText},
-          {"own_text", QueryAllStep::Type::OwnText},
-          {"Value.Attribute", QueryAllStep::Type::Attribute},
-          {"Attribute", QueryAllStep::Type::Attribute},
-          {"attr", QueryAllStep::Type::Attribute},
-          {"Value.ElementExists", QueryAllStep::Type::ElementExists},
-          {"ElementExists", QueryAllStep::Type::ElementExists},
-          {"exists", QueryAllStep::Type::ElementExists},
-          {"Value.AttributeExists", QueryAllStep::Type::AttributeExists},
-          {"AttributeExists", QueryAllStep::Type::AttributeExists},
-          {"attr_exists", QueryAllStep::Type::AttributeExists},
-          {"Value.Adjacent", QueryAllStep::Type::AdjacentText},
-          {"Adjacent", QueryAllStep::Type::AdjacentText},
-          {"adjacent", QueryAllStep::Type::AdjacentText},
-      }};
-  for (const auto &[name, val] : kMap) {
-    if (s == name) {
-      return val;
-    }
-  }
-  throw std::runtime_error("Unknown Value enum in DSL: " + std::string(s));
-}
 
 template <auto Method>
 void zero_arg_step(ScraperBuilder &b, const DslArgList &, std::string_view) {
@@ -77,7 +46,7 @@ ParsedFindArgs parse_find_args(const DslArgList &args, std::string_view name,
   const DslValue *type_arg = find_arg(args, 1, "type");
   const bool has_type = (type_arg && !type_arg->is_null());
   if (has_type) {
-    out.type = parse_value_type(as_enum_str(*type_arg));
+    out.type = parse_query_value_type(as_enum_str(*type_arg));
   }
   if (const DslValue *av = find_arg(args, 2, "attr"); av && !av->is_null()) {
     if (av->is_list()) {
@@ -236,7 +205,7 @@ get_method_registry() {
                fs.selector_str = as_str(fv);
                has_sel = true;
              } else if (fk == "type") {
-               fs.type = parse_value_type(as_enum_str(fv));
+               fs.type = parse_query_value_type(as_enum_str(fv));
                has_type = true;
              } else if (fk == "attr") {
                if (!fv.is_null()) {
@@ -264,13 +233,7 @@ get_method_registry() {
                    k + "'");
              }
            }
-           if (!has_sel) {
-             throw std::runtime_error(
-                 "extract_fields: missing 'sel' in field spec for '" + k + "'");
-           }
-           if (!has_type && has_attr) {
-             fs.type = QueryAllStep::Type::Attribute;
-           }
+           finalize_field_spec(fs, has_sel, has_type, has_attr);
            specs.push_back(std::move(fs));
          }
          InsertOptions opts;

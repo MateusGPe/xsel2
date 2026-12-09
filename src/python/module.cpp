@@ -161,6 +161,16 @@ private:
   bool committed_ = false;
 };
 
+#ifdef XSEL_USE_WARC
+py::dict header_map_to_py_dict(const xsel::warc::HeaderMap &headers) {
+  py::dict d;
+  for (const auto &[k, v] : headers) {
+    d[py::str(k)] = py::str(v);
+  }
+  return d;
+}
+#endif
+
 py::object run_or_open_block(const py::object &self_obj,
                              PyBlockContext::Kind kind, const py::object &fn,
                              std::string arg1 = "", std::string arg2 = "",
@@ -206,35 +216,7 @@ scraper::QueryAllStep::Type py_parse_value_type(const py::object &obj) {
   if (py::isinstance<scraper::QueryAllStep::Type>(obj)) {
     return obj.cast<scraper::QueryAllStep::Type>();
   }
-  const std::string s = obj.cast<std::string>();
-  static constexpr std::array<
-      std::pair<std::string_view, scraper::QueryAllStep::Type>, 18>
-      kMap = {{
-          {"Value.Text", scraper::QueryAllStep::Type::Text},
-          {"Text", scraper::QueryAllStep::Type::Text},
-          {"text", scraper::QueryAllStep::Type::Text},
-          {"Value.OwnText", scraper::QueryAllStep::Type::OwnText},
-          {"OwnText", scraper::QueryAllStep::Type::OwnText},
-          {"own_text", scraper::QueryAllStep::Type::OwnText},
-          {"Value.Attribute", scraper::QueryAllStep::Type::Attribute},
-          {"Attribute", scraper::QueryAllStep::Type::Attribute},
-          {"attr", scraper::QueryAllStep::Type::Attribute},
-          {"Value.ElementExists", scraper::QueryAllStep::Type::ElementExists},
-          {"ElementExists", scraper::QueryAllStep::Type::ElementExists},
-          {"exists", scraper::QueryAllStep::Type::ElementExists},
-          {"Value.AttributeExists", scraper::QueryAllStep::Type::AttributeExists},
-          {"AttributeExists", scraper::QueryAllStep::Type::AttributeExists},
-          {"attr_exists", scraper::QueryAllStep::Type::AttributeExists},
-          {"Value.Adjacent", scraper::QueryAllStep::Type::AdjacentText},
-          {"Adjacent", scraper::QueryAllStep::Type::AdjacentText},
-          {"adjacent", scraper::QueryAllStep::Type::AdjacentText},
-      }};
-  for (const auto &[name, val] : kMap) {
-    if (s == name) {
-      return val;
-    }
-  }
-  throw std::runtime_error("Unknown Value type: " + s);
+  return scraper::parse_query_value_type(obj.cast<std::string>());
 }
 
 template <bool IsAll>
@@ -335,13 +317,7 @@ ScraperPy &py_apply_extract_fields(ScraperPy &self, const py::dict &spec,
                                  "' for '" + fs.key + "'");
       }
     }
-    if (!has_sel) {
-      throw std::runtime_error(
-          "extract_fields: missing 'sel' in field spec for '" + fs.key + "'");
-    }
-    if (!has_type && has_attr) {
-      fs.type = scraper::QueryAllStep::Type::Attribute;
-    }
+    scraper::finalize_field_spec(fs, has_sel, has_type, has_attr);
     specs.push_back(std::move(fs));
   }
   scraper::InsertOptions opts;
@@ -1817,22 +1793,16 @@ PYBIND11_MODULE(_scraperpy, m) {
           "body", [](const xsel::warc::WarcRecord &r) { return py::bytes(r.body); })
       .def_property_readonly(
           "text", [](const xsel::warc::WarcRecord &r) { return r.body; })
-      .def_property_readonly("warc_headers",
-                             [](const xsel::warc::WarcRecord &r) {
-                               py::dict d;
-                               for (const auto &[k, v] : r.warc_headers) {
-                                 d[py::str(k)] = py::str(v);
-                               }
-                               return d;
-                             })
-      .def_property_readonly("http_headers",
-                             [](const xsel::warc::WarcRecord &r) {
-                               py::dict d;
-                               for (const auto &[k, v] : r.http_headers) {
-                                 d[py::str(k)] = py::str(v);
-                               }
-                               return d;
-                             });
+      .def_property_readonly(
+          "warc_headers",
+          [](const xsel::warc::WarcRecord &r) {
+            return header_map_to_py_dict(r.warc_headers);
+          })
+      .def_property_readonly(
+          "http_headers",
+          [](const xsel::warc::WarcRecord &r) {
+            return header_map_to_py_dict(r.http_headers);
+          });
 
   py::class_<PyWarcReader>(m, "WarcReader")
       .def(py::init<const py::object &, bool, const std::string &,

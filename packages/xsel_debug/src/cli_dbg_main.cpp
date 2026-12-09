@@ -1,4 +1,5 @@
 #include "cli/cli_common.hpp"
+ #include "common/file_utils.hpp"
 #include "xsel_debug/cli_stepper.hpp"
 #include "xsel_debug/debug_steps.hpp"
 #include "xsel_debug/step_trace.hpp"
@@ -13,16 +14,6 @@
 
 namespace {
 
-std::string read_file_text(const std::string &path) {
-  std::ifstream ifs(path, std::ios::binary);
-  if (!ifs) {
-    throw std::runtime_error("Cannot open file: " + path);
-  }
-  std::ostringstream ss;
-  ss << ifs.rdbuf();
-  return ss.str();
-}
-
 std::string read_html_input(const std::string &input) {
   if (input.empty() || input == "-") {
     std::ostringstream ss;
@@ -32,7 +23,7 @@ std::string read_html_input(const std::string &input) {
   std::error_code ec;
   if (std::filesystem::exists(input, ec) &&
       std::filesystem::is_regular_file(input, ec)) {
-    return read_file_text(input);
+    return xsel::common::read_file_bytes(input);
   }
   return input;
 }

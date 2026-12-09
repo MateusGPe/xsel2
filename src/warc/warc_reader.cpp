@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 
 namespace xsel::warc {
@@ -157,8 +158,10 @@ bool WarcReader::next(WarcRecord &out, std::string &error_out) {
     header_bytes += line.size() + 2;
 
     bool has_content_length = false;
+    bool header_terminated = false;
     while (stream_->read_line(line, limits_.max_header_bytes)) {
       if (line.empty()) {
+        header_terminated = true;
         break;
       }
       header_bytes += line.size() + 2;
@@ -202,8 +205,18 @@ bool WarcReader::next(WarcRecord &out, std::string &error_out) {
       out.warc_headers.insert_or_assign(std::move(key), std::move(val));
     }
 
+    if (!header_terminated) {
+      error_out = "Unexpected EOF in WARC header block";
+      return false;
+    }
+
     if (!has_content_length) {
       error_out = "Missing Content-Length in WARC record";
+      return false;
+    }
+
+    if (out.content_length > std::numeric_limits<size_t>::max()) {
+      error_out = "WARC record Content-Length exceeds addressable memory";
       return false;
     }
 

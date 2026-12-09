@@ -70,6 +70,9 @@ private:
   [[nodiscard]] QueryResult select_nodes(Node node) const;
 };
 
+/// Parses a `QueryAllStep::Type` from DSL/Python enum or string aliases.
+[[nodiscard]] QueryAllStep::Type parse_query_value_type(std::string_view s);
+
 class FindFirstStep final : public Step {
 public:
   FindFirstStep(std::string_view sel,
@@ -112,6 +115,10 @@ struct FieldSpec {
   std::optional<jsoncons::json> default_val;
   std::optional<std::string> join_delim;
 };
+
+/// Validates required selector presence and infers Attribute type when `attr` is set.
+void finalize_field_spec(FieldSpec &spec, bool has_sel, bool has_type,
+                         bool has_attr);
 
 class ExtractFieldsStep final : public Step {
 public:

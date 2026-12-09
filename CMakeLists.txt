@@ -625,7 +625,8 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
           OUTPUT_STRIP_TRAILING_WHITESPACE
           ERROR_QUIET)
         if(_asan_rt_path AND EXISTS "${_asan_rt_path}")
-          list(APPEND _xsel_py_env "LD_PRELOAD=${_asan_rt_path}" "ASAN_OPTIONS=detect_leaks=0")
+          set(_xsel_asan_py_env "LD_PRELOAD=${_asan_rt_path}" "ASAN_OPTIONS=detect_leaks=0")
+          list(APPEND _xsel_py_env ${_xsel_asan_py_env})
         endif()
       endif()
       set_tests_properties(python_pytest PROPERTIES

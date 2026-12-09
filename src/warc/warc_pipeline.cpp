@@ -1,3 +1,4 @@
+#include "common/uri_utils.hpp"
 #include "warc/warc_pipeline.hpp"
 
 #include <absl/strings/ascii.h>
@@ -5,6 +6,7 @@
 #include <absl/strings/str_split.h>
 #include <algorithm>
 #include <charconv>
+#include <optional>
 #include <stdexcept>
 
 namespace xsel::warc {
@@ -33,15 +35,24 @@ jsoncons::json make_warc_base_envelope(const WarcRecord &rec) {
   return env;
 }
 
+std::optional<std::string> normalize_filter_csv(std::string_view csv) {
+  std::string trimmed =
+      absl::AsciiStrToLower(absl::StripAsciiWhitespace(csv));
+  if (trimmed.empty() || trimmed == "all" || trimmed == "*") {
+    return std::nullopt;
+  }
+  return trimmed;
+}
+
 } // namespace
 
 std::vector<std::string> parse_csv_filter(std::string_view csv) {
-  const std::string trimmed = absl::AsciiStrToLower(absl::StripAsciiWhitespace(csv));
-  if (trimmed.empty() || trimmed == "all" || trimmed == "*") {
+  const auto trimmed = normalize_filter_csv(csv);
+  if (!trimmed.has_value()) {
     return {};
   }
   std::vector<std::string> out;
-  for (std::string_view part : absl::StrSplit(trimmed, ',')) {
+  for (std::string_view part : absl::StrSplit(*trimmed, ',')) {
     const std::string_view clean = absl::StripAsciiWhitespace(part);
     if (!clean.empty()) {
       out.emplace_back(clean);
@@ -51,13 +62,13 @@ std::vector<std::string> parse_csv_filter(std::string_view csv) {
 }
 
 std::vector<std::pair<int, int>> parse_status_filter(std::string_view csv) {
-  const std::string trimmed = absl::AsciiStrToLower(absl::StripAsciiWhitespace(csv));
-  if (trimmed.empty() || trimmed == "all" || trimmed == "*") {
+  const auto trimmed = normalize_filter_csv(csv);
+  if (!trimmed.has_value()) {
     return {};
   }
 
   std::vector<std::pair<int, int>> out;
-  for (std::string_view tok : absl::StrSplit(trimmed, ',')) {
+  for (std::string_view tok : absl::StrSplit(*trimmed, ',')) {
     tok = absl::StripAsciiWhitespace(tok);
     if (tok.empty()) {
       continue;
@@ -88,30 +99,15 @@ std::vector<std::pair<int, int>> parse_status_filter(std::string_view csv) {
 }
 
 std::string extract_uri_host(std::string_view uri) {
-  const size_t scheme_sep = uri.find("://");
-  if (scheme_sep == std::string_view::npos) {
+  const auto parsed = xsel::common::parse_uri(uri);
+  if (!parsed.has_value() || parsed->scheme.empty() || parsed->host.empty()) {
     return {};
   }
-  std::string_view rest = uri.substr(scheme_sep + 3);
-  const size_t path_pos = rest.find_first_of("/?#");
-  if (path_pos != std::string_view::npos) {
-    rest = rest.substr(0, path_pos);
+  std::string_view host = parsed->host;
+  if (host.size() >= 2 && host.front() == '[' && host.back() == ']') {
+    host = host.substr(1, host.size() - 2);
   }
-  const size_t at_pos = rest.rfind('@');
-  if (at_pos != std::string_view::npos) {
-    rest = rest.substr(at_pos + 1);
-  }
-  if (!rest.empty() && rest.front() == '[') {
-    const size_t close_bracket = rest.find(']');
-    if (close_bracket != std::string_view::npos) {
-      return absl::AsciiStrToLower(rest.substr(1, close_bracket - 1));
-    }
-  }
-  const size_t colon = rest.find(':');
-  if (colon != std::string_view::npos) {
-    rest = rest.substr(0, colon);
-  }
-  return absl::AsciiStrToLower(rest);
+  return absl::AsciiStrToLower(host);
 }
 
 bool matches_warc_filter(const WarcRecord &rec, const WarcFilter &filter) {

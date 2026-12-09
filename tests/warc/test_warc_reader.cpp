@@ -146,3 +146,18 @@ TEST_CASE("WarcReader enforces max_record_bytes and handles malformed records",
   REQUIRE_FALSE(reader.next(rec, err));
   REQUIRE_FALSE(err.empty());
 }
+
+TEST_CASE("WarcReader rejects truncated WARC header block before blank line",
+          "[warc][reader]") {
+  const std::string truncated =
+      "WARC/1.0\r\n"
+      "WARC-Type: resource\r\n"
+      "Content-Length: 0\r\n"; // Missing terminating blank line
+
+  xsel::warc::WarcReader reader(
+      std::make_unique<xsel::warc::MemoryByteSource>(truncated));
+  xsel::warc::WarcRecord rec;
+  std::string err;
+  REQUIRE_FALSE(reader.next(rec, err));
+  REQUIRE_FALSE(err.empty());
+}

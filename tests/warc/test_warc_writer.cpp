@@ -172,3 +172,45 @@ TEST_CASE("pack_ndjson_to_warc packs HTTP response manifests",
   REQUIRE_FALSE(reader.next(rec, err));
   REQUIRE(err.empty());
 }
+
+TEST_CASE("pack_ndjson_to_warc coerces scalar headers and write_response strips CRLF in headers",
+          "[warc][writer]") {
+  const std::string ndjson =
+      R"({"url":"https://a.test/scalar","status":200,"headers":{"X-Num":42,"X-Flag":true,"Content-Type":"text/html"},"body":"<p>ok</p>"})"
+      "\n";
+
+  std::string archive;
+  {
+    auto sink = std::make_unique<xsel::warc::MemoryByteSink>(archive);
+    xsel::warc::WarcWriterOptions opts;
+    opts.write_warcinfo = false;
+    xsel::warc::WarcWriter writer(
+        std::move(sink), std::make_unique<xsel::warc::NullCompressor>(), opts);
+    std::istringstream iss(ndjson);
+    xsel::warc::pack_ndjson_to_warc(writer, iss);
+
+    xsel::warc::HeaderMap dirty_headers;
+    dirty_headers["X-Injected"] = "val\r\nEvil-Header: bad";
+    writer.write_response("https://a.test/clean", 200, "OK\r\nBad", dirty_headers, "hi");
+    writer.close();
+  }
+
+  xsel::warc::WarcReader reader(
+      std::make_unique<xsel::warc::MemoryByteSource>(archive));
+  xsel::warc::WarcRecord rec;
+  std::string err;
+
+  REQUIRE(reader.next(rec, err));
+  REQUIRE(rec.http_headers["x-num"] == "42");
+  REQUIRE(rec.http_headers["x-flag"] == "true");
+  REQUIRE(rec.body == "<p>ok</p>");
+
+  REQUIRE(reader.next(rec, err));
+  REQUIRE(rec.http_reason == "OKBad");
+  REQUIRE(rec.http_headers["x-injected"] == "valEvil-Header: bad");
+  REQUIRE_FALSE(rec.http_headers.contains("evil-header"));
+  REQUIRE(rec.body == "hi");
+
+  REQUIRE_FALSE(reader.next(rec, err));
+  REQUIRE(err.empty());
+}

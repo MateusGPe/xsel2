@@ -392,3 +392,51 @@ TEST_CASE("Expanded TDD: merge escaped paths, UniqueSuffix chains, and nested co
   CHECK(nested["items"][0]["a"].as<int>() == 1);
   CHECK(nested["items"][1]["b"].as<int>() == 2);
 }
+
+TEST_CASE("insert_into_json AppendToList combines scalar and array values",
+          "[merge][tdd]") {
+  scraper::InsertOptions opts;
+  opts.mode = scraper::InsertMode::AppendToList;
+
+  jsoncons::json obj = jsoncons::json::object();
+  // scalar + scalar -> [1, 2]
+  scraper::insert_into_json(obj, "s_s", jsoncons::json(1), opts);
+  scraper::insert_into_json(obj, "s_s", jsoncons::json(2), opts);
+  REQUIRE(obj["s_s"].is_array());
+  REQUIRE(obj["s_s"].size() == 2);
+  CHECK(obj["s_s"][0].as<int>() == 1);
+  CHECK(obj["s_s"][1].as<int>() == 2);
+
+  // scalar + array -> [1, 2, 3]
+  jsoncons::json arr23 = jsoncons::json::array();
+  arr23.push_back(2);
+  arr23.push_back(3);
+  scraper::insert_into_json(obj, "s_a", jsoncons::json(1), opts);
+  scraper::insert_into_json(obj, "s_a", std::move(arr23), opts);
+  REQUIRE(obj["s_a"].is_array());
+  REQUIRE(obj["s_a"].size() == 3);
+  CHECK(obj["s_a"][2].as<int>() == 3);
+
+  // array + scalar -> [1, 2, 3]
+  jsoncons::json arr12 = jsoncons::json::array();
+  arr12.push_back(1);
+  arr12.push_back(2);
+  scraper::insert_into_json(obj, "a_s", std::move(arr12), opts);
+  scraper::insert_into_json(obj, "a_s", jsoncons::json(3), opts);
+  REQUIRE(obj["a_s"].is_array());
+  REQUIRE(obj["a_s"].size() == 3);
+  CHECK(obj["a_s"][2].as<int>() == 3);
+
+  // array + array -> [1, 2, 3, 4]
+  jsoncons::json arr1 = jsoncons::json::array();
+  arr1.push_back(1);
+  arr1.push_back(2);
+  jsoncons::json arr2 = jsoncons::json::array();
+  arr2.push_back(3);
+  arr2.push_back(4);
+  scraper::insert_into_json(obj, "a_a", std::move(arr1), opts);
+  scraper::insert_into_json(obj, "a_a", std::move(arr2), opts);
+  REQUIRE(obj["a_a"].is_array());
+  REQUIRE(obj["a_a"].size() == 4);
+  CHECK(obj["a_a"][3].as<int>() == 4);
+}

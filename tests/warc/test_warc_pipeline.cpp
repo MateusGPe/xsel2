@@ -17,7 +17,10 @@ TEST_CASE("parse_status_filter parses 2xx, codes, ranges, and all",
   REQUIRE(r_mix[1] == std::pair<int, int>{301, 302});
 
   REQUIRE(xsel::warc::parse_status_filter("all").empty());
+  REQUIRE(xsel::warc::parse_status_filter("*").empty());
+  REQUIRE(xsel::warc::parse_status_filter("").empty());
   REQUIRE_THROWS(xsel::warc::parse_status_filter("not-a-code"));
+  REQUIRE_THROWS(xsel::warc::parse_status_filter("500-200"));
 }
 
 TEST_CASE("extract_uri_host extracts lowercase host without port",
@@ -26,6 +29,9 @@ TEST_CASE("extract_uri_host extracts lowercase host without port",
           "example.com");
   REQUIRE(xsel::warc::extract_uri_host("http://sub.domain.org") ==
           "sub.domain.org");
+  REQUIRE(xsel::warc::extract_uri_host("https://user:pass@Example.ORG:9000/p") ==
+          "example.org");
+  REQUIRE(xsel::warc::extract_uri_host("http://[::1]:8080/api") == "::1");
   REQUIRE(xsel::warc::extract_uri_host("urn:uuid:1234").empty());
 }
 

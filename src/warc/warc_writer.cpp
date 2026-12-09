@@ -1,3 +1,4 @@
+#include "common/file_utils.hpp"
 #include "warc/warc_writer.hpp"
 #include "warc/zlib_stream.hpp"
 
@@ -7,7 +8,6 @@
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
 #include <jsoncons/json.hpp>
 #include <random>
 #include <stdexcept>
@@ -112,22 +112,18 @@ std::unique_ptr<StreamCompressor> make_compressor(bool gzip) {
   return std::make_unique<NullCompressor>();
 }
 
-std::string read_file_bytes(const std::filesystem::path &p) {
-  std::ifstream ifs(p, std::ios::binary);
-  if (!ifs.is_open()) {
-    throw std::runtime_error("Cannot open input file for WARC packing: " +
-                             p.string());
+std::string strip_crlf(std::string_view s) {
+  std::string out;
+  out.reserve(s.size());
+  for (char c : s) {
+    if (c != '\r' && c != '\n') {
+      out.push_back(c);
+    }
   }
-  std::string data;
-  ifs.seekg(0, std::ios::end);
-  const auto sz = ifs.tellg();
-  if (sz > 0) {
-    data.resize(static_cast<size_t>(sz));
-    ifs.seekg(0, std::ios::beg);
-    ifs.read(data.data(), sz);
-  }
-  return data;
+  return out;
 }
+
+using xsel::common::read_file_bytes;
 
 std::string join_base_url(std::string_view base_url,
                           std::string_view rel_path) {
@@ -284,7 +280,7 @@ void WarcWriter::write_response(std::string_view target_uri, int status,
                                 std::string_view body,
                                 std::string_view date) {
   const std::string effective_reason =
-      reason.empty() ? default_http_reason(status) : std::string(reason);
+      strip_crlf(reason.empty() ? default_http_reason(status) : reason);
 
   std::string http_payload;
   http_payload.reserve(128 + body.size());
@@ -295,7 +291,7 @@ void WarcWriter::write_response(std::string_view target_uri, int status,
     if (absl::EqualsIgnoreCase(k, "content-length")) {
       has_content_length = true;
     }
-    http_payload += k + ": " + v + "\r\n";
+    http_payload += strip_crlf(k) + ": " + strip_crlf(v) + "\r\n";
   }
   if (!has_content_length) {
     http_payload += "Content-Length: " + std::to_string(body.size()) + "\r\n";

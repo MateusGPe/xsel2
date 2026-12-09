@@ -49,10 +49,12 @@ std::string decode_chunked_body(std::string_view raw, size_t max_body_bytes) {
     if (chunk_size == 0) {
       break;
     }
-    if (max_body_bytes > 0 && out.size() + chunk_size > max_body_bytes) {
+    if (max_body_bytes > 0 &&
+        (out.size() >= max_body_bytes ||
+         chunk_size > max_body_bytes - out.size())) {
       throw std::runtime_error("Chunked HTTP body exceeds max_body_bytes");
     }
-    if (pos + chunk_size > raw.size()) {
+    if (chunk_size > raw.size() - pos) {
       out.append(raw.substr(pos));
       break;
     }

@@ -115,3 +115,32 @@ TEST_CASE("parse_http_response decodes gzip Content-Encoding", "[warc][http]") {
   REQUIRE(res.status == 200);
   REQUIRE(res.body == html);
 }
+
+TEST_CASE("parse_http_response guards against chunked size integer overflow",
+          "[warc][http]") {
+  const std::string raw_huge =
+      "HTTP/1.1 200 OK\r\n"
+      "Transfer-Encoding: chunked\r\n"
+      "\r\n"
+      "ffffffffffffffff\r\nhello";
+
+  // With max_body_bytes set, huge hex chunk size must throw instead of wrapping.
+  REQUIRE_THROWS_AS(xsel::warc::parse_http_response(raw_huge, 1024),
+                    std::runtime_error);
+
+  // Without max_body_bytes, truncated huge chunk appends remaining bytes safely.
+  const auto res = xsel::warc::parse_http_response(raw_huge, 0);
+  REQUIRE(res.body == "hello");
+
+  // Exact boundary check: 5 + 5 == 10 fits; 5 + 6 > 10 throws.
+  const std::string raw_two =
+      "HTTP/1.1 200 OK\r\n"
+      "Transfer-Encoding: chunked\r\n"
+      "\r\n"
+      "5\r\nhello\r\n"
+      "5\r\nworld\r\n"
+      "0\r\n\r\n";
+  REQUIRE(xsel::warc::parse_http_response(raw_two, 10).body == "helloworld");
+  REQUIRE_THROWS_AS(xsel::warc::parse_http_response(raw_two, 9),
+                    std::runtime_error);
+}

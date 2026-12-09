@@ -110,10 +110,19 @@ struct WaczArchive::Impl {
       try {
         const jsoncons::json dp =
             jsoncons::json::parse(meta.raw_datapackage_json);
-        meta.title = dp.get_value_or<std::string>("title", "");
-        meta.desc = dp.get_value_or<std::string>("desc", "");
-        meta.created = dp.get_value_or<std::string>("created", "");
-        meta.software = dp.get_value_or<std::string>("software", "");
+        if (dp.is_object()) {
+          auto get_str = [&dp](std::string_view key) -> std::string {
+            auto it = dp.find(key);
+            if (it != dp.object_range().end() && it->value().is_string()) {
+              return it->value().as_string();
+            }
+            return {};
+          };
+          meta.title = get_str("title");
+          meta.desc = get_str("desc");
+          meta.created = get_str("created");
+          meta.software = get_str("software");
+        }
       } catch (...) {
         // Non-fatal: datapackage.json may be partial or non-standard.
       }

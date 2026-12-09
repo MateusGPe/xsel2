@@ -837,3 +837,24 @@ def test_cli_pack_warc_files_and_ndjson_roundtrip(tmp_path):
     assert {r["result"]["matches"]["text"] for r in arr} == {"PackedA", "ND1"}
 
 
+def test_large_size_flags_accept_64bit_values():
+    # > 2 GiB (INT_MAX) should be accepted for size_t flags without int overflow
+    res = run_cli([
+        "-s", "h1",
+        "--html", "<h1>BigLimit</h1>",
+        "--max-scan-bytes", "4294967296",
+        "--warc-max-record-bytes", "4294967296",
+    ])
+    assert res.returncode == 0, res.stderr
+    assert json.loads(res.stdout) == {"matches": {"text": "BigLimit"}}
+
+    bad = run_cli([
+        "-s", "h1",
+        "--html", "<h1>Bad</h1>",
+        "--max-scan-bytes", "-5",
+    ])
+    assert bad.returncode != 0
+    assert "Invalid non-negative integer" in bad.stderr
+
+
+

@@ -1,7 +1,6 @@
 #include "common/number_parse.hpp"
 #include "common/string_utils.hpp"
 #include "scraper/steps/metadata_steps.hpp"
-#include "common/string_utils.hpp"
 #include "scraper/steps/xml_helpers.hpp"
 #include <absl/container/flat_hash_map.h>
 #include <absl/strings/ascii.h>
@@ -258,27 +257,6 @@ std::string serialize_inner_html(lxq::NativeNodePtr el) {
   return trim_ws(lxq::dom::innerHtml(el));
 }
 
-std::string normalize_ws_text(std::string_view s) {
-  std::string out;
-  out.reserve(s.size());
-  bool in_ws = true;
-  for (unsigned char c : s) {
-    if (std::isspace(c)) {
-      if (!in_ws) {
-        out.push_back(' ');
-        in_ws = true;
-      }
-    } else {
-      out.push_back(static_cast<char>(c));
-      in_ws = false;
-    }
-  }
-  if (!out.empty() && out.back() == ' ') {
-    out.pop_back();
-  }
-  return out;
-}
-
 std::optional<std::string> extract_value_class_pattern(lxq::NativeNodePtr el) {
   std::string acc;
   bool found = false;
@@ -341,7 +319,7 @@ std::string extract_mf2_p_value(lxq::NativeNodePtr el) {
       has_attr(el, "alt")) {
     return trim_ws(get_attr_str(el, "alt"));
   }
-  return normalize_ws_text(lxq::dom::nodeContent(el));
+  return normalizeHtmlText(lxq::dom::nodeContent(el));
 }
 
 std::string extract_mf2_u_value(lxq::NativeNodePtr el, std::string_view base_url) {
@@ -366,7 +344,7 @@ std::string extract_mf2_u_value(lxq::NativeNodePtr el, std::string_view base_url
              has_attr(el, "value")) {
     raw = trim_ws(get_attr_str(el, "value"));
   } else {
-    raw = normalize_ws_text(lxq::dom::nodeContent(el));
+    raw = normalizeHtmlText(lxq::dom::nodeContent(el));
   }
   if (raw.empty()) {
     return {};
@@ -390,7 +368,7 @@ std::string extract_mf2_dt_value(lxq::NativeNodePtr el) {
       has_attr(el, "value")) {
     return trim_ws(get_attr_str(el, "value"));
   }
-  return normalize_ws_text(lxq::dom::nodeContent(el));
+  return normalizeHtmlText(lxq::dom::nodeContent(el));
 }
 
 void add_mf2_prop(jsoncons::json &props, std::string_view name,
@@ -473,7 +451,7 @@ jsoncons::json parse_mf2_item(lxq::NativeNodePtr root,
             eobj.insert_or_assign("html", serialize_inner_html(c));
             eobj.insert_or_assign(
                 "value",
-                normalize_ws_text(lxq::dom::nodeContent(c)));
+                normalizeHtmlText(lxq::dom::nodeContent(c)));
             add_mf2_prop(props, pname, std::move(eobj));
           }
         }
@@ -847,7 +825,7 @@ void RdfaStep::apply(Node node, std::vector<std::string> &values,
         raw = maybe_resolve_url(trim_ws(get_attr_str(target, "resource")),
                                  resolve_urls_, base_url_);
       } else {
-        raw = normalize_ws_text(lxq::dom::nodeContent(target));
+        raw = normalizeHtmlText(lxq::dom::nodeContent(target));
       }
 
       if (has_attr(target, "datatype")) {

@@ -8,29 +8,21 @@ namespace {
 
 void combine_values_as_array(jsoncons::json &existing,
                              jsoncons::json &&incoming) {
-  if (existing.is_array()) {
-    if (incoming.is_array()) {
-      existing.reserve(existing.size() + incoming.size());
-      for (auto &el : incoming.array_range()) {
-        existing.push_back(std::move(el));
-      }
-    } else {
-      existing.push_back(std::move(incoming));
-    }
-    return;
+  if (!existing.is_array()) {
+    jsoncons::json arr = jsoncons::json::array();
+    arr.reserve(1 + (incoming.is_array() ? incoming.size() : 1));
+    arr.push_back(std::move(existing));
+    existing = std::move(arr);
   }
 
-  jsoncons::json arr = jsoncons::json::array();
-  arr.reserve(1 + (incoming.is_array() ? incoming.size() : 1));
-  arr.push_back(std::move(existing));
   if (incoming.is_array()) {
+    existing.reserve(existing.size() + incoming.size());
     for (auto &el : incoming.array_range()) {
-      arr.push_back(std::move(el));
+      existing.push_back(std::move(el));
     }
   } else {
-    arr.push_back(std::move(incoming));
+    existing.push_back(std::move(incoming));
   }
-  existing = std::move(arr);
 }
 
 void assign_key_with_mode(jsoncons::json &obj, std::string_view key,
