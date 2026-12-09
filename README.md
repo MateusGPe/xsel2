@@ -9,6 +9,7 @@
 [![CI](https://github.com/MateusGPe/xsel2/actions/workflows/ci.yml/badge.svg)](https://github.com/MateusGPe/xsel2/actions/workflows/ci.yml)
 [![Deploy Docs & WASM Playground](https://github.com/MateusGPe/xsel2/actions/workflows/deploy.yml/badge.svg)](https://github.com/MateusGPe/xsel2/actions/workflows/deploy.yml)
 [![Pack & Publish scraperpy](https://github.com/MateusGPe/xsel2/actions/workflows/python-package.yml/badge.svg)](https://github.com/MateusGPe/xsel2/actions/workflows/python-package.yml)
+[![PyPI Downloads](https://static.pepy.tech/personalized-badge/xsel2?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/xsel2)
 [![PyPI](https://img.shields.io/pypi/v/xsel2)](https://pypi.org/project/xsel2/)
 [![Python](https://img.shields.io/pypi/pyversions/xsel2)](https://pypi.org/project/xsel2/)
 [![License: MIT](https://img.shields.io/github/license/MateusGPe/xsel2)](https://github.com/MateusGPe/xsel2/blob/main/LICENSE)
