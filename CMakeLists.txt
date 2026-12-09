@@ -179,6 +179,13 @@ if(NOT absl_FOUND)
       "ABSL_BUILD_TEST_HELPERS OFF"
       "ABSL_ENABLE_INSTALL OFF")
 endif()
+if(MINGW AND TARGET absl_time_zone)
+  # Abseil lts_2026_08_17 (20260817.0, latest LTS) guards Windows fopen_s with
+  # _MSC_VER rather than _WIN32, so MinGW takes the POSIX open(..., O_NONBLOCK)
+  # path where O_NONBLOCK is undefined. Fixed upstream on abseil-cpp master via
+  # `#ifndef O_NONBLOCK`; drop this workaround when upgrading past lts_2026_08_17.
+  target_compile_definitions(absl_time_zone PRIVATE O_NONBLOCK=0)
+endif()
 
 CPMAddPackage(
   NAME re2
