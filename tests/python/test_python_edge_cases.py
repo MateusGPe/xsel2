@@ -451,3 +451,35 @@ def test_python_tdd_edge_cases(tmp_path):
     ac.build()
     assert ac.has_all("barista")
     assert not ac.contains_any("foo")
+
+
+def test_block_context_lifetime_and_errors():
+    # Arrange: retain sub-scraper reference beyond callback return (must not UAF)
+    saved = []
+    s = sp.ScraperPy()
+    s.select("ul").each(
+        "li", lambda b: saved.append(b) or b.text().set("v"), "items"
+    )
+
+    # Act: mutating retained sub-scraper after callback returned must not crash
+    saved[0].trim()
+    out = s.from_string("<ul><li>a</li><li>b</li></ul>")
+
+    # Assert
+    assert out["items"] == [{"v": "a"}, {"v": "b"}]
+
+    # Exception inside `with` block must not commit partial steps
+    s2 = sp.ScraperPy()
+    s2.select("div")
+    with pytest.raises(ValueError):
+        with s2.tee() as b:
+            b.text().set("v")
+            raise ValueError("boom")
+    assert s2.from_string("<div>hello</div>") == {}
+
+    # select() inside a block must raise RuntimeError
+    s3 = sp.ScraperPy()
+    with pytest.raises(RuntimeError):
+        with s3.tee() as b:
+            b.select("p")
+            b.select("span")

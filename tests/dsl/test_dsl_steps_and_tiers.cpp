@@ -718,3 +718,41 @@ TEST_CASE("DSL js_block, js_blocks, and parse_js strict argument",
       (void)msc.scrape_from_string("<script>var none = 1;</script>"),
       std::runtime_error);
 }
+
+#include <thread>
+#include <vector>
+#include "scraper/dsl/step_registry.hpp"
+
+TEST_CASE("step_registry hardening: concurrent external step registration and lookup",
+          "[dsl][hardening]") {
+  // Arrange
+  auto noop_handler = [](scraper::ScraperBuilder &b,
+                         const scraper::dsl::DslArgList &, std::string_view) {
+    b.Trim();
+  };
+
+  // Act: one thread registers/unregisters while another dispatches built-in & external steps
+  std::thread writer([&]() {
+    for (int i = 0; i < 200; ++i) {
+      scraper::dsl::register_external_dsl_step("ext_hardening_step",
+                                               noop_handler);
+      scraper::dsl::register_external_dsl_step("ext_hardening_step", nullptr);
+    }
+  });
+  std::thread reader([&]() {
+    scraper::dsl::DslArgList empty_args;
+    for (int i = 0; i < 200; ++i) {
+      scraper::ScraperBuilder sb;
+      scraper::dsl::apply_dsl_method(sb, "trim", empty_args);
+    }
+  });
+  writer.join();
+  reader.join();
+
+  // Assert: unregistered step throws unknown method
+  scraper::ScraperBuilder sb;
+  scraper::dsl::DslArgList empty_args;
+  CHECK_THROWS_AS(
+      scraper::dsl::apply_dsl_method(sb, "ext_hardening_step", empty_args),
+      std::runtime_error);
+}

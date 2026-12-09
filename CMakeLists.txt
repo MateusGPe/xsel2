@@ -351,16 +351,27 @@ add_library(scraper STATIC
   src/scraper/dsl/lexer.cpp
   src/scraper/dsl/value.cpp
   src/scraper/dsl/step_registry.cpp
+  src/scraper/dsl/step_registry_core.cpp
+  src/scraper/dsl/step_registry_ext.cpp
   src/scraper/dsl_parser.cpp
   src/scraper/steps/text_steps.cpp
   src/scraper/steps/regex_steps.cpp
   src/scraper/steps/dom_steps.cpp
+  src/scraper/steps/xpath_steps.cpp
+  src/scraper/steps/control_flow_steps.cpp
   src/scraper/steps/extraction_steps.cpp
+  src/scraper/steps/microdata_step.cpp
+  src/scraper/steps/readability_step.cpp
   src/scraper/steps/block_steps.cpp
   src/scraper/steps/dict_steps.cpp
   src/scraper/steps/json_steps.cpp
   src/scraper/steps/metadata_steps.cpp
+  src/scraper/steps/coins_step.cpp
+  src/scraper/steps/microformats_step.cpp
+  src/scraper/steps/rdfa_step.cpp
   src/scraper/steps/type_steps.cpp
+  src/scraper/steps/date_duration_steps.cpp
+  src/scraper/steps/price_bytes_steps.cpp
   src/scraper/steps/url_steps.cpp
   src/scraper/steps/js_steps.cpp
   src/scraper/js/dom_mut.cpp)
@@ -455,6 +466,7 @@ target_sources(scraper PRIVATE src/scraper/js/js_debug.cpp)
 if(XSEL_USE_QUICKJS)
   target_sources(scraper PRIVATE
     src/scraper/js/quickjs_session.cpp
+    src/scraper/js/quickjs_dom_bindings.cpp
     src/scraper/js/quickjs_debug.cpp)
   target_compile_definitions(scraper PUBLIC XSEL_USE_QUICKJS)
   target_link_libraries(scraper PRIVATE qjs)
@@ -514,7 +526,11 @@ endif()
 
 # ── Python module target ─────────────────────────────────────────────────────
 if(NOT EMSCRIPTEN)
-  pybind11_add_module(_scraperpy src/python/module.cpp)
+  pybind11_add_module(_scraperpy
+    src/python/module.cpp
+    src/python/bindings_scraper.cpp
+    src/python/bindings_utils.cpp
+    src/python/bindings_warc.cpp)
   target_include_directories(_scraperpy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_features(_scraperpy PRIVATE cxx_std_20)
   target_compile_options(_scraperpy PRIVATE ${XSEL_WARN_FLAGS})
@@ -562,7 +578,10 @@ endif()
 if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
   find_package(Threads REQUIRED)
 
-  add_executable(xsel2 src/cli/main.cpp)
+  add_executable(xsel2
+    src/cli/main.cpp
+    src/cli/cli_options.cpp
+    src/cli/cli_runners.cpp)
   target_compile_features(xsel2 PRIVATE cxx_std_20)
   target_compile_options(xsel2 PRIVATE ${XSEL_WARN_FLAGS})
   target_link_libraries(xsel2 PRIVATE scraper Threads::Threads)

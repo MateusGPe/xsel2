@@ -340,3 +340,29 @@ TEST_CASE("QuickJsSession UAF prevention and Proxy unwrapping",
         std::runtime_error);
   }
 }
+
+TEST_CASE("QuickJsSession hardening: invalid Document receiver throws TypeError",
+          "[js][quickjs][hardening]") {
+  // Arrange
+  Document doc;
+  REQUIRE(doc.parseMemory("<html><body><div id='a'>1</div></body></html>"));
+  auto sess = make_js_session(doc.getNativeDoc());
+
+  // Act & Assert
+  REQUIRE_THROWS_AS(
+      sess->eval("const p = Object.getPrototypeOf(document);"
+                 "p.querySelector.call({}, '#a');"),
+      std::runtime_error);
+  REQUIRE_THROWS_AS(
+      sess->eval("const p = Object.getPrototypeOf(document);"
+                 "p.querySelectorAll.call({}, 'div');"),
+      std::runtime_error);
+  REQUIRE_THROWS_AS(
+      sess->eval("const p = Object.getPrototypeOf(document);"
+                 "p.getElementById.call({}, 'a');"),
+      std::runtime_error);
+  REQUIRE_THROWS_AS(
+      sess->eval("const p = Object.getPrototypeOf(document);"
+                 "p.xpath.call({}, '//div');"),
+      std::runtime_error);
+}
