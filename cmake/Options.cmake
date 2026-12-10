@@ -1,5 +1,6 @@
 # ── Project Options ──────────────────────────────────────────────────────────
 option(XSEL_BUILD_WASM "Build xsel2 WebAssembly module" OFF)
+option(XSEL_USE_BROWSER_DOM "Use host browser DOM and JS engine instead of lxml2-query/QuickJS (requires EMSCRIPTEN)" OFF)
 option(XSEL_USE_WARC "Build WARC archive support (requires zlib)" ON)
 option(XSEL_ENABLE_DEBUG_TRACE "Build packages/xsel_debug sub-pack for DSL/step execution debugging" OFF)
 option(XSEL_SUPPRESS_THIRD_PARTY_WARNINGS "Suppress compiler warnings when building third-party dependencies" OFF)
@@ -34,12 +35,17 @@ endif()
 if(EMSCRIPTEN)
   set(XSEL_BUILD_WASM ON)
   set(XSEL_USE_WARC OFF CACHE BOOL "Build WARC archive support (requires zlib)" FORCE)
-  if(LXML2_QUERY_BACKEND STREQUAL "LIBXML2")
+  if(XSEL_USE_BROWSER_DOM)
+    set(XSEL_USE_QUICKJS OFF CACHE BOOL "Enable embedded QuickJS runtime for DOM-aware JS execution" FORCE)
+    set(XSEL_USE_XPATH3 OFF CACHE BOOL "Enable XPath3Step using lxml2-query XPath 3.1 engine" FORCE)
+  elseif(LXML2_QUERY_BACKEND STREQUAL "LIBXML2")
     set(XSEL_FETCH_LIBXML2 "ON" CACHE STRING
       "Whether to fetch libxml2 from source: AUTO (fallback if not found), ON (always fetch), OFF (require system)" FORCE)
   endif()
   add_compile_options(-fexceptions)
   add_link_options(-fexceptions)
+elseif(XSEL_USE_BROWSER_DOM)
+  message(FATAL_ERROR "XSEL_USE_BROWSER_DOM=ON requires Emscripten (EMSCRIPTEN).")
 endif()
 
 set(XSEL_FETCH_LIBXML2 "AUTO" CACHE STRING

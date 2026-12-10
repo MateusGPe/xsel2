@@ -1,11 +1,144 @@
 #include "scraper/js/dom_mut.hpp"
+#if defined(XSEL_USE_BROWSER_DOM)
+#include "browser_dom_bridge.hpp"
+#endif
 #include <cstring>
 #include <limits>
 #include <string>
 
 namespace scraper::js::dom_mut {
 
-#if defined(LXQ_BACKEND_LEXBOR)
+#if defined(XSEL_USE_BROWSER_DOM)
+
+namespace {
+
+bool is_element_node(lxq::NativeNodePtr node) noexcept {
+  return node != nullptr && lxq::dom::nodeType(node) == lxq::NodeType::Element;
+}
+
+} // namespace
+
+bool set_attribute(lxq::NativeNodePtr node, std::string_view name,
+                   std::string_view value) {
+  if (!is_element_node(node) || name.empty()) {
+    return false;
+  }
+  emscripten::val el = lxq::bridge::get_node_val(node);
+  if (el.isNull() || el.isUndefined()) {
+    return false;
+  }
+  el.call<void>("setAttribute", std::string(name), std::string(value));
+  return true;
+}
+
+bool remove_attribute(lxq::NativeNodePtr node, std::string_view name) {
+  if (!is_element_node(node) || name.empty()) {
+    return false;
+  }
+  emscripten::val el = lxq::bridge::get_node_val(node);
+  if (el.isNull() || el.isUndefined()) {
+    return false;
+  }
+  el.call<void>("removeAttribute", std::string(name));
+  return true;
+}
+
+bool set_text_content(lxq::NativeDocPtr, lxq::NativeNodePtr node,
+                      std::string_view text) {
+  if (node == nullptr) {
+    return false;
+  }
+  emscripten::val n = lxq::bridge::get_node_val(node);
+  if (n.isNull() || n.isUndefined()) {
+    return false;
+  }
+  n.set("textContent", std::string(text));
+  node->has_text_data = false;
+  return true;
+}
+
+bool set_inner_html(lxq::NativeDocPtr, lxq::NativeNodePtr node,
+                    std::string_view html) {
+  if (!is_element_node(node)) {
+    return false;
+  }
+  emscripten::val el = lxq::bridge::get_node_val(node);
+  if (el.isNull() || el.isUndefined()) {
+    return false;
+  }
+  el.set("innerHTML", std::string(html));
+  return true;
+}
+
+lxq::NativeNodePtr create_element(lxq::NativeDocPtr doc, std::string_view tag) {
+  if (doc == nullptr || tag.empty()) {
+    return nullptr;
+  }
+  emscripten::val d = lxq::bridge::get_doc_val(doc);
+  if (d.isNull() || d.isUndefined()) {
+    return nullptr;
+  }
+  emscripten::val el = d.call<emscripten::val>("createElement", std::string(tag));
+  return lxq::bridge::intern_js_node(doc, el);
+}
+
+lxq::NativeNodePtr create_text_node(lxq::NativeDocPtr doc,
+                                    std::string_view text) {
+  if (doc == nullptr) {
+    return nullptr;
+  }
+  emscripten::val d = lxq::bridge::get_doc_val(doc);
+  if (d.isNull() || d.isUndefined()) {
+    return nullptr;
+  }
+  emscripten::val txt =
+      d.call<emscripten::val>("createTextNode", std::string(text));
+  return lxq::bridge::intern_js_node(doc, txt);
+}
+
+bool append_child(lxq::NativeNodePtr parent, lxq::NativeNodePtr child) {
+  if (parent == nullptr || child == nullptr || parent == child) {
+    return false;
+  }
+  emscripten::val p = lxq::bridge::get_node_val(parent);
+  emscripten::val c = lxq::bridge::get_node_val(child);
+  if (p.isNull() || p.isUndefined() || c.isNull() || c.isUndefined()) {
+    return false;
+  }
+  p.call<emscripten::val>("appendChild", c);
+  return true;
+}
+
+bool remove_child(lxq::NativeNodePtr parent, lxq::NativeNodePtr child) {
+  if (parent == nullptr || child == nullptr) {
+    return false;
+  }
+  emscripten::val p = lxq::bridge::get_node_val(parent);
+  emscripten::val c = lxq::bridge::get_node_val(child);
+  if (p.isNull() || p.isUndefined() || c.isNull() || c.isUndefined()) {
+    return false;
+  }
+  p.call<emscripten::val>("removeChild", c);
+  return true;
+}
+
+bool remove_node(lxq::NativeNodePtr node) {
+  if (node == nullptr) {
+    return false;
+  }
+  emscripten::val n = lxq::bridge::get_node_val(node);
+  if (n.isNull() || n.isUndefined()) {
+    return false;
+  }
+  emscripten::val p = n["parentNode"];
+  if (p.isNull() || p.isUndefined()) {
+    return false;
+  }
+  p.call<emscripten::val>("removeChild", n);
+  return true;
+}
+
+#elif defined(LXQ_BACKEND_LEXBOR)
 
 namespace {
 

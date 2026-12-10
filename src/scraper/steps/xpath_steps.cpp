@@ -19,6 +19,10 @@
 #include <libxml/xpath.h>
 #include <libxml/xpathInternals.h>
 #endif
+#ifdef XSEL_USE_BROWSER_DOM
+#include "browser_dom_bridge.hpp"
+#include <emscripten/val.h>
+#endif
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -33,6 +37,84 @@ namespace {
 #ifdef LXQ_BACKEND_LIBXML2
 #if LIBXML_VERSION >= 21200
 void silent_xpath_error(void *, const xmlError *) noexcept {}
+#elif defined(XSEL_USE_BROWSER_DOM)
+  if (!node.valid()) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
+    return;
+  }
+  lxq::NativeDocPtr doc = lxq::dom::ownerDoc(node.getRaw());
+  emscripten::val js_doc = lxq::bridge::get_doc_val(doc);
+  emscripten::val js_node = lxq::bridge::get_node_val(node.getRaw());
+  if (js_doc.isNull() || js_doc.isUndefined() || js_node.isNull() ||
+      js_node.isUndefined()) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
+    return;
+  }
+
+  emscripten::val res = emscripten::val::null();
+  try {
+    res = js_doc.call<emscripten::val>(
+        "evaluate", expr_, js_node, emscripten::val::null(),
+        0 /* XPathResult.ANY_TYPE */, emscripten::val::null());
+  } catch (...) {
+    ctx.inc(&ExtractionMetrics::xpath_errors);
+    throw std::runtime_error("xpath: invalid expression '" + expr_ + "'");
+  }
+
+  const int rtype = res["resultType"].as<int>();
+  const size_t before_size = values.size();
+  // XPathResult: 1=NUMBER_TYPE, 2=STRING_TYPE, 3=BOOLEAN_TYPE,
+  // 4=UNORDERED_NODE_ITERATOR_TYPE, 5=ORDERED_NODE_ITERATOR_TYPE
+  if (rtype == 1) {
+    values.push_back(xsel::common::format_double_short(res["numberValue"].as<double>()));
+  } else if (rtype == 2) {
+    values.push_back(res["stringValue"].as<std::string>());
+  } else if (rtype == 3) {
+    values.emplace_back(res["booleanValue"].as<bool>() ? "true" : "false");
+  } else if (rtype == 4 || rtype == 5 || rtype == 6 || rtype == 7) {
+    if (rtype == 6 || rtype == 7) {
+      const unsigned len = res["snapshotLength"].as<unsigned>();
+      for (unsigned i = 0; i < len; ++i) {
+        emscripten::val item = res.call<emscripten::val>("snapshotItem", i);
+        lxq::NativeNodePtr n = lxq::bridge::intern_js_node(doc, item);
+        if (n == nullptr) {
+          continue;
+        }
+        if (!attr_name_.empty()) {
+          if (is_element(n)) {
+            if (auto prop = lxq::dom::getAttribute(n, attr_name_)) {
+              values.push_back(std::move(*prop));
+            }
+          }
+        } else {
+          values.push_back(lxq::dom::nodeContent(n));
+        }
+      }
+    } else {
+      while (true) {
+        emscripten::val item = res.call<emscripten::val>("iterateNext");
+        if (item.isNull() || item.isUndefined()) {
+          break;
+        }
+        lxq::NativeNodePtr n = lxq::bridge::intern_js_node(doc, item);
+        if (n == nullptr) {
+          continue;
+        }
+        if (!attr_name_.empty()) {
+          if (is_element(n)) {
+            if (auto prop = lxq::dom::getAttribute(n, attr_name_)) {
+              values.push_back(std::move(*prop));
+            }
+          }
+        } else {
+          values.push_back(lxq::dom::nodeContent(n));
+        }
+      }
+    }
+  }
+  if (values.size() == before_size) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
+  }
 #else
 void silent_xpath_error(void *, xmlErrorPtr) noexcept {}
 #endif
@@ -191,6 +273,84 @@ void XPathStep::apply(Node node, std::vector<std::string> &values,
   if (values.size() == before_size) {
     ctx.inc(&ExtractionMetrics::xpath_misses);
   }
+#elif defined(XSEL_USE_BROWSER_DOM)
+  if (!node.valid()) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
+    return;
+  }
+  lxq::NativeDocPtr doc = lxq::dom::ownerDoc(node.getRaw());
+  emscripten::val js_doc = lxq::bridge::get_doc_val(doc);
+  emscripten::val js_node = lxq::bridge::get_node_val(node.getRaw());
+  if (js_doc.isNull() || js_doc.isUndefined() || js_node.isNull() ||
+      js_node.isUndefined()) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
+    return;
+  }
+
+  emscripten::val res = emscripten::val::null();
+  try {
+    res = js_doc.call<emscripten::val>(
+        "evaluate", expr_, js_node, emscripten::val::null(),
+        0 /* XPathResult.ANY_TYPE */, emscripten::val::null());
+  } catch (...) {
+    ctx.inc(&ExtractionMetrics::xpath_errors);
+    throw std::runtime_error("xpath: invalid expression '" + expr_ + "'");
+  }
+
+  const int rtype = res["resultType"].as<int>();
+  const size_t before_size = values.size();
+  // XPathResult: 1=NUMBER_TYPE, 2=STRING_TYPE, 3=BOOLEAN_TYPE,
+  // 4=UNORDERED_NODE_ITERATOR_TYPE, 5=ORDERED_NODE_ITERATOR_TYPE
+  if (rtype == 1) {
+    values.push_back(xsel::common::format_double_short(res["numberValue"].as<double>()));
+  } else if (rtype == 2) {
+    values.push_back(res["stringValue"].as<std::string>());
+  } else if (rtype == 3) {
+    values.emplace_back(res["booleanValue"].as<bool>() ? "true" : "false");
+  } else if (rtype == 4 || rtype == 5 || rtype == 6 || rtype == 7) {
+    if (rtype == 6 || rtype == 7) {
+      const unsigned len = res["snapshotLength"].as<unsigned>();
+      for (unsigned i = 0; i < len; ++i) {
+        emscripten::val item = res.call<emscripten::val>("snapshotItem", i);
+        lxq::NativeNodePtr n = lxq::bridge::intern_js_node(doc, item);
+        if (n == nullptr) {
+          continue;
+        }
+        if (!attr_name_.empty()) {
+          if (is_element(n)) {
+            if (auto prop = lxq::dom::getAttribute(n, attr_name_)) {
+              values.push_back(std::move(*prop));
+            }
+          }
+        } else {
+          values.push_back(lxq::dom::nodeContent(n));
+        }
+      }
+    } else {
+      while (true) {
+        emscripten::val item = res.call<emscripten::val>("iterateNext");
+        if (item.isNull() || item.isUndefined()) {
+          break;
+        }
+        lxq::NativeNodePtr n = lxq::bridge::intern_js_node(doc, item);
+        if (n == nullptr) {
+          continue;
+        }
+        if (!attr_name_.empty()) {
+          if (is_element(n)) {
+            if (auto prop = lxq::dom::getAttribute(n, attr_name_)) {
+              values.push_back(std::move(*prop));
+            }
+          }
+        } else {
+          values.push_back(lxq::dom::nodeContent(n));
+        }
+      }
+    }
+  }
+  if (values.size() == before_size) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
+  }
 #else
 #ifdef XSEL_USE_XPATH3
   lxml2::xpath::XPathExprPtr compiled;
@@ -201,6 +361,84 @@ void XPathStep::apply(Node node, std::vector<std::string> &values,
     throw;
   }
   eval_xpath3_into(node, compiled, attr_name_, values, ctx);
+#elif defined(XSEL_USE_BROWSER_DOM)
+  if (!node.valid()) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
+    return;
+  }
+  lxq::NativeDocPtr doc = lxq::dom::ownerDoc(node.getRaw());
+  emscripten::val js_doc = lxq::bridge::get_doc_val(doc);
+  emscripten::val js_node = lxq::bridge::get_node_val(node.getRaw());
+  if (js_doc.isNull() || js_doc.isUndefined() || js_node.isNull() ||
+      js_node.isUndefined()) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
+    return;
+  }
+
+  emscripten::val res = emscripten::val::null();
+  try {
+    res = js_doc.call<emscripten::val>(
+        "evaluate", expr_, js_node, emscripten::val::null(),
+        0 /* XPathResult.ANY_TYPE */, emscripten::val::null());
+  } catch (...) {
+    ctx.inc(&ExtractionMetrics::xpath_errors);
+    throw std::runtime_error("xpath: invalid expression '" + expr_ + "'");
+  }
+
+  const int rtype = res["resultType"].as<int>();
+  const size_t before_size = values.size();
+  // XPathResult: 1=NUMBER_TYPE, 2=STRING_TYPE, 3=BOOLEAN_TYPE,
+  // 4=UNORDERED_NODE_ITERATOR_TYPE, 5=ORDERED_NODE_ITERATOR_TYPE
+  if (rtype == 1) {
+    values.push_back(xsel::common::format_double_short(res["numberValue"].as<double>()));
+  } else if (rtype == 2) {
+    values.push_back(res["stringValue"].as<std::string>());
+  } else if (rtype == 3) {
+    values.emplace_back(res["booleanValue"].as<bool>() ? "true" : "false");
+  } else if (rtype == 4 || rtype == 5 || rtype == 6 || rtype == 7) {
+    if (rtype == 6 || rtype == 7) {
+      const unsigned len = res["snapshotLength"].as<unsigned>();
+      for (unsigned i = 0; i < len; ++i) {
+        emscripten::val item = res.call<emscripten::val>("snapshotItem", i);
+        lxq::NativeNodePtr n = lxq::bridge::intern_js_node(doc, item);
+        if (n == nullptr) {
+          continue;
+        }
+        if (!attr_name_.empty()) {
+          if (is_element(n)) {
+            if (auto prop = lxq::dom::getAttribute(n, attr_name_)) {
+              values.push_back(std::move(*prop));
+            }
+          }
+        } else {
+          values.push_back(lxq::dom::nodeContent(n));
+        }
+      }
+    } else {
+      while (true) {
+        emscripten::val item = res.call<emscripten::val>("iterateNext");
+        if (item.isNull() || item.isUndefined()) {
+          break;
+        }
+        lxq::NativeNodePtr n = lxq::bridge::intern_js_node(doc, item);
+        if (n == nullptr) {
+          continue;
+        }
+        if (!attr_name_.empty()) {
+          if (is_element(n)) {
+            if (auto prop = lxq::dom::getAttribute(n, attr_name_)) {
+              values.push_back(std::move(*prop));
+            }
+          }
+        } else {
+          values.push_back(lxq::dom::nodeContent(n));
+        }
+      }
+    }
+  }
+  if (values.size() == before_size) {
+    ctx.inc(&ExtractionMetrics::xpath_misses);
+  }
 #else
   ctx.inc(&ExtractionMetrics::xpath_errors);
   throw std::runtime_error(

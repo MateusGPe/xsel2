@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "xsel2 Live DOM Scraper",
+  "version": "0.1.0",
+  "description": "Run xsel2 DSL scrapers and call xsel2 steps directly from JS against the live page DOM.",
+  "permissions": [
+    "activeTab"
+  ],
+  "action": {
+    "default_popup": "src/popup.html",
+    "default_title": "xsel2 Live DOM Scraper"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["src/content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "src/xsel2_sdk.js",
+        "wasm/xsel2.js",
+        "wasm/xsel2.wasm"
+      ],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}

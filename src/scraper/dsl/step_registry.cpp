@@ -1,4 +1,5 @@
 #include "scraper/dsl/step_registry_internal.hpp"
+#include <algorithm>
 #include <mutex>
 #include <shared_mutex>
 #include <stdexcept>
@@ -155,6 +156,36 @@ void apply_dsl_method(ScraperBuilder &builder, std::string_view name,
   }
   it->second(builder, args, name);
   validate_args_consumed(args, name);
+}
+
+std::vector<std::string> list_dsl_methods() {
+  std::vector<std::string> out;
+  const auto &reg = get_method_registry();
+  out.reserve(reg.size());
+  for (const auto &[k, _] : reg) {
+    out.emplace_back(k);
+  }
+  {
+    std::shared_lock<std::shared_mutex> lock(get_external_registry_mutex());
+    for (const auto &[k, _] : get_external_registry()) {
+      out.push_back(k);
+    }
+  }
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
+std::vector<std::pair<std::string, std::string>> list_dsl_aliases() {
+  const auto &aliases = get_alias_map();
+  std::vector<std::pair<std::string, std::string>> out;
+  out.reserve(aliases.size());
+  for (const auto &[alias, canonical] : aliases) {
+    out.emplace_back(std::string(alias), std::string(canonical));
+  }
+  std::sort(out.begin(), out.end(),
+            [](const auto &a, const auto &b) { return a.first < b.first; });
+  return out;
 }
 
 } // namespace scraper::dsl

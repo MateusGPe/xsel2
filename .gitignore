@@ -59,9 +59,10 @@ venv/
 xmlsel-main/
 scrapers.dsl
 
-# Docs site generated / WASM artifacts
+# Docs site / extension generated WASM artifacts
 docs-site/node_modules/
 docs-site/dist/
 docs-site/.astro/
 docs-site/public/wasm/
+packages/browser-extension/wasm/
 log/

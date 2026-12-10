@@ -1,11 +1,11 @@
 #include "cli/cli_common.hpp"
 #include "scraper/dsl_parser.hpp"
 #include "scraper/scraper.hpp"
+#include "wasm/wasm_common.hpp"
 #ifdef XSEL_ENABLE_DEBUG_TRACE
 #include "xsel_debug/debug_steps.hpp"
 #include "xsel_debug/step_trace.hpp"
 #endif
-#include <chrono>
 #include <emscripten/bind.h>
 #include <jsoncons/json.hpp>
 #include <stdexcept>
@@ -15,21 +15,9 @@
 
 namespace {
 
-std::string dump_envelope(jsoncons::json &res, bool ok, double elapsed_ms) {
-  res.insert_or_assign("ok", ok);
-  res.insert_or_assign("elapsedMs", elapsed_ms);
-  std::string dumped;
-  res.dump(dumped);
-  return dumped;
-}
-
-std::string make_envelope(bool ok, const std::string &output,
-                          const std::string &error, double elapsed_ms) {
-  jsoncons::json res = jsoncons::json::object();
-  res.insert_or_assign("output", output);
-  res.insert_or_assign("error", error);
-  return dump_envelope(res, ok, elapsed_ms);
-}
+using xsel::wasm::dump_envelope;
+using xsel::wasm::elapsed_since;
+using xsel::wasm::make_envelope;
 
 std::string make_cli_envelope(bool ok, const std::string &stdout_str,
                               const std::string &stderr_str, int exit_code,
@@ -43,11 +31,6 @@ std::string make_cli_envelope(bool ok, const std::string &stdout_str,
     res.insert_or_assign("trace", *trace_json);
   }
   return dump_envelope(res, ok, elapsed_ms);
-}
-
-double elapsed_since(std::chrono::steady_clock::time_point start) {
-  const auto end = std::chrono::steady_clock::now();
-  return std::chrono::duration<double, std::milli>(end - start).count();
 }
 
 /// Tokenizes a shell-like command line string into argv tokens.
@@ -321,7 +304,6 @@ std::string run_cli(const std::string &command_line, const std::string &html,
           "--dsl (-d), --eval (-e), or --selector (-s) is required.");
     }
 
-    // Map inline HTML (if it looks like markup) or fall back to HTML editor.
     const std::string &effective_html =
         (has_html && html_arg != "-" &&
          html_arg.find('<') != std::string::npos)

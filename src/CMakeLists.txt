@@ -23,6 +23,17 @@ target_include_directories(xsel_query PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 xsel_configure_target(xsel_query SCOPE PUBLIC)
 target_link_libraries(xsel_query PUBLIC jsoncons)
 
+# ── Browser DOM adapter (WASM-only) ──────────────────────────────────────────
+if(XSEL_USE_BROWSER_DOM)
+  add_library(browser_dom STATIC
+    browser_dom/browser_dom_bridge.cpp
+    browser_dom/browser_document.cpp
+    browser_dom/browser_node.cpp)
+  target_include_directories(browser_dom PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/browser_dom)
+  xsel_configure_target(browser_dom SCOPE PUBLIC)
+  target_compile_definitions(browser_dom PUBLIC XSEL_USE_BROWSER_DOM)
+endif()
+
 # ── Scraper library ──────────────────────────────────────────────────────────
 add_library(scraper STATIC
   scraper/merge.cpp
@@ -81,12 +92,15 @@ if(XSEL_USE_QUICKJS)
   target_compile_definitions(scraper PUBLIC XSEL_USE_QUICKJS)
   target_link_libraries(scraper PRIVATE qjs)
 endif()
+if(XSEL_USE_BROWSER_DOM)
+  target_sources(scraper PRIVATE scraper/js/browser_js_session.cpp)
+endif()
 target_link_libraries(scraper PUBLIC
   xsel_common
   digger
   xsel_query
   jsoncons
-  mgp::lxml2-query
+  $<IF:$<BOOL:${XSEL_USE_BROWSER_DOM}>,browser_dom,mgp::lxml2-query>
   re2::re2
   absl::strings
   absl::flat_hash_map
@@ -161,7 +175,11 @@ endif()
 
 # ── WebAssembly target ───────────────────────────────────────────────────────
 if(XSEL_BUILD_WASM AND EMSCRIPTEN)
-  add_executable(xsel2_wasm wasm/wasm_entry.cpp)
+  if(XSEL_USE_BROWSER_DOM)
+    add_executable(xsel2_wasm wasm/wasm_browser_dom_entry.cpp)
+  else()
+    add_executable(xsel2_wasm wasm/wasm_playground_entry.cpp)
+  endif()
   xsel_configure_target(xsel2_wasm)
   if(XSEL_ENABLE_DEBUG_TRACE)
     target_link_libraries(xsel2_wasm PRIVATE xsel_debug)

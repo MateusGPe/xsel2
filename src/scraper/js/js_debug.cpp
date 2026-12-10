@@ -454,7 +454,7 @@ JsShimConfig json_to_shim_config(const jsoncons::json &j) {
   return cfg;
 }
 
-#ifndef XSEL_USE_QUICKJS
+#if !defined(XSEL_USE_QUICKJS) && !defined(XSEL_USE_BROWSER_DOM)
 std::shared_ptr<JsSession> make_js_session(lxq::NativeDocPtr,
                                            const JsConfig &) {
   throw std::runtime_error(

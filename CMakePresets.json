@@ -117,6 +117,18 @@
             "cacheVariables": {
                 "XSEL_ENABLE_DEBUG_TRACE": "ON"
             }
+        },
+        {
+            "name": "wasm-browser-dom",
+            "displayName": "WASM Browser DOM (Release)",
+            "description": "Emscripten WebAssembly build using host browser DOM and JS engine",
+            "binaryDir": "${sourceDir}/build-wasm-browser-dom",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "XSEL_BUILD_WASM": "ON",
+                "XSEL_USE_BROWSER_DOM": "ON",
+                "BUILD_TESTING": "OFF"
+            }
         }
     ]
 }
