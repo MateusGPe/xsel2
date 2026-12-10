@@ -198,7 +198,7 @@ All dictionary and JSON transformation steps (`flatten`, `pick_keys`, `omit_keys
 | **`jsoncons`** | `jmespath`, `jsonpath`, `json_schema`, `json_parse`, `json_dump`, `csv_*` | `MAX_JSON_DEPTH = 512` in `xsel::common`; `json_parse` defaults `max_nesting_depth = 1024`. |
 | **`absl::Time`** | `parse_date` | Auto-detects 15 common ISO/RFC/web date formats or uses explicit `strftime` `fmt`. Timezone names use IANA tzdb (e.g. `"America/Sao_Paulo"`, `"UTC"`). |
 | **`utf8proc`** | `unicode_normalize`, `strip_accents` | Full Unicode `NFC`/`NFD`/`NFKC`/`NFKD` and combining mark (`Mn`) stripping. |
-| **Fuzzy (`xsel::common`)** | `fuzzy_filter`, `similarity` | UTF-8 codepoint-aware `jaro_winkler` (`jw`) and `levenshtein` (`lev`, `edit`). **Caveat**: `case_sensitive=false` folds ASCII `A-Z` to `a-z` only (not full Unicode case folding). |
+| **Fuzzy (`xsel::common`)** | `fuzzy_filter`, `similarity` | UTF-8 codepoint-aware `jaro_winkler` (`jw`) and `levenshtein` (`lev`, `edit`) with full Unicode case folding and NFC composition via `utf8proc` when `case_sensitive=false`. |
 
 ---
 
@@ -232,7 +232,7 @@ All dictionary and JSON transformation steps (`flatten`, `pick_keys`, `omit_keys
 
 - **Offline DOM & optional QuickJS**: The DSL executes against an in-memory `libxml2` or `lexbor` DOM (`-DLXML2_QUERY_BACKEND=LIBXML2|LEXBOR`, or `lexbor` HTML5 parsing into a `libxml2` tree via `-DLXML2_QUERY_HTML5=ON`), heuristic `digger` token stream (`MAX_PARSE_DEPTH = 512`), and optional sandboxed QuickJS (`-DXSEL_USE_QUICKJS=ON`, default) for `exec_scripts`/`eval_js` with offline `fetch` mocks (`js_mock_fetch`)—no live network I/O or full browser rendering occurs.
 - **Empty-by-default stack semantics**: Unmatched `select` / `xpath` selectors or empty `values` do not throw under the default `ErrorPolicy::LogAndContinue`; steps downstream simply receive an empty `values` vector.
-- **Engine bounds**: `re2` disallows lookaround/backreferences, `jsoncons` enforces `MAX_JSON_DEPTH = 512`, and `fuzzy_filter` / `similarity` `case_sensitive=false` folds ASCII `A-Z` only.
+- **Engine bounds**: `re2` disallows lookaround/backreferences, `jsoncons` enforces `MAX_JSON_DEPTH = 512`, and `fuzzy_filter` / `similarity` `case_sensitive=false` uses `utf8proc` full Unicode case folding with NFC composition.
 
 ---
 

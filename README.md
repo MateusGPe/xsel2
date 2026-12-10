@@ -16,7 +16,7 @@
 
 **Extract clean, typed JSON from messy HTML and embedded `<script>` JS states at C++20 speed—without a headless browser.**
 
-`xsel2` combines `Lexbor` / `libxml2` DOM selection (CSS & XPath 1.0/3.1), heuristic JavaScript/JSON object digging, optional sandboxed QuickJS execution, and declarative transformation pipelines into Python bindings (`scraperpy`), a multi-threaded CLI (`xsel2`), and a compiled `.dsl` language.
+`xsel2` combines `Lexbor` / `libxml2` / Browser DOM selection (CSS & XPath 1.0/3.1), heuristic JavaScript/JSON object digging, optional sandboxed QuickJS execution (with needed-mock detection & shim state recovery), WARC/WACZ archive streaming & packing, and declarative transformation pipelines into Python bindings (`scraperpy`), a multi-threaded CLI (`xsel2` & `xsel2-dbg`), a compiled `.dsl` language, and an MV3 Browser Extension.
 
 [![Live WASM Playground](https://img.shields.io/badge/Try_It_Live-WASM_Playground-blue?style=for-the-badge)](https://mateusgpe.github.io/xsel2/playground/)
 [![Full Documentation](https://img.shields.io/badge/Read_the_Docs-xsel2_Manual-green?style=for-the-badge)](https://mateusgpe.github.io/xsel2/)
@@ -54,8 +54,9 @@ print(s.from_string(html))
 # Pipe HTML from curl and extract with a CSS selector
 curl -sL https://example.com | xsel2 -s "h1" -c
 
-# Multi-threaded batch scraping to NDJSON (-j 0 auto-detects CPU threads)
+# Multi-threaded batch scraping or WARC/WACZ archive streaming to NDJSON (-j 0 auto-detects CPU threads)
 xsel2 -d examples/product.dsl -n summary --batch examples/*.html -j 0
+xsel2 -d examples/product.dsl -n summary --warc crawl.warc.zst -j 0
 ```
 
 ---
@@ -145,14 +146,15 @@ See [`xsel2` DSL Mental Model](https://github.com/MateusGPe/xsel2/blob/main/docs
 
 ## Features
 
-- **HTML/XML Scraping & `xsel2` DSL**: CSS selectors & XPath 1.0 / 3.1 extraction (`lxml2-query`, `libxml2` or `lexbor` backend via `LXML2_QUERY_BACKEND`), single-pass multi-field extraction (`find`, `find_all`, `extract_fields`), HTML tables/dl/forms/links/media, Readability article extraction, and a compiled `.dsl` pipeline language with `let`, `pipe`/`use`, `include`, `tee`, `each`, `when_*`, `skip_if_*`, `abort_if_exists`, `save`/`restore`, and `finalize`.
-- **JS/JSON Digger, Hydration & Sandboxed QuickJS**: Heuristically extracts and parses embedded `<script>` JS/JSON objects (`js_block`, `js_blocks`, `parse_js`), comments, string concatenations, and typed scalars without a JS runtime, plus SvelteKit `parse_devalue`, Next.js `parse_rsc`, and HLS `parse_m3u8`. When built with `XSEL_USE_QUICKJS=ON` (default), also supports sandboxed QuickJS DOM-aware execution (`exec_scripts`, `eval_js`), mocking (`js_mock`, `js_mock_fn`, `js_mock_fetch`), spies (`js_spy`), and trace debugging (`js_debug`).
+- **HTML/XML Scraping & `xsel2` DSL**: CSS selectors & XPath 1.0 / 3.1 extraction (`lxml2-query`, `libxml2`, `lexbor`, or Browser DOM via `XSEL_USE_BROWSER_DOM`), single-pass multi-field extraction (`find`, `find_all`, `extract_fields`), HTML tables/dl/forms/links/media, Readability article extraction, and a compiled `.dsl` pipeline language with `let`, `pipe`/`use`, `include`, `tee`, `each`, `when_*`, `skip_if_*`, `abort_if_exists`, `save`/`restore`, and `finalize` (plus Python `with` block contexts).
+- **JS/JSON Digger, Hydration & Sandboxed QuickJS**: Heuristically extracts and parses embedded `<script>` JS/JSON objects (`js_block`, `js_blocks`, `parse_js`), comments, string concatenations, and typed scalars without a JS runtime, plus SvelteKit `parse_devalue`, Next.js `parse_rsc`, and HLS `parse_m3u8`. When built with `XSEL_USE_QUICKJS=ON` (default), also supports sandboxed QuickJS DOM-aware execution (`exec_scripts`, `eval_js`), mocking (`js_mock`, `js_mock_fn`, `js_mock_fetch`), spies (`js_spy`), needed-mock auto-detection (`--js-detect-mocks`, `js_needed_mocks()`), shim state recovery (`js_shim_state`, `--js-shim-state`), and trace debugging (`js_debug`).
+- **WARC & WACZ Web Archive Streaming & Packing**: Stream `.warc`, multi-member `.warc.gz`, multi-frame `.warc.zst` (including embedded skippable dictionary frames), and `.wacz` bundles (`datapackage.json`) via `--warc` / `scrape_warc()` / `WarcReader`, or pack new archives via `--pack-warc` / `WarcWriter`.
 - **Open Metadata Standards**: Extracts and normalizes `extract_meta` (OpenGraph, Twitter Cards, JSON-LD, Dublin Core, Citation, Robots), `microdata`, `rdfa`, `microformats`, `coins`, and `format_metadata` profiles.
 - **Multi-Pattern & Fuzzy Algorithms**: Compressed-DFA Aho-Corasick matcher (`AhoCorasick`, `filter`, `replace`, `extract_many`) and UTF-8 Jaro-Winkler / Levenshtein fuzzy matching (`fuzzy_filter`, `similarity`).
 - **JSON, CSV & Schema Queries**: JMESPath, JSONPath, JSON Schema validation, and CSV parsing/serialization powered by `jsoncons`.
 - **Text, URL, Date, Phone, Crypto & Unicode**: RE2 regex filtering/replacement/extraction, RFC 3986 URL normalization & `parse_srcset`/`css_url`, `absl::Time` date & duration parsing, `format_phone`/`extract_phones` (built-in RE2 or optional `libphonenumber`), `utf8proc` Unicode normalization, `decode_cf_email`/`rot13`/`visible_text`, `FNV-1a 64`/`SHA-256`/Base64, and `decrypt_aes128`.
 - **Telemetry, Error Policies & Safety Limits**: `ErrorPolicy` (`LogAndContinue`, `ThrowOnError`, `CollectErrors`), 25-counter `ExtractionMetrics` (`--metrics`, `--metrics-file`), `--strict-js`, `--max-scan-bytes`, `--max-digger-tokens`, QuickJS sandbox bounds (`--js-timeout-ms`, `--js-memory-mb`, `--js-debug`), and optional `xsel_debug` step-execution tracing (`xsel2-dbg`, `DebugSession`, `-e/--eval`).
-- **4 Targets**: Multi-threaded CLI (`xsel2 --batch -j 0`, `xsel2 -e '...'`, plus `xsel2-dbg` when built with `XSEL_ENABLE_DEBUG_TRACE=ON`), Python bindings (`scraperpy` with `.pyi` stubs), C++20 static libraries (`xsel_common`, `digger`, `xsel_query`, `scraper`), and WebAssembly (`xsel2` Playground with Step Trace UI).
+- **5 Targets**: Multi-threaded CLI (`xsel2 --batch -j 0`, `xsel2 --warc`, `xsel2 -e '...'`, plus `xsel2-dbg` when built with `XSEL_ENABLE_DEBUG_TRACE=ON`), Python bindings (`scraperpy` with `.pyi` stubs), C++20 static libraries (`xsel_common`, `digger`, `xsel_query`, `scraper`, `warc`), WebAssembly (`xsel2` Playground with Step Trace UI), and an **MV3 Browser Extension** (`packages/browser-extension/` with `xsel2_sdk.js` & CSP-safe `@cb:` callbacks).
 
 See the [Complete Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) for the full categorized matrix of all 150 steps, 18 aliases, CLI flags, Python symbols, C++ APIs, and CMake options.
 

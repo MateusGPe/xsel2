@@ -38,18 +38,25 @@
       </thead>
       <tbody>
         <tr>
-          <td>CSS Selectors + XPath 1.0</td>
+          <td>CSS Selectors + XPath 1.0 &amp; 3.1</td>
           <td class="xsel-matrix__col-xsel">Both built-in</td>
           <td>CSS (soupsieve), no XPath</td>
           <td>CSS only</td>
           <td>CSS + XPath</td>
         </tr>
         <tr>
-          <td>Embedded <code>&lt;script&gt;</code> JS/JSON without V8</td>
-          <td class="xsel-matrix__col-xsel">Yes (<code>js_block</code> + <code>parse_js</code>)</td>
+          <td>Embedded <code>&lt;script&gt;</code> JS/JSON (Heuristic + QuickJS)</td>
+          <td class="xsel-matrix__col-xsel"><code>js_block</code> + <code>parse_js</code> (0 ms V8) + optional QuickJS</td>
           <td>Manual regex + brittle hacks</td>
           <td>No</td>
           <td>Full browser V8 runtime</td>
+        </tr>
+        <tr>
+          <td>Web Archive Streaming (WARC / <code>.warc.zst</code> / <code>.wacz</code>)</td>
+          <td class="xsel-matrix__col-xsel">Built-in streaming &amp; packing (<code>--warc</code> / <code>--pack-warc</code>)</td>
+          <td>External <code>warcio</code> + manual loops</td>
+          <td>No</td>
+          <td>No</td>
         </tr>
         <tr>
           <td>Multi-threaded batch NDJSON streaming</td>
@@ -59,15 +66,22 @@
           <td>Heavy browser contexts</td>
         </tr>
         <tr>
-          <td>RE2, Aho-Corasick, JMESPath &amp; Schema</td>
+          <td>RE2, Aho-Corasick, Unicode Fuzzy, JMESPath &amp; Schema</td>
           <td class="xsel-matrix__col-xsel">Built into pipeline</td>
           <td>Separate libraries</td>
           <td>No</td>
           <td>External JS libraries</td>
         </tr>
         <tr>
+          <td>Interactive Step Debugger &amp; Live Browser DOM</td>
+          <td class="xsel-matrix__col-xsel"><code>xsel2-dbg</code> + WASM Trace UI + MV3 Extension</td>
+          <td>Standard Python debugger</td>
+          <td>No</td>
+          <td>DevTools only</td>
+        </tr>
+        <tr>
           <td>CLI + Python + C++20 + WASM</td>
-          <td class="xsel-matrix__col-xsel">All 4 from one core</td>
+          <td class="xsel-matrix__col-xsel">All 4 + Browser Extension from one core</td>
           <td>Python only</td>
           <td>CLI only</td>
           <td>Node / Python / etc.</td>

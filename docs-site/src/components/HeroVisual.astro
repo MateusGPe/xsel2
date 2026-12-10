@@ -5,26 +5,31 @@
   <div class="xsel-hero-badges">
     <span class="xsel-pill-badge xsel-pill-badge--accent">v0.8.1</span>
     <span class="xsel-pill-badge">C++20 Native</span>
-    <span class="xsel-pill-badge xsel-pill-badge--green">Zero JS Runtime</span>
-    <span class="xsel-pill-badge">CLI · Python · C++20 · WASM</span>
+    <span class="xsel-pill-badge xsel-pill-badge--green">Lexbor · libxml2 · Browser DOM</span>
+    <span class="xsel-pill-badge">Heuristic Digger + QuickJS</span>
+    <span class="xsel-pill-badge">WARC / WACZ</span>
+    <span class="xsel-pill-badge">CLI · Python · C++20 · WASM · MV3</span>
   </div>
 
   <div class="xsel-install-box" data-xsel-install>
     <div class="xsel-install-box__tabs" role="tablist" aria-label="Install or run commands">
-      <button type="button" class="xsel-install-tab" role="tab" aria-selected="true" data-cmd="cmake --preset release && cmake --build build-release -j && ./build-release/xsel2 -d examples/product.dsl --html examples/sample.html">
-        CLI (CMake)
-      </button>
-      <button type="button" class="xsel-install-tab" role="tab" aria-selected="false" data-cmd="pip install xsel2   # or: uv pip install xsel2">
+      <button type="button" class="xsel-install-tab" role="tab" aria-selected="true" data-cmd="pip install xsel2   # Lexbor + QuickJS (or: pip install xsel2-xml)">
         Python (scraperpy)
       </button>
-      <button type="button" class="xsel-install-tab" role="tab" aria-selected="false" data-cmd="cat examples/sample.html | xsel2 -d examples/product.dsl -n summary -c">
-        Stdin Pipe
+      <button type="button" class="xsel-install-tab" role="tab" aria-selected="false" data-cmd="cmake --preset release && cmake --build build-release -j && ./build-release/xsel2 -d examples/product.dsl --html examples/sample.html">
+        CLI (CMake)
+      </button>
+      <button type="button" class="xsel-install-tab" role="tab" aria-selected="false" data-cmd="curl -sL https://example.com | xsel2 -e 'p = Scraper() | $(&quot;h1&quot;) { text | trim -> &quot;title&quot; }' -c">
+        Inline DSL (-e)
+      </button>
+      <button type="button" class="xsel-install-tab" role="tab" aria-selected="false" data-cmd="xsel2 -d examples/product.dsl -n summary --warc crawl.warc.zst -j 0">
+        WARC / WACZ
       </button>
     </div>
     <div class="xsel-install-box__cmd-row">
       <div class="xsel-install-box__cmd">
         <span class="xsel-install-box__prompt">$</span>
-        <span data-role="install-cmd">cmake --preset release && cmake --build build-release -j && ./build-release/xsel2 -d examples/product.dsl --html examples/sample.html</span>
+        <span data-role="install-cmd">pip install xsel2   # Lexbor + QuickJS (or: pip install xsel2-xml)</span>
       </div>
       <button type="button" class="xsel-copy-btn" data-role="install-copy">Copy</button>
     </div>

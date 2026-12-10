@@ -32,13 +32,13 @@ import BenchmarkComparison from '../../components/BenchmarkComparison.astro';
 
 ## Try `xsel2` Live in WebAssembly
 
-Click any preset pill below or edit the CLI command, HTML input, and `xsel2` (`.dsl`) pipeline—it runs the real C++20 `xsel2` engine (`libxml2` + `RE2` + `jsoncons`) directly in your browser.
+Click any preset pill below or edit the CLI command (including `-e` inline DSL), HTML input, and `xsel2` (`.dsl`) pipeline—it runs the real C++20 `xsel2` engine (`libxml2`/`Lexbor` + `RE2` + `jsoncons` + `QuickJS` + `xsel_debug` Step Trace UI) directly in your browser.
 
 <div class="xsel-hero-playground">
   <XselPlayground />
 </div>
 
-## Same Pipeline Across CLI, Python & C++20
+## Same Pipeline Across CLI, Python, C++20 &amp; Browser DOM
 
 <Tabs>
   <TabItem label="CLI (xsel2)">
@@ -51,8 +51,12 @@ xsel2 -s "h1.product-title" --html examples/sample.html
 # Run a .dsl scraper
 xsel2 -d examples/product.dsl -n summary --html examples/sample.html
 
-# Multi-threaded batch scraping (NDJSON)
-xsel2 -d examples/product.dsl -n summary --batch examples/*.html -j 0`}
+# Inline DSL evaluation (-e)
+xsel2 -e 'p = Scraper() | $("h1") { text | trim -> "title" }' --html examples/sample.html
+
+# Multi-threaded batch or WARC/WACZ archive scraping (NDJSON)
+xsel2 -d examples/product.dsl -n summary --batch examples/*.html -j 0
+xsel2 -d examples/product.dsl -n summary --warc crawl.warc.zst -j 0`}
       rightCode={`{
   "title": "Mechanical Keyboard Pro",
   "sku": "MK-PRO-75",
@@ -105,6 +109,26 @@ int main() {
 }`}
     />
   </TabItem>
+  <TabItem label="Browser Extension (MV3 SDK)">
+    <IoPreview
+      leftTitle="Live Browser DOM (xsel2_sdk.js)"
+      rightTitle="Extracted JSON"
+      leftLang="javascript"
+      leftCode={`import { initXsel2, registerCallback } from './xsel2_sdk.js';
+
+const xsel = await initXsel2();
+
+// CSP-safe callback + live DOM scraping (no HTML copy)
+registerCallback('upper', (node, doc, vals) => vals.map((v) => v.toUpperCase()));
+const result = xsel.runDsl(
+  'S = Scraper().find("h1").eval_js("@cb:upper").set("title")',
+  document
+);`}
+      rightCode={`{
+  "title": "MECHANICAL KEYBOARD PRO"
+}`}
+    />
+  </TabItem>
 </Tabs>
 
 ## Why `xsel2` Instead of BeautifulSoup or Playwright?
@@ -129,29 +153,50 @@ int main() {
     <h3>Aho-Corasick Multi-Pattern Filter</h3>
     <p>Match thousands of keywords in linear time with compressed-DFA <code>extract_many</code> and boolean <code>filter</code> rules.</p>
   </div>
+  <div class="xsel-recipe">
+    <span class="xsel-recipe__tag">Web Archives</span>
+    <h3>Stream WARC, Zstd &amp; WACZ Bundles</h3>
+    <p>Process Common Crawl <code>.warc</code>, <code>.warc.gz</code>, <code>.warc.zst</code> (with dictionary frames), and <code>.wacz</code> archives—or pack new ones with <code>--pack-warc</code>.</p>
+  </div>
+  <div class="xsel-recipe">
+    <span class="xsel-recipe__tag">Sandboxed JS</span>
+    <h3>QuickJS + Needed-Mock Detection</h3>
+    <p>Run inline scripts with browser shims, auto-detect missing globals/<code>fetch()</code> URLs via <code>--js-detect-mocks</code>, and recover <code>js_shim_state</code>.</p>
+  </div>
+  <div class="xsel-recipe">
+    <span class="xsel-recipe__tag">Step Debugger</span>
+    <h3>Interactive <code>xsel2-dbg</code> &amp; Trace UI</h3>
+    <p>Step through pipelines with <code>breakpoint</code>, <code>snapshot</code>/<code>diff</code>, and <code>assert_*</code> in <code>xsel2-dbg</code>, Python <code>DebugSession</code>, or the WASM Trace UI.</p>
+  </div>
 </div>
 
 ## Core Capabilities
 
 <CardGrid>
   <Card title="HTML/XML Scraping & DSL" icon="document">
-    CSS selectors &amp; XPath 1.0 / 3.1 extraction (`lxml2-query`, `libxml2`), HTML table &amp; metadata extraction, and a compiled `.dsl` pipeline language.
+    Dual <code>Lexbor</code> (HTML5) &amp; <code>libxml2</code> DOM backends, CSS &amp; XPath 1.0 / 3.1 extraction, HTML tables &amp; metadata, and a compiled <code>.dsl</code> pipeline language.
   </Card>
-  <Card title="JS / JSON Block Digger" icon="puzzle">
-    Heuristically extracts and parses embedded JavaScript/JSON objects, comments, string concatenations, and typed scalars without a JS runtime.
+  <Card title="JS Digger & Sandboxed QuickJS" icon="puzzle">
+    Heuristic <code>js_block</code>/<code>parse_js</code> without a JS runtime, plus optional QuickJS (<code>exec_scripts</code>, <code>js_mock_fetch</code>, <code>--js-detect-mocks</code>, <code>js_shim_state</code>).
   </Card>
-  <Card title="Multi-Pattern & Fuzzy Search" icon="magnifier">
-    Compressed-DFA Aho-Corasick matcher (`AhoCorasick`, `filter`, `replace`, `extract_many`) and UTF-8 Jaro-Winkler / Levenshtein fuzzy matching.
+  <Card title="Multi-Pattern & Unicode Fuzzy" icon="magnifier">
+    Compressed-DFA Aho-Corasick matcher (<code>AhoCorasick</code>, <code>filter</code>, <code>extract_many</code>) and full Unicode case-folding + NFC Jaro-Winkler / Levenshtein fuzzy matching.
   </Card>
   <Card title="JSON, CSV & Schema Queries" icon="setting">
-    Built-in JMESPath, JSONPath, JSON Schema validation, and CSV parsing/serialization powered by `jsoncons`.
+    Built-in JMESPath, JSONPath, JSON Pointer/Patch, JSON Schema validation, and CSV parsing/serialization powered by <code>jsoncons</code>.
+  </Card>
+  <Card title="WARC & WACZ Archive Engine" icon="rocket">
+    Magic-byte auto-detected streaming for <code>.warc</code>, <code>.warc.gz</code>, <code>.warc.zst</code>, and <code>.wacz</code> bundles, plus <code>WarcWriter</code> / <code>--pack-warc</code> packing.
+  </Card>
+  <Card title="Live Browser DOM & Step Debugger" icon="laptop">
+    Run <code>xsel2</code> directly on live pages via the MV3 Browser Extension (<code>xsel2_sdk.js</code>) and debug pipelines with <code>xsel2-dbg</code> &amp; <code>DebugSession</code>.
   </Card>
 </CardGrid>
 
 ## Limitations
 
-- **Offline, no live network I/O**: `xsel2` parses HTML/XML with `libxml2` or `lexbor` (`-DLXML2_QUERY_BACKEND=LIBXML2|LEXBOR`, or `lexbor` HTML5 parsing into a `libxml2` tree via `-DLXML2_QUERY_HTML5=ON`) and extracts `<script>` objects heuristically (`digger`). Optional sandboxed JavaScript execution (`exec_scripts`, `eval_js`) is available when built with `-DXSEL_USE_QUICKJS=ON` (default), with `fetch` offline-mocked via `js_mock_fetch`. Live HTTP requests must still be performed beforehand with `curl`, `httpx`, or a browser.
-- **Engine constraints**: Regex steps use `re2` (no lookaround or backreferences), JS/JSON nesting is capped (`MAX_PARSE_DEPTH = 512`), and fuzzy `case_sensitive=false` folds ASCII `A-Z` only. See [Features](/xsel2/features/#limitations) for the full matrix.
+- **Offline, no live network I/O**: `xsel2` parses HTML/XML with `libxml2`, `lexbor`, or the host browser DOM (`XSEL_USE_BROWSER_DOM`), streams local `.warc`/`.warc.gz`/`.warc.zst`/`.wacz` archives (`XSEL_USE_WARC`), and extracts `<script>` objects heuristically (`digger`). Optional sandboxed JavaScript execution (`exec_scripts`, `eval_js`) is available when built with `-DXSEL_USE_QUICKJS=ON` (default), with `fetch` offline-mocked via `js_mock_fetch`. Live HTTP requests must still be performed beforehand with `curl`, `httpx`, or a browser.
+- **Engine constraints**: Regex steps use `re2` (no lookaround or backreferences), JS/JSON nesting is capped (`MAX_PARSE_DEPTH = 512`), and fuzzy `case_sensitive=false` performs full Unicode case folding with NFC composition via `utf8proc`. See [Features](/xsel2/features/#limitations) for the full matrix.
 
 ## Degradation Detection
 

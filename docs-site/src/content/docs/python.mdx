@@ -313,7 +313,7 @@ raw = scraperpy.parse_js("{s: 'a' + 'b'}", simplify=False)  # {"s": "a"}
 
 - **Offline (no HTTP client)**: `scraperpy` operates on in-memory HTML/XML strings or local files. Heuristic `parse_js` runs without a JS engine, while `exec_scripts` / `eval_js` execute inside a sandboxed QuickJS session (`XSEL_USE_QUICKJS=ON`) with offline `fetch` mocks. Fetch live pages in Python first (e.g., `httpx` or `requests`) before passing HTML to `ScraperPy` or `Document`.
 - **DSL-only `let` bindings**: `ScraperPy` supports `tee`, `each`, `when_exists`, `unless_exists`, `when_match`, `finalize`, and `use` directly in Python; `.dsl`-file `let` variables and `pipe` syntax are `.dsl` parser features—use Python variables/functions or `load_scrapers()` / `parse_dsl_string()`.
-- **Parser & regex bounds**: `parse_js` and `json_parse` enforce nesting limits (`MAX_PARSE_DEPTH = 512`; `json_parse` defaults `max_nesting_depth = 1024`), `regex_*` steps use `re2` (no lookahead/lookbehind/backreferences), and `fuzzy_filter` / `similarity` `case_sensitive=False` folds ASCII `A-Z` only.
+- **Parser & regex bounds**: `parse_js` and `json_parse` enforce nesting limits (`MAX_PARSE_DEPTH = 512`; `json_parse` defaults `max_nesting_depth = 1024`), `regex_*` steps use `re2` (no lookahead/lookbehind/backreferences), and `fuzzy_filter` / `similarity` `case_sensitive=False` uses `utf8proc` full Unicode case folding with NFC composition.
 - **Single-parse reuse**: Calling `s.from_string(html)` repeatedly on the same HTML re-parses the DOM each time; use `Document.from_string(html)` + `s.from_document(doc)` or `scrape_many(scrapers, html)` when running multiple scrapers.
 
 ---
@@ -372,3 +372,58 @@ if scraperpy.HAS_DEBUG_TRACE:
 - `set_breakpoint_handler(handler)`: Register `handler(view) -> "continue" | "next" | "step_next" | "into" | "step_into" | "abort" | None`, where `view` contains `name`, `loc`, `node`, `values`, `dict`, and `call_stack`.
 - `run_dsl(dsl, html, scraper_name="")`: Parse, instrument, and run a DSL string against `html` (releases the GIL during execution).
 - `report()` / `pretty_text()`: Return the structured trace dict or formatted tree string.
+
+---
+
+## Fluent Block Contexts (`with`)
+
+`ScraperPy` supports Python `with` context managers (and callback arguments) for `tee`, `each`, `when_exists`, `unless_exists`, `when_match`, `finalize`, and `use`:
+
+```python
+import scraperpy
+
+s = scraperpy.ScraperPy().select("article.product")
+with s.tee() as t:
+    t.find("h1").trim().set("title")
+with s.when_exists(".sale-badge") as w:
+    w.find(".sale-badge").text().set("badge")
+with s.each("ul.tags li", "tags") as item:
+    item.text().trim().set("label")
+```
+
+---
+
+## QuickJS Mock Detection & Shim State Recovery
+
+When built with `HAS_QUICKJS = True`, `ScraperPy` can detect missing browser APIs/globals and recover post-execution shim state:
+
+- `s.js_needed_mocks()`: Returns a list of `{"kind", "path", "suggestion", ...}` dicts for unmocked `fetch()` URLs, missing properties/methods, and storage/cookie/`matchMedia` misses.
+- `s.js_shim_state(key="")`: Pipeline step (or direct helper) recovering `localStorage`, `sessionStorage`, `cookies`, `location`, `history`, `fetch` requests, `sendBeacon` payloads, `performance`, and new `window` globals.
+- `s.js_debug_report()`: Returns the full QuickJS session report (`calls`, `dom_mutations`, `needed_mocks`, `console`).
+
+---
+
+## WARC & WACZ Streaming and Packing (`scrape_warc`, `WarcReader`, `WarcWriter`)
+
+When built with `-DXSEL_USE_WARC=ON` (default), `scraperpy` streams `.warc`, `.warc.gz`, `.warc.zst` (including embedded Zstd dictionary frames), and `.wacz` bundles, and packs new archives:
+
+```python
+import scraperpy
+
+# 1. Stream & scrape records from a WARC/WACZ archive (releases GIL)
+for item in scraperpy.scrape_warc("crawl.wacz", s, warc_types="response", status_codes="2xx"):
+    print(item["url"], item["result"])
+
+# 2. Read WACZ datapackage.json metadata directly
+with scraperpy.WarcReader("crawl.wacz") as reader:
+    print(reader.wacz_metadata)
+
+# 3. Pack local responses into a multi-member .warc.gz archive
+with scraperpy.WarcWriter("out.warc.gz", gzip=True) as writer:
+    writer.write_response(
+        url="https://example.com/",
+        status=200,
+        headers={"Content-Type": "text/html"},
+        body=b"<html><body><h1>Hello</h1></body></html>",
+    )
+```

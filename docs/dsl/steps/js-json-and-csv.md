@@ -231,7 +231,8 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 | `js_mock_fn` | `(path, code)` | JS session | Installs a JS function defined by `code` at dotted `path` |
 | `js_mock_fetch` | `(pattern, status=200, body="")` | JS session | Registers an offline `fetch()` mock matching URL `pattern` |
 | `js_spy` | `(path)` | JS session | Installs a call spy on dotted JS `path` |
-| `js_debug` | `(key="")` | `dict[key]` or `values` | Emits the session's JSON debug report (calls, DOM mutations, missing accesses, console) |
+| `js_debug` | `(key="")` | `dict[key]` or `values` | Emits the session's JSON debug report (calls, DOM mutations, missing accesses, needed mocks, console) |
+| `js_shim_state` | `(key="")` | `dict[key]` or `values` | Recovers browser shim state (`localStorage`, `sessionStorage`, `cookies`, `location`, `history`, `fetch` requests, `sendBeacon`, `performance`, and new `window` globals) as JSON |
 
 ### `exec_scripts(selector="script", ignore_errors=false)` & `eval_js(code, key="")` `QuickJS`
 - **Behavior**: `exec_scripts` runs matching inline `<script>` tags (or `values` when `selector == ""`) against the document's live DOM tree, updating `js_scripts_executed` and `js_dom_mutations` metrics. `eval_js` evaluates `code` with `node`, `document`, `values`, and `dict` bound; non-`undefined` return values are written to `dict[key]` (or replace `values` when `key == ""`).
@@ -242,5 +243,10 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
         js_mock_fetch("/api/price", 200, "{\"price\": 49.99}")
         | exec_scripts("script")
         | eval_js("document.querySelector('.price')?.textContent", key="price")
+        | js_shim_state("shim_state")
       }
   ```
+
+### `js_shim_state(key="")` & Needed-Mock Detection `QuickJS`
+- **`js_shim_state(key="")`**: Captures the post-execution browser shim state (`localStorage`, `sessionStorage`, `cookies`, `location`, `history`, `fetch` requests, `sendBeacon` payloads, `performance` entries, and new `window` globals) as JSON into `dict[key]` (or `values` when `key == ""`).
+- **Needed-mock detection**: `js_debug()` (and CLI `--js-detect-mocks`) automatically records missing property/method accesses, unmocked `fetch()` URLs, storage/cookie/`matchMedia` misses, and uncaught `ReferenceError`/`TypeError` exceptions into `needed_mocks` with ready-to-paste `js_mock` / `js_mock_fn` / `js_mock_fetch` suggestions.

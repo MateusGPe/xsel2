@@ -31,6 +31,11 @@ When `--html` is omitted (and `--batch` is not used), `xsel2` reads HTML from `s
 ```text
 xsel2 (-d <file> [-n <scraper>] | -e <dsl> [-n <scraper>] | -s <css>) [--html <file|str|->] [-c]
 xsel2 (-d <file> [-n <scraper>] | -e <dsl> [-n <scraper>] | -s <css>) --batch <file1> [<file2> ...] [--ndjson | --json-array | --json-object | --out-dir <dir>] [-j <N>] [-c]
+xsel2 (-d <file> [-n <scraper>] | -e <dsl> [-n <scraper>] | -s <css>) --warc <file1|-> [<file2> ...]
+      [--warc-type <types>] [--warc-status <codes>] [--warc-content-type <mimes>]
+      [--warc-url <prefix>] [--warc-host <host>] [--warc-max-records <N>] [--strict-warc] [-j <N>] [-c]
+xsel2 --pack-warc <out.warc|out.warc.gz|-> (--pack-inputs <paths...> | --pack-ndjson <file|->)
+      [--pack-base-url <url>] [--pack-gzip]
 ```
 
 Run `xsel2 --help` (or `-h`) to print usage.
@@ -73,7 +78,24 @@ GitHub release archives ship three `xsel2` CLI variants (renamed in `0.8.0` from
 | `--js-trace-file <path>` | No | Write JSON JS debug trace report to `<path>` |
 | `--js-strict-missing` | No | Throw on missing JS property/method access |
 | `--js-auto-stub-missing` | No | Auto-stub missing JS property/method access |
+| `--js-detect-mocks` | No | Auto-stub missing JS accesses and print suggested `js_mock` / `js_mock_fn` / `js_mock_fetch` snippets to `stderr` |
+| `--js-shim-state` | No | Print recovered JS shim state (`localStorage`, `sessionStorage`, `cookies`, `fetch`, `location`, etc.) JSON to `stderr` |
+| `--js-state-file <path>` | No | Write recovered JS shim state JSON to `<path>` |
 | `--js-mock <path=json>` | No | Mock a JS dotted path with a JSON value before script execution (repeatable) |
+| `--warc <files...>` | No | Stream & scrape `.warc`, `.warc.gz`, `.warc.zst` (including Zstd dictionary frames), or `.wacz` archives (or `-` for `stdin`) |
+| `--warc-type <csv>` | No | Filter `WARC-Type` (default: `response,resource`; `'all'` for any) |
+| `--warc-status <csv>` | No | Filter HTTP status codes (default: `2xx`; e.g. `200,301` or `'all'`) |
+| `--warc-content-type <csv>` | No | Filter `Content-Type` MIME (default: HTML/XML; `'all'` for any) |
+| `--warc-url <prefix>` | No | Filter `WARC-Target-URI` by prefix |
+| `--warc-host <host>` | No | Filter `WARC-Target-URI` by host |
+| `--warc-max-records <N>` | No | Stop after `N` matching WARC records (`0` = unlimited) |
+| `--warc-max-record-bytes <N>` | No | Max WARC record payload bytes (default: `67108864`, `0` = unlimited) |
+| `--strict-warc` | No | Fail on malformed WARC records or scrape errors |
+| `--pack-warc <out>` | No | Create/pack a `.warc` or per-record `.warc.gz` archive (or `-` for `stdout`) |
+| `--pack-inputs <paths...>` | No | Local files or directories to pack as `resource` records |
+| `--pack-ndjson <file\|->` | No | NDJSON HTTP response manifest to pack (or `-` for `stdin`) |
+| `--pack-base-url <url>` | No | Base URL prefix for `--pack-inputs` (default: `file://`) |
+| `--pack-gzip` | No | Force gzip compression for `--pack-warc` |
 | `-h`, `--help` | No | Print usage and exit |
 
 ---
@@ -119,6 +141,21 @@ xsel2 -s "h1" --batch examples/sample.html examples/marketplace_sample.html --js
 xsel2 -d examples/product.dsl -n summary --batch examples/*.html --out-dir out -j 0 -c`}
       rightCode={`{"file":"examples/sample.html","result":{"title":"Mechanical Keyboard Pro","sku":"MK-PRO-75","rating":4.8}}
 {"file":"examples/marketplace_sample.html","result":{"title":null,"sku":null,"rating":null}}`}
+    />
+  </TabItem>
+  <TabItem label="WARC / WACZ Archives">
+    <IoPreview
+      leftTitle="WARC & WACZ Commands"
+      rightTitle="NDJSON Envelope Output"
+      leftCode={`# Stream HTML records from a .warc.zst or .wacz bundle
+xsel2 -d examples/product.dsl -n summary --warc crawl.warc.zst -j 0
+
+# Filter by host and status, or pipe compressed WARC via stdin
+cat archive.warc.gz | xsel2 -e 'p = Scraper() | $("h1") { text -> "title" }' --warc - --warc-host example.com
+
+# Pack local HTML files into a multi-member .warc.gz archive
+xsel2 --pack-warc site.warc.gz --pack-inputs ./pages --pack-base-url https://example.com/`}
+      rightCode={`{"url":"https://example.com/item-1","status":200,"result":{"title":"Mechanical Keyboard Pro"}}`}
     />
   </TabItem>
   <TabItem label="Telemetry & JS Limits">
@@ -175,7 +212,7 @@ When `--strict-js` is set, the CLI also switches `ErrorPolicy` to `ThrowOnError`
 
 ## `xsel2-dbg` (Step Execution Debugger)
 
-When built from source with `-DXSEL_ENABLE_DEBUG_TRACE=ON` (enabled by default in the `debug`, `asan-ubsan`, `lexbor`, `lite`, and `debug-trace` CMake presets; **not** included in pre-built release archives), CMake also builds the `xsel2-dbg` CLI for step-by-step DSL execution tracing and interactive breakpoint debugging.
+When built from source with `-DXSEL_ENABLE_DEBUG_TRACE=ON` (enabled by default in the `debug`, `asan-ubsan`, `lexbor`, `lite`, and `debug-trace` CMake presets, and also available as a standalone `xsel2-dbg` release artifact), CMake builds the `xsel2-dbg` CLI for step-by-step DSL execution tracing and interactive breakpoint debugging.
 
 ```text
 xsel2-dbg (-d <file> | -e <dsl>) [-n <scraper>] [--html <file|str|->]

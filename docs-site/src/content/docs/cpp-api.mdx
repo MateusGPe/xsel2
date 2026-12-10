@@ -15,6 +15,7 @@ import { Aside } from '@astrojs/starlight/components';
 | `digger` | `digger/digger.hpp`, `digger/tokenizer.hpp`, `digger/scalar_parser.hpp` | Heuristic JS/JSON object extractor |
 | `xsel_query` | `query/json_query.hpp` | JMESPath, JSONPath, JSON Schema & CSV over `jsoncons::json` |
 | `scraper` | `scraper/scraper.hpp`, `scraper/dsl_parser.hpp`, `scraper/merge.hpp` | Full scraping pipeline, steps, and `xsel2` (`.dsl`) parser |
+| `warc` | `warc/warc_reader.hpp`, `warc/warc_writer.hpp`, `warc/wacz_source.hpp`, `warc/warc_pipeline.hpp` | Streaming `.warc` / `.warc.gz` / `.warc.zst` / `.wacz` reader & `WarcWriter` (`XSEL_USE_WARC=ON`) |
 
 <Aside type="tip" title="Transitive CMake linking">
   Linking `scraper` transitively links `xsel_common`, `digger`, `xsel_query`, `jsoncons`, `mgp::lxml2-query`, `re2::re2`, `utf8proc`, and Abseil.
@@ -54,12 +55,13 @@ Use `builder.scrape_from_file("page.html")` to parse directly from disk.
 
 `InsertOptions` (`mode`: `Default`, `Overwrite`, `AppendToList`, `UniqueSuffix`, `Merge`; `allow_empty`; `nested_path`) is accepted by `Set`, `Count`, `ParseJs`, `ExtractFields`, `RegexGroups`, `JsonParse`, `CsvParse`, `ParseNumber`, `ParseDuration`, `ToInt`, `ToFloat`, `ToBool`, `Attrs`, `Table`, `Dl`, `Forms`, `Microdata`, `ExtractLinks`, `ExtractMedia`, `Readability`, `ExtractMeta`, `Rdfa`, `Microformats`, `Coins`, `ParseDate`, and `QueryParams`. `DecryptAes128` is available when built with `-DXSEL_USE_AES=ON` (default), and `FormatPhone` / `ExtractPhones` (`xsel::phone` in `scraper/steps/phone_backend.hpp`) are available when built with `-DXSEL_USE_PHONE=ON` (default; uses built-in RE2 engine or Google `libphonenumber` when `-DXSEL_USE_LIBPHONENUMBER=ON`).
 
-### Telemetry (`ExtractionMetrics`) & JS Safety Limits
+### Telemetry (`ExtractionMetrics`), JS Safety Limits & Shim Recovery
 
-`Scraper` records operational counters in `scraper::ExtractionMetrics` (`scraper/metrics.hpp`), accessible via `scraper.metrics()` (returns `const ExtractionMetrics&`, with `.to_json()` and `.add(other)`) and `scraper.reset_metrics()`. You can also configure JS digger strictness and resource bounds:
+`Scraper` records operational counters in `scraper::ExtractionMetrics` (`scraper/metrics.hpp`), accessible via `scraper.metrics()` (returns `const ExtractionMetrics&`, with `.to_json()` and `.add(other)`) and `scraper.reset_metrics()`. You can also configure JS digger strictness, resource bounds, and QuickJS mock detection:
 - `set_strict_js(bool)` — fail visibly on `js_block` / `parse_js` degradation.
 - `set_max_scan_bytes(size_t)` — cap bytes scanned by `js_block` (`0` = unlimited).
 - `set_max_digger_tokens(size_t)` — cap tokens parsed by `parse_js` (`0` = unlimited).
+- `JsDebugConfig::detect_mocks()` & `JsShimState` — auto-detect missing JS globals/fetch calls into `JsDebugReport::needed_mocks` and recover `localStorage`, `sessionStorage`, `cookies`, `location`, `history`, and `fetch` state.
 
 ### Single-Parse `Document` Reuse, Single-Pass Extraction & Composition
 

@@ -9,8 +9,8 @@ description: Exhaustive categorized inventory of every engine, interface, DSL co
 
 | Component | Backing Technology | Capabilities |
 | --- | --- | --- |
-| **DOM & XPath Engine** | `libxml2` or `lexbor` + `lxml2-query` | CSS selectors, XPath 1.0 (`xpath`), XPath 3.1 (`xpath3`), single-pass multi-field extraction (`find`, `find_all`, `extract_fields`), HTML/outerHTML/tag/class/attribute inspection |
-| **Embedded QuickJS Runtime** | `quickjs-ng` (`XSEL_USE_QUICKJS=ON`) | Sandboxed DOM-aware JS execution (`exec_scripts`, `eval_js`) with browser shims, value/function/`fetch` mocks (`js_mock*`), call spies (`js_spy`), and trace debugging (`js_debug`) |
+| **DOM & XPath Engine** | `libxml2`, `lexbor`, or Browser DOM (`XSEL_USE_BROWSER_DOM`) | CSS selectors, XPath 1.0 (`xpath`), XPath 3.1 (`xpath3`), single-pass multi-field extraction (`find`, `find_all`, `extract_fields`), HTML/outerHTML/tag/class/attribute inspection, plus live browser DOM execution in WASM |
+| **Embedded QuickJS Runtime** | `quickjs-ng` (`XSEL_USE_QUICKJS=ON`) | Sandboxed DOM-aware JS execution (`exec_scripts`, `eval_js`) with browser shims, value/function/`fetch` mocks (`js_mock*`), call spies (`js_spy`), needed-mock auto-detection (`--js-detect-mocks`), shim state recovery (`js_shim_state`), and trace debugging (`js_debug`) |
 | **JS / JSON Digger** | Custom heuristic tokenizer & scalar parser (`digger`) | Extracts `<script>` assignment/object blocks (`js_block`, `js_blocks`) and parses JS object literals (unquoted keys, comments, single quotes, trailing commas, `undefined`, `+` string concatenation) without a JS runtime |
 | **Hydration & Playlist Parsers** | Built-in `scraper` parsers | SvelteKit `devalue` (`parse_devalue`), Next.js App Router RSC payloads (`parse_rsc`), and HLS `.m3u8` playlists (`parse_m3u8`) |
 | **JSON, CSV & Query Engine** | `jsoncons` (`xsel_query`) | Strict & relaxed JSON parsing/serialization (`json_parse`, `json_dump`), JMESPath (`jmespath`), JSONPath (`jsonpath`), JSON Schema validation (`json_schema`), CSV parsing/serialization (`csv_parse`, `csv_dump`) |
@@ -19,15 +19,17 @@ description: Exhaustive categorized inventory of every engine, interface, DSL co
 | **Dates, Durations & Numbers** | `abseil-cpp` (`absl::Time`) + locale-independent parser | Human/ISO/custom date parsing & formatting (`parse_date`), ISO-8601/human duration parsing (`parse_duration`), localized & compact-suffix (`1.2K`, `3.5M`) number parsing (`parse_number`, `to_int`, `to_float`, `to_bool`) |
 | **Phone Extraction & Formatting** | Built-in RE2 engine or optional Google `libphonenumber` | Region-aware phone formatting (`format_phone`: `e164`, `international`, `national`, `digits`) and multi-number extraction (`extract_phones`) |
 | **Crypto, Encoding & Deobfuscation** | Header-only AES-128-CBC + SHA-256/FNV-1a/Base64 | `decrypt_aes128`, `hash` (`fnv1a64`, `sha256`), `base64_encode`/`base64_decode`, `decode_cf_email`, `rot13`, `reverse_text`, `visible_text`, `unescape`, `unescape_html` |
+| **Web Archives (WARC / WACZ)** | `zlib` + `zstd` + `miniz` (`XSEL_USE_WARC=ON`) | Magic-byte auto-detected streaming of `.warc`, multi-member `.warc.gz`, multi-frame `.warc.zst` (including embedded skippable dictionary frames), and `.wacz` bundles (`datapackage.json`), plus `WarcWriter` / `--pack-warc` archive creation |
+| **Step Execution Debugger** | `xsel_debug` (`XSEL_ENABLE_DEBUG_TRACE=ON`) | Hierarchical step-trace recording, value/dict/slot diffs, interactive CLI stepping (`xsel2-dbg`), Python `DebugSession`, WASM Playground Step Trace UI, and 11 debug DSL steps |
 
 ## 2. Distribution Targets & Interfaces
 
 | Interface | Entry Point | Highlights |
 | --- | --- | --- |
-| **CLI (`xsel2`)** | `src/cli/main.cpp` | Quick CSS mode (`-s`), `.dsl` file mode (`-d`, optional `-n`), `stdin` piping, multi-threaded `--batch` (`-j 0` auto-threads) with `--ndjson`, `--json-array`, `--json-object`, `--out-dir`, `--metrics`, `--metrics-file`, `--strict-js`, `--max-scan-bytes`, `--max-digger-tokens`, and QuickJS controls (`--js-timeout-ms`, `--js-memory-mb`, `--js-url`, `--js-debug`, `--js-trace-file`, `--js-strict-missing`, `--js-auto-stub-missing`, `--js-mock`) |
-| **Python (`scraperpy`)** | `pip install xsel2` / `scraperpy/__init__.py` | `ScraperPy` fluent API, `Document` single-parse reuse, `scrape_many`, `Value`, `InsertMode`, `InsertOptions`, `ErrorPolicy`, `AhoCorasick`, `parse_dsl_string`, `load_scrapers`, `parse_js`, `json_parse`, `jmespath_eval`, `jsonpath_query`, `json_schema_validate`, plus `.pyi` type stubs & `py.typed` |
-| **C++20 Libraries** | `xsel_common`, `digger`, `xsel_query`, `scraper` | Zero-overhead embedding via CMake, `ScraperBuilder` fluent API, `DslParser`, `ExtractionMetrics`, `ErrorPolicy` |
-| **WebAssembly** | `src/wasm/wasm_entry.cpp` | Powers the [WASM Playground](/xsel2/playground/) running the real C++20 engine client-side |
+| **CLI (`xsel2` & `xsel2-dbg`)** | `src/cli/main.cpp` | Quick CSS mode (`-s`), `.dsl` file mode (`-d`, optional `-n`), inline DSL (`-e`/`--eval`), `stdin` piping, multi-threaded `--batch` (`-j 0`) & `--warc` / `--pack-warc` archive streaming/packing, `--metrics`/`--metrics-file`, `--strict-js`, QuickJS controls (`--js-timeout-ms`, `--js-memory-mb`, `--js-url`, `--js-debug`, `--js-trace-file`, `--js-strict-missing`, `--js-auto-stub-missing`, `--js-detect-mocks`, `--js-shim-state`, `--js-state-file`, `--js-mock`), plus interactive `xsel2-dbg` (`--step-trace`, `--step-debug`, `--break`) |
+| **Python (`scraperpy`)** | `pip install xsel2` / `pip install xsel2-xml` | `ScraperPy` fluent API (with `with` block contexts for `tee`/`each`/`when_*`/`finalize`/`use`), `Document` single-parse reuse, `scrape_many`, `scrape_warc`, `WarcReader`, `WarcWriter`, `DebugSession`, `Value`, `InsertMode`, `InsertOptions`, `ErrorPolicy`, `AhoCorasick`, `parse_dsl_string`, `load_scrapers`, `parse_js`, `json_parse`, `jmespath_eval`, `jsonpath_query`, `json_schema_validate`, `DOM_BACKEND`, `HAS_QUICKJS`, `HAS_DEBUG_TRACE`, plus `.pyi` type stubs & `py.typed` |
+| **C++20 Libraries** | `xsel_common`, `digger`, `xsel_query`, `scraper`, `warc` | Zero-overhead embedding via CMake, `ScraperBuilder` fluent API, `DslParser`, `ExtractionMetrics`, `ErrorPolicy`, `WarcReader` / `WarcWriter` |
+| **WebAssembly & Browser Extension** | `src/wasm/` & `packages/browser-extension/` | Powers the [WASM Playground](/xsel2/playground/) (with Step Trace UI) and the **MV3 Chrome/Edge Browser Extension** (`XSEL_USE_BROWSER_DOM=ON`) with `xsel2_sdk.js` Proxy builder & CSP-safe `@cb:<name>` callbacks |
 
 ## 3. `xsel2` DSL Language & Control Flow
 
@@ -60,7 +62,7 @@ See the [Pipeline Steps Overview](/xsel2/dsl/steps-reference/) or jump directly 
 | **Structured Extraction & Readability (9)** | `table`, `dl`, `lists`, `headings`, `forms`, `microdata`, `extract_links`, `extract_media`, `readability` |
 | **Open Metadata Standards (5)** | `extract_meta`, `rdfa`, `microformats`, `coins`, `format_metadata` |
 | **Deobfuscation & Hydration (8)** | `decode_cf_email`, `rot13`, `reverse_text`, `visible_text`, `decrypt_aes128`, `parse_devalue`, `parse_rsc`, `parse_m3u8` |
-| **Embedded QuickJS, Mocking & Debugging (7)** | `exec_scripts`, `eval_js`, `js_mock`, `js_mock_fn`, `js_mock_fetch`, `js_spy`, `js_debug` |
+| **Embedded QuickJS, Mocking & Debugging (8)** | `exec_scripts`, `eval_js`, `js_mock`, `js_mock_fn`, `js_mock_fetch`, `js_spy`, `js_debug`, `js_shim_state` |
 | **State, Guards & Diagnostics (6)** | `save`, `restore`, `skip_if_exists`, `skip_if_empty`, `abort_if_exists`, `debug` |
 
 **18 DSL Step Aliases**:
@@ -98,6 +100,10 @@ See the [Pipeline Steps Overview](/xsel2/dsl/steps-reference/) or jump directly 
 | `XSEL_USE_LIBPHONENUMBER` | `OFF` | Use Google `libphonenumber` instead of the built-in light RE2 phone engine |
 | `XSEL_FETCH_LIBPHONENUMBER` | `AUTO` | Fetch `libphonenumber` from source: `AUTO`, `ON`, or `OFF` |
 | `XSEL_BUILD_WASM` | `OFF` | Build the `xsel2` WebAssembly module |
+| `XSEL_USE_BROWSER_DOM` | `OFF` | Run `xsel2` directly against the host browser DOM & JS engine (requires Emscripten) |
+| `XSEL_USE_WARC` | `ON` | Enable `.warc` / `.warc.gz` / `.warc.zst` / `.wacz` streaming and `WarcWriter` packing (requires `zlib`) |
+| `XSEL_ENABLE_DEBUG_TRACE` | `OFF` | Build `xsel_debug` (`xsel2-dbg`, `_scraperpy_debug`, and step trace instrumentation) |
+| `XSEL_SUPPRESS_THIRD_PARTY_WARNINGS` | `OFF` | Suppress compiler warnings when building third-party dependencies |
 
 ---
 
@@ -110,7 +116,7 @@ See the [Pipeline Steps Overview](/xsel2/dsl/steps-reference/) or jump directly 
 | **JS / JSON Digger** | `js_block` / `parse_js` heuristically tokenize object/array literals (`MAX_PARSE_DEPTH = 512`). Arbitrary JS control flow, function calls, and dynamic expressions are not evaluated. |
 | **JSON & CSV** | `MAX_JSON_DEPTH = 512` in `xsel::common`; `json_parse` defaults to `max_nesting_depth = 1024`. |
 | **Regex (`re2`)** | Linear-time matching with no lookahead, lookbehind, or backreferences. Default is case-sensitive (`flags=""`). |
-| **Fuzzy Matching** | `fuzzy_filter` and `similarity` with `case_sensitive=false` fold ASCII `A-Z` to `a-z` only (not full Unicode case folding). |
+| **Fuzzy Matching** | `fuzzy_filter` and `similarity` with `case_sensitive=false` perform full Unicode case folding with NFC composition via `utf8proc`. |
 | **Phone Engine** | Built-in RE2 backend handles common formats; full carrier/metadata validation requires `-DXSEL_USE_LIBPHONENUMBER=ON`. |
 | **WebAssembly** | Single-threaded, in-memory execution only (no local filesystem access or multi-threaded `--batch`). |
 

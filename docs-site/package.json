@@ -4,7 +4,7 @@
   "version": "0.8.1",
   "scripts": {
     "dev": "astro dev",
-    "wasm": "../scripts/build_wasm.sh",
+    "wasm": "node ../scripts/build_wasm.mjs",
     "build": "astro build",
     "prepreview": "npm run wasm && npm run build",
     "preview": "astro preview",

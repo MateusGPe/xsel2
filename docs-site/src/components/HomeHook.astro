@@ -94,12 +94,12 @@ const cardJson = `{
       <svg class="xsel-pillar__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/>
       </svg>
-      <span class="xsel-pillar__kicker">Zero JS Runtime</span>
+      <span class="xsel-pillar__kicker">Dual-Mode JS</span>
     </div>
-    <h3>Deterministic Script Extraction</h3>
+    <h3>Heuristic Digger + Sandboxed QuickJS</h3>
     <p>
-      Heuristically extracts and parses embedded JS/JSON objects—comments, unquoted keys,
-      trailing commas, and string concatenations—without spinning up V8 or a browser.
+      Extract embedded JS/JSON objects with zero runtime overhead (<code>js_block</code> + <code>parse_js</code>),
+      or opt into sandboxed QuickJS (<code>exec_scripts</code>, <code>js_mock_fetch</code>, <code>--js-detect-mocks</code>, <code>js_shim_state</code>).
     </p>
   </div>
   <div class="xsel-pillar">
@@ -109,10 +109,10 @@ const cardJson = `{
       </svg>
       <span class="xsel-pillar__kicker">C++20 Native Core</span>
     </div>
-    <h3>Built for Throughput</h3>
+    <h3>Built for Throughput &amp; Archives</h3>
     <p>
-      Backed by <code>libxml2</code>, Google <code>RE2</code>, compressed-DFA Aho-Corasick,
-      and <code>jsoncons</code>, with multi-threaded <code>--batch</code> NDJSON streaming.
+      Backed by <code>Lexbor</code> HTML5 / <code>libxml2</code>, Google <code>RE2</code>, Aho-Corasick,
+      and <code>jsoncons</code>, with multi-threaded <code>--batch</code> NDJSON and <code>.warc</code> / <code>.warc.zst</code> / <code>.wacz</code> streaming.
     </p>
   </div>
   <div class="xsel-pillar">
@@ -122,10 +122,10 @@ const cardJson = `{
       </svg>
       <span class="xsel-pillar__kicker">Write Once</span>
     </div>
-    <h3>CLI, Python, C++20 &amp; WASM</h3>
+    <h3>CLI, Python, C++20, WASM &amp; MV3</h3>
     <p>
-      Author pipelines in the <code>xsel2</code> DSL (<code>.dsl</code>) or fluent builders and run the exact same engine
-      from the terminal, <code>scraperpy</code>, embedded C++, or the browser.
+      Author pipelines in <code>.dsl</code> or fluent builders and run the exact same engine from the terminal,
+      <code>scraperpy</code>, embedded C++, the WASM Playground, or the MV3 browser extension against live DOMs.
     </p>
   </div>
   <div class="xsel-pillar">
@@ -135,10 +135,10 @@ const cardJson = `{
       </svg>
       <span class="xsel-pillar__kicker">Batteries Included</span>
     </div>
-    <h3>End-to-End Shaping</h3>
+    <h3>End-to-End Shaping &amp; Debugging</h3>
     <p>
-      CSS, XPath 1.0, RFC 3986 URLs, <code>absl::Time</code> dates, <code>utf8proc</code> Unicode,
-      fuzzy matching, JMESPath, JSONPath, and JSON Schema validation.
+      CSS, XPath 1.0 &amp; 3.1, RFC 3986 URLs, <code>absl::Time</code> dates, <code>utf8proc</code> full Unicode fuzzy matching,
+      JMESPath, JSON Schema, plus <code>xsel2-dbg</code> interactive step tracing.
     </p>
   </div>
 </section>
@@ -147,19 +147,19 @@ const cardJson = `{
   <a href="/xsel2/dsl/mental-model/#pipeline-architecture" class="xsel-flow__step">
     <span class="xsel-flow__num">01</span>
     <strong>Ingest</strong>
-    <span>HTML, XML, JSON, CSV, or stdin stream</span>
+    <span>HTML, XML, JSON, CSV, WARC/WACZ, or Live DOM</span>
   </a>
   <div class="xsel-flow__arrow" aria-hidden="true">&rarr;</div>
   <a href="/xsel2/dsl/steps-reference/#dom--selection" class="xsel-flow__step">
     <span class="xsel-flow__num">02</span>
     <strong>Select</strong>
-    <span>CSS, XPath 1.0, or <code>js_block</code></span>
+    <span>CSS, XPath 1.0/3.1, or <code>js_block</code></span>
   </a>
   <div class="xsel-flow__arrow" aria-hidden="true">&rarr;</div>
   <a href="/xsel2/dsl/steps-reference/#regex-aho-corasick--filtering" class="xsel-flow__step">
     <span class="xsel-flow__num">03</span>
     <strong>Transform</strong>
-    <span>RE2, Aho-Corasick, URL, Date, Fuzzy</span>
+    <span>RE2, QuickJS, Aho-Corasick, Unicode Fuzzy</span>
   </a>
   <div class="xsel-flow__arrow" aria-hidden="true">&rarr;</div>
   <a href="/xsel2/dsl/steps-reference/#dictionary-typed-casting-jsoncsv--query-steps" class="xsel-flow__step">
