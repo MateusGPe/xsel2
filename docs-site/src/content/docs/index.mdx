@@ -173,6 +173,9 @@ const result = xsel.runDsl(
 ## Core Capabilities
 
 <CardGrid>
+  <Card title="Fetch-Agnostic & Zero-I/O" icon="star">
+    Drop into existing <code>curl_cffi</code> (TLS/JA3), <code>httpx</code>, <code>curl</code>, or Playwright pipelines without breaking fetch/proxy setups. Runs CPU-bound &amp; deterministic on in-memory DOMs, local WARC/WACZ archives, heuristic <code>digger</code>, and sandboxed QuickJS (<code>js_mock_fetch</code>).
+  </Card>
   <Card title="HTML/XML Scraping & DSL" icon="document">
     Dual <code>Lexbor</code> (HTML5) &amp; <code>libxml2</code> DOM backends, CSS &amp; XPath 1.0 / 3.1 extraction, HTML tables &amp; metadata, and a compiled <code>.dsl</code> pipeline language.
   </Card>
@@ -195,7 +198,6 @@ const result = xsel.runDsl(
 
 ## Limitations
 
-- **Offline, no live network I/O**: `xsel2` parses HTML/XML with `libxml2`, `lexbor`, or the host browser DOM (`XSEL_USE_BROWSER_DOM`), streams local `.warc`/`.warc.gz`/`.warc.zst`/`.wacz` archives (`XSEL_USE_WARC`), and extracts `<script>` objects heuristically (`digger`). Optional sandboxed JavaScript execution (`exec_scripts`, `eval_js`) is available when built with `-DXSEL_USE_QUICKJS=ON` (default), with `fetch` offline-mocked via `js_mock_fetch`. Live HTTP requests must still be performed beforehand with `curl`, `httpx`, or a browser.
 - **Engine constraints**: Regex steps use `re2` (no lookaround or backreferences), JS/JSON nesting is capped (`MAX_PARSE_DEPTH = 512`), and fuzzy `case_sensitive=false` performs full Unicode case folding with NFC composition via `utf8proc`. See [Features](/xsel2/features/#limitations) for the full matrix.
 
 ## Degradation Detection

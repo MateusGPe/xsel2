@@ -186,7 +186,6 @@ xsel2 -d examples/js_json_and_csv.dsl --html examples/js_digger_json_csv_queries
 
 ## Limitations
 
-- **Local files & `stdin` only (no live HTTP)**: `xsel2` has no built-in HTTP client. Pipe fetched HTML via `stdin` (`curl -s URL | xsel2 ... -c`) or pass local files (`--html` / `--batch`).
 - **Quick CSS mode (`-s`) scope**: `-s` only selects elements and extracts text or `-a` attributes; use `-d <file.dsl>` for regex, JS digger, QuickJS, XPath, JSON/CSV, or control-flow pipelines.
 - **Digger vs. QuickJS**: `js_block` and `parse_js` do not execute JavaScript and enforce `MAX_PARSE_DEPTH = 512`; `exec_scripts` and `eval_js` execute JS inside sandboxed QuickJS (`XSEL_USE_QUICKJS=ON`) with offline `fetch` mocks (`js_mock_fetch`). Regex steps use `re2` (no lookahead/lookbehind/backreferences).
 

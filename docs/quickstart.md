@@ -152,7 +152,6 @@ PYTHONPATH=build:. python3 examples/all_steps_showcase.py
 
 ## Limitations
 
-- **Offline input (no network I/O)**: `xsel2` does not perform HTTP requests. For pages requiring network fetching or full browser rendering, fetch/render the HTML first (e.g., via `curl`, `httpx`, or Playwright) and pass the HTML to `xsel2`.
 - **Heuristic digger vs. QuickJS**: `js_block` and `parse_js` extract JS/JSON-like literals without a JS runtime (`MAX_PARSE_DEPTH = 512`). When built with `-DXSEL_USE_QUICKJS=ON` (default), `exec_scripts` and `eval_js` execute DOM-aware JavaScript inside a sandboxed QuickJS session (with offline `fetch` mocks via `js_mock_fetch`).
 - **Lenient defaults**: By default, `ErrorPolicy::LogAndContinue` logs step errors and continues, and missing CSS/XPath selectors produce empty values rather than aborting.
 

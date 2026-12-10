@@ -9,6 +9,7 @@ description: Exhaustive categorized inventory of every engine, interface, DSL co
 
 | Component | Backing Technology | Capabilities |
 | --- | --- | --- |
+| **Fetch-Agnostic & Zero-I/O** | Pure in-memory / local stream engine | Drops into `curl_cffi` (TLS/JA3 impersonation), `httpx`, `curl`, or Playwright pipelines without owning sockets or competing with async event loops; deterministic CPU-bound parsing & replay |
 | **DOM & XPath Engine** | `libxml2`, `lexbor`, or Browser DOM (`XSEL_USE_BROWSER_DOM`) | CSS selectors, XPath 1.0 (`xpath`), XPath 3.1 (`xpath3`), single-pass multi-field extraction (`find`, `find_all`, `extract_fields`), HTML/outerHTML/tag/class/attribute inspection, plus live browser DOM execution in WASM |
 | **Embedded QuickJS Runtime** | `quickjs-ng` (`XSEL_USE_QUICKJS=ON`) | Sandboxed DOM-aware JS execution (`exec_scripts`, `eval_js`) with browser shims, value/function/`fetch` mocks (`js_mock*`), call spies (`js_spy`), needed-mock auto-detection (`--js-detect-mocks`), shim state recovery (`js_shim_state`), and trace debugging (`js_debug`) |
 | **JS / JSON Digger** | Custom heuristic tokenizer & scalar parser (`digger`) | Extracts `<script>` assignment/object blocks (`js_block`, `js_blocks`) and parses JS object literals (unquoted keys, comments, single quotes, trailing commas, `undefined`, `+` string concatenation) without a JS runtime |
@@ -111,7 +112,6 @@ See the [Pipeline Steps Overview](/xsel2/dsl/steps-reference/) or jump directly 
 
 | Area | Constraint / Behavior |
 | --- | --- |
-| **Network & JS Execution** | `xsel2` is an offline extraction engine (no live HTTP requests). When built with `-DXSEL_USE_QUICKJS=ON` (default), `exec_scripts` and `eval_js` run inside a sandboxed QuickJS session with DOM shims and offline `fetch` mocks (`js_mock_fetch`). |
 | **DOM & XPath** | Choose between `libxml2` and `lexbor` via `-DLXML2_QUERY_BACKEND=LIBXML2\|LEXBOR` (or `-DLXML2_QUERY_HTML5=ON` for `lexbor` HTML5 parsing into a `libxml2` tree). `xpath3` requires `-DXSEL_USE_XPATH3=ON` (default). |
 | **JS / JSON Digger** | `js_block` / `parse_js` heuristically tokenize object/array literals (`MAX_PARSE_DEPTH = 512`). Arbitrary JS control flow, function calls, and dynamic expressions are not evaluated. |
 | **JSON & CSV** | `MAX_JSON_DEPTH = 512` in `xsel::common`; `json_parse` defaults to `max_nesting_depth = 1024`. |

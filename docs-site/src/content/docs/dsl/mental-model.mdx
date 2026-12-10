@@ -230,7 +230,6 @@ All dictionary and JSON transformation steps (`flatten`, `pick_keys`, `omit_keys
 
 ## Limitations
 
-- **Offline DOM & optional QuickJS**: The DSL executes against an in-memory `libxml2` or `lexbor` DOM (`-DLXML2_QUERY_BACKEND=LIBXML2|LEXBOR`, or `lexbor` HTML5 parsing into a `libxml2` tree via `-DLXML2_QUERY_HTML5=ON`), heuristic `digger` token stream (`MAX_PARSE_DEPTH = 512`), and optional sandboxed QuickJS (`-DXSEL_USE_QUICKJS=ON`, default) for `exec_scripts`/`eval_js` with offline `fetch` mocks (`js_mock_fetch`)—no live network I/O or full browser rendering occurs.
 - **Empty-by-default stack semantics**: Unmatched `select` / `xpath` selectors or empty `values` do not throw under the default `ErrorPolicy::LogAndContinue`; steps downstream simply receive an empty `values` vector.
 - **Engine bounds**: `re2` disallows lookaround/backreferences, `jsoncons` enforces `MAX_JSON_DEPTH = 512`, and `fuzzy_filter` / `similarity` `case_sensitive=false` uses `utf8proc` full Unicode case folding with NFC composition.
 

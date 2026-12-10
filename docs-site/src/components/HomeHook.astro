@@ -58,32 +58,38 @@ const cardJson = `{
 
 <section class="xsel-hook" aria-label="Before and after transformation">
   <div class="xsel-hook__header">
-    <span class="xsel-badge">30-Second Hook</span>
-    <h2>From messy real-world HTML to typed JSON in 12 lines</h2>
+    <h2>Stop writing scraping glue code.</h2>
     <p>
-      No headless browser, no fragile regex soup, no manual dict assembly.
-      Extract DOM text, normalize prices &amp; URLs, zip <code>&lt;dt&gt;/&lt;dd&gt;</code> pairs,
-      and parse embedded <code>&lt;script&gt;</code> state in one compiled pass.
+      Replace brittle BeautifulSoup selectors, regex hacks, and <code>eval()</code> workarounds with one declarative pipeline.
+      Clean messy DOM text, normalize prices &amp; URLs, zip <code>&lt;dt&gt;/&lt;dd&gt;</code> pairs,
+      and recover inline <code>&lt;script&gt;</code> state in a single compiled C++20 pass.
     </p>
   </div>
 
   <div class="xsel-hook__grid">
     <CodeCard code={cardHtml} lang="html" dot="amber">
-      <Fragment slot="title">1. Messy Input (<code>card.html</code>)</Fragment>
+      <Fragment slot="title">1. Messy HTML (<code>card.html</code>)</Fragment>
     </CodeCard>
 
     <CodeCard code={cardDsl} lang="xsel2" dot="blue" variant="accent">
-      <Fragment slot="title">2. <code>xsel2</code> DSL (<code>product.dsl</code>)</Fragment>
+      <Fragment slot="title">2. One <code>xsel2</code> Pipeline (<code>product.dsl</code>)</Fragment>
     </CodeCard>
 
     <CodeCard code={cardJson} lang="json" dot="green" variant="out">
-      <Fragment slot="title">3. Typed JSON Output</Fragment>
+      <Fragment slot="title">3. Clean, Typed JSON</Fragment>
     </CodeCard>
   </div>
 
   <div class="xsel-hook__cta-row">
-    <a href="#try-xsel2-live-in-webassembly" class="xsel-inline-link">
-      Edit &amp; run this exact pipeline in the live WASM playground below &darr;
+    <div class="xsel-hook__proof" aria-label="Pipeline highlights">
+      <span>0 headless browsers</span>
+      <span aria-hidden="true">&middot;</span>
+      <span>0 regex glue</span>
+      <span aria-hidden="true">&middot;</span>
+      <span>1 compiled C++20 pass</span>
+    </div>
+    <a href="#try-xsel2-live-in-webassembly" class="xsel-cta-pill">
+      Edit &amp; run this pipeline in the live WASM playground &darr;
     </a>
   </div>
 </section>
