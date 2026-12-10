@@ -207,6 +207,8 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
     cli/main.cpp
     cli/cli_options.cpp
     cli/cli_runners.cpp)
+  set_target_properties(xsel2 PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
   xsel_configure_target(xsel2)
   target_link_libraries(xsel2 PRIVATE scraper Threads::Threads)
   if(XSEL_USE_WARC)
