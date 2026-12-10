@@ -45,7 +45,7 @@ cmake.build-type = "Release"
 wheel.packages = ["scraperpy"]
 sdist.include = [
     "CMakeLists.txt",
-    "cmake/CPM.cmake",
+    "cmake/**",
     "LICENSE",
     "README.md",
     "pyproject.toml",

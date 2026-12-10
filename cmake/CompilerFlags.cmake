@@ -1,0 +1,56 @@
+# ── Compiler Flags & Target Helpers ──────────────────────────────────────────
+set(XSEL_WARN_FLAGS
+  $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
+  $<$<CXX_COMPILER_ID:MSVC>:/W4 /external:W0 /utf-8>
+  $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang>>:-O3>)
+
+function(xsel_configure_target target)
+  cmake_parse_arguments(ARG "" "SCOPE" "" ${ARGN})
+  if(NOT ARG_SCOPE)
+    set(ARG_SCOPE PRIVATE)
+  endif()
+  target_compile_features(${target} ${ARG_SCOPE} cxx_std_20)
+  target_compile_options(${target} PRIVATE ${XSEL_WARN_FLAGS})
+endfunction()
+
+# ── Suppress compiler warnings on third-party targets (opt-in) ───────────────
+function(_xsel_suppress_warnings_in_dir dir)
+  get_property(_src_dir DIRECTORY "${dir}" PROPERTY SOURCE_DIR)
+  cmake_path(IS_PREFIX PROJECT_SOURCE_DIR "${_src_dir}" NORMALIZE _in_repo)
+  cmake_path(IS_PREFIX PROJECT_BINARY_DIR "${_src_dir}" NORMALIZE _in_build)
+
+  if(NOT (_in_repo AND NOT _in_build))
+    get_property(_targets DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_tgt IN LISTS _targets)
+      get_target_property(_imported "${_tgt}" IMPORTED)
+      if(_imported)
+        continue()
+      endif()
+      get_target_property(_type "${_tgt}" TYPE)
+      if(_type MATCHES "^(STATIC_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|OBJECT_LIBRARY|EXECUTABLE)$")
+        if(MSVC)
+          get_target_property(_opts "${_tgt}" COMPILE_OPTIONS)
+          if(_opts)
+            list(FILTER _opts EXCLUDE REGEX "^/W[0-4]$")
+            set_target_properties("${_tgt}" PROPERTIES COMPILE_OPTIONS "${_opts}")
+          endif()
+          target_compile_options("${_tgt}" PRIVATE /w)
+        else()
+          target_compile_options("${_tgt}" PRIVATE -w)
+        endif()
+      endif()
+    endforeach()
+  endif()
+
+  get_property(_subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+  foreach(_subdir IN LISTS _subdirs)
+    _xsel_suppress_warnings_in_dir("${_subdir}")
+  endforeach()
+endfunction()
+
+function(xsel_suppress_third_party_warnings)
+  get_property(_xsel_dep_subdirs DIRECTORY "${PROJECT_SOURCE_DIR}" PROPERTY SUBDIRECTORIES)
+  foreach(_xsel_dep_subdir IN LISTS _xsel_dep_subdirs)
+    _xsel_suppress_warnings_in_dir("${_xsel_dep_subdir}")
+  endforeach()
+endfunction()
