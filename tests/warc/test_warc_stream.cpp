@@ -78,13 +78,16 @@ TEST_CASE("FileByteSource reads file and rejects missing path", "[warc][stream]"
     ofs << "abc123";
   }
 
-  xsel::warc::FileByteSource src(tmp_path.string());
-  char buf[16]{};
-  const size_t n = src.read(buf, sizeof(buf));
-  REQUIRE(std::string(buf, n) == "abc123");
-  REQUIRE(src.read(buf, sizeof(buf)) == 0);
-  REQUIRE(src.eof());
+  {
+    xsel::warc::FileByteSource src(tmp_path.string());
+    char buf[16]{};
+    const size_t n = src.read(buf, sizeof(buf));
+    REQUIRE(std::string(buf, n) == "abc123");
+    REQUIRE(src.read(buf, sizeof(buf)) == 0);
+    REQUIRE(src.eof());
+  }
 
+  // Windows cannot remove a file while an open handle remains.
   std::filesystem::remove(tmp_path);
   REQUIRE_THROWS(xsel::warc::FileByteSource(tmp_path.string()));
 }

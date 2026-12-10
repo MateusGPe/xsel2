@@ -12,7 +12,12 @@
 #include <absl/container/flat_hash_set.h>
 #include <algorithm>
 #include <atomic>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include <condition_variable>
+#include <cstdio>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -450,9 +455,19 @@ jsoncons::json scrape_warc_record(ScraperTemplate &tpl,
   }
 }
 
+void set_binary_stdio(std::FILE *stream) {
+#ifdef _WIN32
+  // Prevent CRLF/Ctrl-Z translation on Windows when streaming binary WARC data.
+  _setmode(_fileno(stream), _O_BINARY);
+#else
+  (void)stream;
+#endif
+}
+
 std::unique_ptr<xsel::warc::WarcReader>
 open_warc_reader(const std::string &path, const xsel::warc::WarcLimits &limits) {
   if (path == "-") {
+    set_binary_stdio(stdin);
     return std::make_unique<xsel::warc::WarcReader>(
         std::make_unique<xsel::warc::IstreamByteSource>(std::cin), limits);
   }
@@ -718,6 +733,9 @@ int run_warc(const CliOptions &opts, const ScraperTemplate &tpl) {
 int run_pack_warc(const CliOptions &opts) {
   xsel::warc::WarcWriterOptions wopts;
   wopts.gzip = opts.pack_gzip;
+  if (opts.pack_warc_out == "-") {
+    set_binary_stdio(stdout);
+  }
   std::unique_ptr<xsel::warc::WarcWriter> writer =
       (opts.pack_warc_out == "-")
           ? xsel::warc::WarcWriter::to_stream(std::cout, wopts)
