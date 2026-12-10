@@ -1,8 +1,12 @@
 import ast
 from pathlib import Path
 
-import _scraperpy as _sp
 import scraperpy
+
+try:
+    import _scraperpy as _sp
+except ModuleNotFoundError:
+    from scraperpy import _scraperpy as _sp
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STUBS_DIR = REPO_ROOT / "scraperpy-stubs"
