@@ -75,4 +75,24 @@ assert py_res["cards"]["name_lower"] == "alpha widget"
 assert py_res["abort_zone"]["halted"] == "maint"
 assert "after_abort" not in py_res
 
+# 6. Python ScraperPy context-manager control flow:
+#    each, when_exists, unless_exists, when_match, finalize
+cf_py = sp.ScraperPy()
+with cf_py.each("article.card", key="cards") as card:
+    card.skip_if_exists("span.skip-marker")
+    card.find("h2.name", sp.Value.Text).skip_if_empty().set("name")
+    with card.when_exists("span.badge") as b:
+        b.find("span.badge", sp.Value.Text).set("badge")
+    with card.unless_exists("span.out-of-stock") as u:
+        with u.find(".price", sp.Value.Text).when_match(r"\$19", flags="i") as m:
+            m.prepend("USD ").set("matched_price")
+with cf_py.finalize() as fin:
+    fin.select("header.site-header").find("h1.brand", sp.Value.Text).squish().set("brand")
+
+cf_py_res = cf_py.from_string(html)
+assert cf_py_res["cards"]["name"] == "Alpha Widget", cf_py_res
+assert cf_py_res["cards"]["badge"] == "Featured", cf_py_res
+assert cf_py_res["cards"]["matched_price"] == "USD $19.50", cf_py_res
+assert cf_py_res["brand"] == "XSel2 Catalog", cf_py_res
+
 print("ex_01_dsl_syntax_and_composition: ALL ASSERTIONS PASSED")

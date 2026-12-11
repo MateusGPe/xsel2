@@ -1,5 +1,7 @@
 """Extended DOM, parsing, URL, crypto, regex, and JSON/dict step examples."""
 
+import tempfile
+from pathlib import Path
 import scraperpy as sp
 from _helpers import load_topic
 
@@ -126,5 +128,50 @@ assert py_out["sku"] == "SKU-42", py_out
 assert py_out["user"]["name"] == "Ada Lovelace", py_out
 assert py_out["patched"] is True, py_out
 assert len(py_out["grouped"]["a"]) == 2, py_out
+
+# 3. Verify WARC writing, reading, record metadata, and scrape_warc
+with tempfile.TemporaryDirectory() as tmp_dir:
+    warc_path = str(Path(tmp_dir) / "sample.warc.gz")
+    writer = sp.WarcWriter(warc_path, gzip=True)
+    writer.write_resource(
+        url="https://example.test/data.txt",
+        content_type="text/plain; charset=utf-8",
+        payload=b"hello warc",
+    )
+    writer.write_response(
+        url="https://example.test/page.html",
+        status=200,
+        reason="OK",
+        headers={"Content-Type": "text/html; charset=utf-8"},
+        body=b"<html><body><h1>WARC Title</h1></body></html>",
+    )
+    writer.flush()
+    writer.close()
+
+    reader = sp.WarcReader(warc_path, warc_types="response,resource", content_types="")
+    assert reader.wacz_metadata is None
+    records = list(reader)
+    reader.close()
+    assert len(records) == 2, len(records)
+
+    res_rec, resp_rec = records
+    assert res_rec.warc_version == "WARC/1.1"
+    assert res_rec.warc_type == "resource"
+    assert res_rec.record_id
+    assert res_rec.warc_content_type == "text/plain; charset=utf-8"
+    assert res_rec.content_length > 0
+
+    assert resp_rec.warc_type == "response"
+    assert resp_rec.content_type == "text/html"
+    assert resp_rec.charset.lower() == "utf-8"
+    assert isinstance(resp_rec.warc_headers, dict)
+    assert isinstance(resp_rec.http_headers, dict)
+
+    warc_scraper = sp.ScraperPy().select("h1").text().set("heading")
+    scrape_iter = sp.scrape_warc(warc_path, warc_scraper)
+    scraped = list(scrape_iter)
+    scrape_iter.close()
+    assert len(scraped) == 1, scraped
+    assert scraped[0]["result"]["heading"] == "WARC Title", scraped[0]
 
 print("extended_steps_and_transforms: all assertions passed")

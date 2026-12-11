@@ -11,7 +11,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES_DIR = REPO_ROOT / "examples"
 STUBS_PATH = REPO_ROOT / "scraperpy-stubs" / "_scraperpy.pyi"
-DSL_DOC_PATH = REPO_ROOT / "docs" / "dsl-and-steps.md"
+DSL_DOCS_DIR = REPO_ROOT / "docs" / "dsl"
 
 EXPECTED_MODULES = [
     "dsl_syntax_and_composition.py",
@@ -34,6 +34,7 @@ SPLIT_DSL_FILES = [
     "dsl_syntax_and_aliases.dsl",
     "dsl_include.dsl",
     "dsl_control_flow.dsl",
+    "dsl_debugging_and_assertions.dsl",
     "dsl_implicit_root.dsl",
     "dom_selection_and_values.dsl",
     "xpath_tables_and_meta.dsl",
@@ -138,7 +139,9 @@ def test_python_api_complete_coverage() -> None:
 
 
 def test_dsl_steps_and_aliases_complete_coverage() -> None:
-    doc_text = DSL_DOC_PATH.read_text(encoding="utf-8")
+    doc_files = sorted(DSL_DOCS_DIR.rglob("*.md"))
+    assert doc_files, f"No DSL docs found under {DSL_DOCS_DIR}"
+    doc_text = "\n".join(p.read_text(encoding="utf-8") for p in doc_files)
     # Every step or alias documented as `| `name` |` in Section 2 & Section 6
     step_names = {
         m.group(1)

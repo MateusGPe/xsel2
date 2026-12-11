@@ -10,4 +10,5 @@ js_spying_and_debugging = Scraper()
     | exec_scripts("script.telemetry")
     | eval_js("document.querySelector('.title')?.textContent", key="title")
     | js_debug(key="trace")
+    | js_shim_state("shim")
   }
