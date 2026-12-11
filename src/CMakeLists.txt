@@ -188,7 +188,8 @@ if(XSEL_BUILD_WASM AND EMSCRIPTEN)
   endif()
   set_target_properties(xsel2_wasm PROPERTIES
     OUTPUT_NAME "xsel2"
-    SUFFIX ".js")
+    SUFFIX ".js"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
   target_link_options(xsel2_wasm PRIVATE
     "--bind"
     "-sMODULARIZE=1"
