@@ -39,6 +39,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Build & CI Fixes**: Resolved MinGW-w64 build failures in `absl_time_zone` and `cli`, gated third-party warning suppression behind `XSEL_SUPPRESS_THIRD_PARTY_WARNINGS`, output `xsel2` and `xsel2_wasm` binaries to `CMAKE_BINARY_DIR`, capped parallel CMake CI jobs, and added a manual workflow for building/publishing `xsel2-dbg`.
 - **Docs & Examples**: Updated documentation manuals, README, and docs-site styling/content; achieved full Python stub and DSL step coverage across examples and `test_examples.py`.
 
+### DSL Backward Compatibility
+
+Verified against released `v0.5.1`, `v0.6.0`, `v0.7.0`, and `v0.8.0` artifacts across 84 historical `.dsl` fixtures on both `libxml2` and `Lexbor` backends:
+
+- **From `v0.8.0` (39/40 exact match)**: Full syntax and output compatibility; `js_debug` trace output now includes the additive `"needed_mocks"` array.
+- **From `v0.7.0` (34/36 exact match)**: Full syntax compatibility; the two `0.8.0` output changes are full-precision float strings in fuzzy similarity scores (`lev_scores_str`) and RFC 3986 query acceptance of bracketed parameters (e.g., `?filter[color]=blue`) in URL filtering steps.
+- **From `v0.6.0` (4/4 exact match)**: Full syntax and output compatibility.
+- **From `v0.5.1` (2/4 exact match)**: `replace_exact` (unified into `replace` in `0.6.0`) and `jsonpath_replace` (removed in `0.6.0`) are no longer supported.
+
 ## [0.8.0] - 2026-12-06
 
 `0.8.0` is a minor feature and compatibility release superseding the `0.7.1rc1` pre-release. It introduces the dual `Lexbor` / `libxml2` DOM backend, an embedded QuickJS runtime, ~30 new pipeline steps, and several breaking packaging and low-level C++ API changes relative to `0.7.0` and `0.7.1rc1`.
