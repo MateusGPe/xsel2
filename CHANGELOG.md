@@ -4,7 +4,7 @@ All notable changes to `xsel2` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.8.1] - 2026-12-07
+## [0.8.1] - 2026-12-12
 
 ### Added
 
@@ -15,6 +15,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - **Python `_scraperpy_debug` & Typing**: Added `scraperpy.DebugSession`, `scraperpy.HAS_DEBUG_TRACE`, `scraperpy-stubs/_scraperpy_debug.pyi`, `SKBUILD` install rules, and `packages/xsel_debug/**` in `sdist.include`.
   - **WASM Playground Step Trace UI**: Hierarchical step-execution trace viewer with color-coded kind badges, diff chips, and Expand/Collapse controls.
 - **Fluent Python Block Contexts**: Added context-manager (`with`) and callback support for `tee`, `each`, `when_exists`, `unless_exists`, `when_match`, `finalize`, and `use` in `scraperpy` and `scraperpy-stubs/_scraperpy.pyi`.
+- **Browser DOM WASM Backend & MV3 Extension (`XSEL_USE_BROWSER_DOM=ON`)**:
+  - Added the `browser_dom` adapter (`Document`, `Node`, `QueryResult`, `Selector`, `browser_dom_bridge`) and `BrowserJsSession` (with CSP-safe `@cb:<name>` host callback dispatch) to run `xsel2` directly against the live browser DOM and JS engine.
+  - Split WASM entrypoints into `wasm_playground_entry.cpp` (HTML-string/CLI playground) and `wasm_browser_dom_entry.cpp` (live DOM `DomHandle`, `Scraper` builder, `apply_step`, `run_pipeline`, `list_steps`), plus `list_dsl_methods()` and `list_dsl_aliases()` in `step_registry`.
+  - Scaffolded the MV3 browser extension in `packages/browser-extension/` with Proxy-based `xsel2_sdk.js` and `scripts/build_wasm_browser_dom.sh`.
+- **WARC Packing, `.warc.zst`, and `.wacz` Bundle Support**:
+  - Added `StreamDecompressor` / `StreamCompressor` codecs with magic-byte auto-detection in `BufferedStream`, plus `ZstdDecompressor` supporting multi-frame `.warc.zst` streams and embedded skippable dictionary frames.
+  - Added `WarcWriter` / `GzipCompressor` for creating `.warc` and multi-member `.warc.gz` archives from records, local paths, or NDJSON manifests, exposed via CLI (`--pack-warc`, `--pack-inputs`, `--pack-ndjson`, `--pack-base-url`, `--pack-gzip`) and Python (`scraperpy.WarcWriter`).
+  - Added `WaczArchive` (via `miniz`) for transparent streaming of `.wacz` bundles and `datapackage.json` metadata in `WarcReader` and `scraperpy.wacz_metadata`.
+- **QuickJS Needed-Mock Detection & Shim State Recovery**:
+  - Added `JsNeededMockRecord`, `JsDebugReport::needed_mocks`, and `JsDebugConfig::detect_mocks()` to capture missing property/method accesses, unmocked `fetch()` URLs, storage/cookie/`matchMedia` misses, and uncaught `ReferenceError`/`TypeError` exceptions with deduplicated DSL/Python/CLI mock suggestions.
+  - Added `JsShimState` and an extensible shim state registry (`ctx.registerStateProvider` / `ctx.reportNeededMock`) to recover `localStorage`, `sessionStorage`, cookies, `location`, `history`, `fetch` requests, `sendBeacon` payloads, `performance` entries, and new `window` globals across C++, DSL (`js_shim_state`), Python (`js_shim_state`, `js_needed_mocks`, `detect_mocks`), and CLI (`--js-detect-mocks`, `--js-shim-state`, `--js-state-file`).
+- **Full Unicode Case Folding in Fuzzy Matching**: Replaced ASCII-only folding in `xsel::common::decode_codepoints` with `utf8proc` Unicode case folding and NFC composition (`UTF8PROC_CASEFOLD | UTF8PROC_COMPOSE`) when `case_sensitive=false`.
+
+### Changed
+
+- **Modular CMake & Source Layout**: Split the monolithic root `CMakeLists.txt` into `cmake/` modules (`Options.cmake`, `CompilerFlags.cmake`, `Dependencies.cmake`, `PythonTestEnv.cmake`) plus `src/CMakeLists.txt` and `tests/CMakeLists.txt`, and decomposed large source files across `step_registry`, `python` bindings, `steps`, `cli`, and `js/shims`.
+- **Thread-Safe External Step Registry & Lifetime Hardening**: Synchronized the external DSL step registry with `std::shared_mutex`, held `ScraperPy` and `PyBlockContext::sub_` via `std::shared_ptr`, and added `kMaxWalkDepth` guards in `MicrodataStep`.
+
+### Fixed
+
+- **Core, JS, WARC, CLI, and Python Edge Cases**: Propagated `ErrorPolicy` / `error_stream` into `ExecutionContext` and `finalize` steps, forwarded JS limits/shims in `perform_extraction`, guarded QuickJS DOM receivers and `note_dom_mutation`, enforced `BufferedStream` buffer limits/compaction and WARC header validation, fixed Windows stdio binary mode in WARC handling, and tightened CLI/Python argument validation (`os.PathLike` support, GIL releases, and `std::call_once` debug step registration).
+- **Build & CI Fixes**: Resolved MinGW-w64 build failures in `absl_time_zone` and `cli`, gated third-party warning suppression behind `XSEL_SUPPRESS_THIRD_PARTY_WARNINGS`, output `xsel2` and `xsel2_wasm` binaries to `CMAKE_BINARY_DIR`, capped parallel CMake CI jobs, and added a manual workflow for building/publishing `xsel2-dbg`.
+- **Docs & Examples**: Updated documentation manuals, README, and docs-site styling/content; achieved full Python stub and DSL step coverage across examples and `test_examples.py`.
 
 ## [0.8.0] - 2026-12-06
 
