@@ -54,6 +54,7 @@ add_library(scraper STATIC
   scraper/steps/price_bytes_steps.cpp
   scraper/steps/url_steps.cpp
   scraper/steps/js_steps.cpp
+  scraper/js/dom_mut.cpp
   scraper/js/js_debug.cpp)
 
 if(XSEL_USE_PHONE)
@@ -74,7 +75,6 @@ if(XSEL_USE_AES)
 endif()
 if(XSEL_USE_QUICKJS)
   target_sources(scraper PRIVATE
-    scraper/js/dom_mut.cpp
     scraper/js/quickjs_session.cpp
     scraper/js/quickjs_dom_bindings.cpp
     scraper/js/quickjs_debug.cpp)
