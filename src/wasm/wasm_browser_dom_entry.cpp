@@ -254,6 +254,34 @@ jsoncons::json run_dsl_with_trace_dom(const std::string &dsl,
 }
 #endif
 
+lxq::browser::BrowserAttachOptions parse_attach_options(emscripten::val options) {
+  lxq::browser::BrowserAttachOptions opts;
+  opts.observe_mutations = true;
+  opts.auto_sync = true;
+  opts.pierce_shadow_dom = false;
+  if (options.isUndefined() || options.isNull()) {
+    return opts;
+  }
+  if (options.isTrue() || options.isFalse()) {
+    opts.observe_mutations = options.as<bool>();
+    return opts;
+  }
+  auto read_bool = [&](const char *key, bool fallback) {
+    emscripten::val v = options[key];
+    return (v.isUndefined() || v.isNull()) ? fallback : v.as<bool>();
+  };
+  opts.observe_mutations = read_bool("observeMutations", opts.observe_mutations);
+  opts.pierce_shadow_dom = read_bool("pierceShadowDom", opts.pierce_shadow_dom);
+  opts.auto_sync = read_bool("autoSync", opts.auto_sync);
+  return opts;
+}
+
+Document attach_browser_doc(
+    emscripten::val dom_node,
+    emscripten::val options = emscripten::val::undefined()) {
+  return Document::fromBrowserDom(dom_node, parse_attach_options(options));
+}
+
 } // namespace
 
 /// Reusable handle to an attached live browser DOM Document or Element.
@@ -264,7 +292,12 @@ public:
       : doc_(std::make_shared<Document>(std::move(doc))) {}
 
   static DomHandle attach(emscripten::val dom_node) {
-    return DomHandle(Document::fromBrowserDom(dom_node));
+    return DomHandle(attach_browser_doc(dom_node));
+  }
+
+  static DomHandle attachWithOptions(emscripten::val dom_node,
+                                     emscripten::val options) {
+    return DomHandle(attach_browser_doc(dom_node, options));
   }
 
   [[nodiscard]] bool isValid() const noexcept {
@@ -272,6 +305,19 @@ public:
   }
   [[nodiscard]] bool isHtml() const noexcept {
     return doc_ != nullptr && doc_->isHtml();
+  }
+  [[nodiscard]] bool isStale() const noexcept {
+    return doc_ != nullptr && doc_->isStale();
+  }
+  bool sync() { return doc_ != nullptr && doc_->sync(); }
+  bool syncIfStale() { return doc_ != nullptr && doc_->syncIfStale(); }
+  void setAutoSync(bool enabled) noexcept {
+    if (doc_ != nullptr) {
+      doc_->setAutoSync(enabled);
+    }
+  }
+  [[nodiscard]] bool autoSync() const noexcept {
+    return doc_ != nullptr && doc_->autoSync();
   }
   void dispose() noexcept { doc_.reset(); }
 
@@ -304,7 +350,7 @@ public:
                      bool compact) {
     const auto start = std::chrono::steady_clock::now();
     try {
-      Document doc = Document::fromBrowserDom(dom_node);
+      Document doc = attach_browser_doc(dom_node);
       jsoncons::json out = jsoncons::json::object();
       builder_.scrape_document(doc, out,
                                scraper_name.empty() ? "js" : scraper_name);
@@ -344,7 +390,7 @@ std::string run_dsl(emscripten::val dom_node, const std::string &dsl,
                     const std::string &scraper_name, bool compact) {
   const auto start = std::chrono::steady_clock::now();
   try {
-    Document doc = Document::fromBrowserDom(dom_node);
+    Document doc = attach_browser_doc(dom_node);
     scraper::dsl::DslParser parser;
     auto scrapers = parser.parse(dsl);
     const jsoncons::json out = run_dsl_scrapers_dom(scrapers, scraper_name, doc);
@@ -385,7 +431,7 @@ std::string run_selector(emscripten::val dom_node, const std::string &selector,
     if (selector.empty()) {
       throw std::runtime_error("CSS selector cannot be empty.");
     }
-    Document doc = Document::fromBrowserDom(dom_node);
+    Document doc = attach_browser_doc(dom_node);
     auto builder = xsel::cli::make_quick_selector_builder(selector);
     jsoncons::json out = jsoncons::json::object();
     builder.scrape_document(doc, out, "selector");
@@ -498,7 +544,7 @@ std::string run_pipeline(emscripten::val dom_node,
     }
 
     if (has_dom) {
-      Document doc = Document::fromBrowserDom(dom_node);
+      Document doc = attach_browser_doc(dom_node);
       jsoncons::json out = jsoncons::json::object();
       builder.scrape_document(doc, out, "pipeline");
       return make_envelope(true, xsel::cli::format_json(out, compact), "",
@@ -575,7 +621,7 @@ std::string run_dsl_trace(emscripten::val dom_node, const std::string &dsl,
   const auto start = std::chrono::steady_clock::now();
   try {
 #ifdef XSEL_ENABLE_DEBUG_TRACE
-    Document doc = Document::fromBrowserDom(dom_node);
+    Document doc = attach_browser_doc(dom_node);
     jsoncons::json trace_json = jsoncons::json::object();
     const jsoncons::json out =
         run_dsl_with_trace_dom(dsl, scraper_name, doc, trace_json);
@@ -603,8 +649,14 @@ std::string run_dsl_trace(emscripten::val dom_node, const std::string &dsl,
 EMSCRIPTEN_BINDINGS(xsel2_browser_dom_wasm_module) {
   emscripten::class_<DomHandle>("DomHandle")
       .class_function("attach", &DomHandle::attach)
+      .class_function("attachWithOptions", &DomHandle::attachWithOptions)
       .function("isValid", &DomHandle::isValid)
       .function("isHtml", &DomHandle::isHtml)
+      .function("isStale", &DomHandle::isStale)
+      .function("sync", &DomHandle::sync)
+      .function("syncIfStale", &DomHandle::syncIfStale)
+      .function("setAutoSync", &DomHandle::setAutoSync)
+      .function("autoSync", &DomHandle::autoSync)
       .function("dispose", &DomHandle::dispose);
 
   emscripten::class_<JsScraper>("Scraper")

@@ -127,6 +127,8 @@
                 "CMAKE_BUILD_TYPE": "Release",
                 "XSEL_BUILD_WASM": "ON",
                 "XSEL_USE_BROWSER_DOM": "ON",
+                "LXML2_QUERY_BACKEND": "BROWSER",
+                "XSEL_USE_XPATH3": "ON",
                 "BUILD_TESTING": "OFF"
             }
         }

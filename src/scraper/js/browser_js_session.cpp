@@ -1,4 +1,4 @@
-#include "browser_dom_bridge.hpp"
+#include <lxml2-query.h>
 #include "scraper/js/js_session.hpp"
 #include <emscripten.h>
 #include <emscripten/val.h>
@@ -12,7 +12,8 @@ namespace {
 
 // clang-format off
 EM_JS(char *, js_eval_with_bindings,
-      (uint32_t doc_id, uint32_t node_id, uint32_t script_id,
+      (emscripten::EM_VAL doc_handle, emscripten::EM_VAL node_handle,
+       emscripten::EM_VAL script_handle,
        const char *code_ptr, int code_len,
        const char *values_json_ptr, int values_json_len,
        const char *dict_json_ptr, int dict_json_len,
@@ -20,11 +21,12 @@ EM_JS(char *, js_eval_with_bindings,
   const code = UTF8ToString(code_ptr, code_len);
   const values = JSON.parse(UTF8ToString(values_json_ptr, values_json_len));
   const dict = JSON.parse(UTF8ToString(dict_json_ptr, dict_json_len));
-  const reg = globalThis.__xsel2Dom;
-  const entry = reg ? reg.docs.get(doc_id) : null;
-  const doc = entry ? entry.doc : (typeof document !== 'undefined' ? document : null);
-  const node = (node_id !== 0 && reg) ? reg.get(doc_id, node_id) : null;
-  const currentScript = (script_id !== 0 && reg) ? reg.get(doc_id, script_id) : null;
+  const rawDoc = Emval.toValue(doc_handle);
+  const doc = (rawDoc !== null && rawDoc !== undefined)
+      ? rawDoc
+      : (typeof document !== 'undefined' ? document : null);
+  const node = Emval.toValue(node_handle) ?? null;
+  const currentScript = Emval.toValue(script_handle) ?? null;
 
   try {
     let result;
@@ -109,10 +111,15 @@ public:
   JsEvalResult eval(std::string_view code, const JsEvalBindings &bindings,
                     std::string_view filename) override {
     (void)filename;
-    const uint32_t doc_id = doc_ != nullptr ? doc_->doc_id : 0;
-    const uint32_t node_id = bindings.node != nullptr ? bindings.node->node_id : 0;
-    const uint32_t script_id =
-        bindings.current_script != nullptr ? bindings.current_script->node_id : 0;
+    emscripten::val js_doc =
+        doc_ != nullptr ? lxq::browser::getDocVal(doc_) : emscripten::val::null();
+    emscripten::val js_node = bindings.node != nullptr
+                                  ? lxq::browser::getNodeVal(bindings.node)
+                                  : emscripten::val::null();
+    emscripten::val js_script =
+        bindings.current_script != nullptr
+            ? lxq::browser::getNodeVal(bindings.current_script)
+            : emscripten::val::null();
 
     jsoncons::json vals_json = jsoncons::json::array();
     if (bindings.values != nullptr) {
@@ -132,7 +139,8 @@ public:
     int has_value = 0;
     int is_error = 0;
     char *raw = js_eval_with_bindings(
-        doc_id, node_id, script_id, code.data(), static_cast<int>(code.size()),
+        js_doc.as_handle(), js_node.as_handle(), js_script.as_handle(),
+        code.data(), static_cast<int>(code.size()),
         vals_str.data(), static_cast<int>(vals_str.size()), dict_str.data(),
         static_cast<int>(dict_str.size()), &has_value, &is_error);
 

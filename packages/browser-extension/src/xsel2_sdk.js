@@ -131,13 +131,25 @@ export async function initXsel2(options = {}) {
     return proxy;
   }
 
-  function attachDom(domNode) {
-    const handle = mod.DomHandle.attach(domNode);
+  function attachDom(domNode, options) {
+    const handle =
+      options !== undefined
+        ? mod.DomHandle.attachWithOptions(domNode, options)
+        : mod.DomHandle.attach(domNode);
     let disposed = false;
     return {
       _native: handle,
       isValid: () => !disposed && handle.isValid(),
       isHtml: () => !disposed && handle.isHtml(),
+      isStale: () => !disposed && handle.isStale(),
+      sync: () => !disposed && handle.sync(),
+      syncIfStale: () => !disposed && handle.syncIfStale(),
+      setAutoSync: (enabled) => {
+        if (!disposed) {
+          handle.setAutoSync(!!enabled);
+        }
+      },
+      autoSync: () => !disposed && handle.autoSync(),
       dispose: () => {
         if (!disposed) {
           disposed = true;

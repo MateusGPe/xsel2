@@ -140,23 +140,21 @@ CPMAddPackage(
     "BUILD_SHARED_LIBS OFF"
     "UTF8PROC_ENABLE_TESTING OFF")
 
-if(NOT XSEL_USE_BROWSER_DOM)
-  CPMAddPackage(
-    NAME lxml2_query
-    GITHUB_REPOSITORY MateusGPe/lxml2-query
-    GIT_TAG lexbor
-    GIT_SHALLOW TRUE
-    SYSTEM ON
-    OPTIONS
-      "LXML2_QUERY_BACKEND ${LXML2_QUERY_BACKEND}"
-      "LXML2_QUERY_XPATH3 ${XSEL_USE_XPATH3}"
-      "LXML2_QUERY_PUBLIC_XPATH_DEPS ${XSEL_USE_XPATH3}")
+CPMAddPackage(
+  NAME lxml2_query
+  GITHUB_REPOSITORY MateusGPe/lxml2-query
+  GIT_TAG dev
+  GIT_SHALLOW TRUE
+  SYSTEM ON
+  OPTIONS
+    "LXML2_QUERY_BACKEND ${LXML2_QUERY_BACKEND}"
+    "LXML2_QUERY_XPATH3 ${XSEL_USE_XPATH3}"
+    "LXML2_QUERY_PUBLIC_XPATH_DEPS ${XSEL_USE_XPATH3}")
 
-  if(TARGET lxml2-query)
-    # GCC 15+ no longer transitively provides <cstdint> in TagSelector.cpp.
-    target_compile_options(lxml2-query PRIVATE
-      $<$<CXX_COMPILER_ID:GNU,Clang>:-include cstdint>)
-  endif()
+if(TARGET lxml2-query)
+  # GCC 15+ no longer transitively provides <cstdint> in TagSelector.cpp.
+  target_compile_options(lxml2-query PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-include cstdint>)
 endif()
 
 if(XSEL_USE_QUICKJS)
