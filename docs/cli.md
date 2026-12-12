@@ -64,12 +64,12 @@ GitHub release archives ship three `xsel2` CLI variants (renamed in `0.8.0` from
 | `-s`, `--selector <css>` | Yes (unless `-d` or `-e`) | Quick single-selector extraction (`Select(selector, "matches").Text().Squish().Set("text")`) |
 | `--html <file\|str\|->` | No | HTML input file, inline HTML string, or `-` for `stdin` (defaults to `stdin` when omitted) |
 | `-c`, `--compact` | No | Emit single-line compact JSON instead of pretty-printed JSON |
-| `--batch <files...>` | No | Process one or more HTML/XML files (mutually exclusive with `--html`) |
-| `--ndjson` | No | Batch output: one compact JSON object `{"file":..., "result":...}` per line on `stdout` (default) |
-| `--json-array` | No | Batch output: single JSON array `[{"file":..., "result":...}, ...]` on `stdout` |
-| `--json-object` | No | Batch output: single JSON object keyed by file path on `stdout` |
-| `--out-dir <dir>` | No | Batch output: write `<dir>/<filename>.json` for each input file |
-| `-j`, `--threads <N>` | No | Worker thread count for `--batch` (default `1`; `0` = auto-detect hardware concurrency) |
+| `--batch <files...>` | No | Process one or more HTML/XML files (mutually exclusive with `--html` and `--warc`) |
+| `--ndjson` | No | Batch/WARC output: one compact JSON object per line on `stdout` (default) |
+| `--json-array` | No | Batch/WARC output: single JSON array on `stdout` |
+| `--json-object` | No | Batch/WARC output: single JSON object keyed by file path / URL on `stdout` |
+| `--out-dir <dir>` | No | Batch/WARC output: write `<dir>/<filename>.json` (or `record_N.json` for WARC) |
+| `-j`, `--threads <N>` | No | Worker thread count for `--batch` and `--warc` (default `1`; `0` = auto-detect hardware concurrency) |
 | `--metrics` | No | Print JSON extraction metrics (`ExtractionMetrics`) to `stderr` |
 | `--metrics-file <path>` | No | Write JSON extraction metrics to `<path>` |
 | `--strict-js` | No | Fail visibly on `js_block` / `parse_js` degradation (prefix miss, unbalanced braces, depth overflow, or scan/token limit) |
@@ -78,6 +78,7 @@ GitHub release archives ship three `xsel2` CLI variants (renamed in `0.8.0` from
 | `--js-timeout-ms <N>` | No | QuickJS script execution timeout in milliseconds (`0` = default) |
 | `--js-memory-mb <N>` | No | QuickJS runtime memory limit in megabytes (`0` = default) |
 | `--js-url <url>` | No | Set `window.location.href` / `document.URL` for QuickJS sessions |
+| `--js-shim-config <json>` | No | JSON string configuring `JsShimConfig` for QuickJS browser shims |
 | `--js-debug` | No | Enable JS debug tracing (calls, DOM mutations, missing accesses, console) |
 | `--js-trace-file <path>` | No | Write JSON JS debug trace report to `<path>` |
 | `--js-strict-missing` | No | Throw on missing JS property/method access |
@@ -127,7 +128,7 @@ cat examples/sample.html | xsel2 -d examples/product.dsl -n summary -c
 **Output (stdout)**
 
 ```json
-{"matches":[{"text":"Hello"}]}
+{"matches":{"text":"Hello"}}
 
 {
   "title": "Mechanical Keyboard Pro",
@@ -211,7 +212,7 @@ xsel2 -d examples/js_json_and_csv.dsl --html examples/js_digger_json_csv_queries
 
 ## Limitations
 
-- **Quick CSS mode (`-s`) scope**: `-s` only selects elements and extracts text or `-a` attributes; use `-d <file.dsl>` for regex, JS digger, QuickJS, XPath, JSON/CSV, or control-flow pipelines.
+- **Quick CSS mode (`-s`) scope**: `-s` only selects elements and extracts normalized text (`Select(selector, "matches").Text().Squish().Set("text")`); use `-d <file.dsl>` or `-e <dsl>` for attributes, regex, JS digger, QuickJS, XPath, JSON/CSV, or control-flow pipelines.
 - **Digger vs. QuickJS**: `js_block` and `parse_js` do not execute JavaScript and enforce `MAX_PARSE_DEPTH = 512`; `exec_scripts` and `eval_js` execute JS inside sandboxed QuickJS (`XSEL_USE_QUICKJS=ON`) with offline `fetch` mocks (`js_mock_fetch`). Regex steps use `re2` (no lookahead/lookbehind/backreferences).
 
 ---

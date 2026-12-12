@@ -160,7 +160,7 @@ wheels = [
 
 [[package]]
 name = "xsel2"
-version = "0.8.1"
+version = "0.8.1rc1"
 source = { editable = "." }
 
 [package.optional-dependencies]

@@ -10,7 +10,7 @@
 
 <br clear="left" />
 
-`xsel2` ships **150 built-in pipeline steps** and **18 aliases** that operate on the per-node `values` stack, the `dict` output object, or the document-level `dest` JSON tree.
+`xsel2` ships **151 built-in pipeline steps** and **18 aliases** that operate on the per-node `values` stack, the `dict` output object, or the document-level `dest` JSON tree.
 
 > [!TIP]
 > **How to read step signatures**

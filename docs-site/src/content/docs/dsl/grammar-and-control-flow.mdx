@@ -59,7 +59,7 @@ s = Scraper().select("article")
 | `[-1]` | `last(1)` | **Caveat**: Any negative index other than `-1` (e.g., `[-2]`) throws at parse time. |
 | `-> "key"`, `>> "key"`, `as "key"` | `set("key")` | Always uses default `type="string"`. For typed `set`, call `set("key", "int")` or `as("key", "int")`. |
 
-## Complete Alias Table (17 Aliases)
+## Complete Alias Table (18 Step Aliases + `branch`)
 
 | Alias | Canonical Step | Notes |
 | --- | --- | --- |
@@ -79,7 +79,9 @@ s = Scraper().select("article")
 | `url_join` | `resolve_url` | RFC 3986 relative URL resolution |
 | `inner_html` | `html` | Extracts inner (or outer if `outer=true`) HTML |
 | `fields` | `extract_fields` | Single-pass multi-selector extraction into `dict` |
-| `branch` | `tee` | Runs sub-chain on a copy of `values` |
+| `cf_decode_email` | `decode_cf_email` | Decodes Cloudflare `data-cfemail` / `email-protection#...` hex strings |
+| `str_reverse` | `reverse_text` | Reverses each string by UTF-8 codepoints |
+| `branch` | `tee` | Parser-level block alias; runs sub-chain on a copy of `values` |
 
 ## Composition, Branching & Control Flow
 

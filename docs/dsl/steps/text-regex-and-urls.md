@@ -66,7 +66,7 @@ All steps in this section operate in-place on `values` (except `split`, which ex
 
 ### `unescape(url_decode=true)`
 - **Behavior**: Decodes C/JSON backslash escapes (`\n`, `\r`, `\t`, `\b`, `\f`, `\\`, `\"`, `\'`, `\/`, `\uXXXX` including UTF-16 surrogate pairs) and, when `url_decode=true`, decodes `%XX` hex sequences.
-- **Caveats**: Does **not** decode HTML entities like `&amp;` (those are already decoded by `libxml2` when extracting `text`/`attr`). Note `url_decode` does not convert `+` to space (unlike `query_param`).
+- **Caveats**: Does **not** decode HTML entities like `&amp;` (those are already decoded by the DOM backend when extracting `text`/`attr`). Note `url_decode` does not convert `+` to space (unlike `query_param`).
 - **Example**: `$("script") { text | unescape(url_decode=false) -> "raw" }`
 
 ### `replace(from, to="", first_only=false)` / `replace(mapping)`
@@ -189,7 +189,7 @@ All steps in this section operate in-place on `values` (except `split`, which ex
 
 ## URL & Web Normalization
 
-URL steps process `values` (and `dict` for `query_params`) via `libxml2`'s RFC 3986 URI parser (`xmlBuildURI`, `xmlParseURI`, `xmlSaveUri`). `query_params`, `strip_query`, and `filter_urls` also include fallbacks for URLs with unencoded `[` or `]` in query strings.
+URL steps process `values` (and `dict` for `query_params`) via `xsel2`'s self-contained RFC 3986 URI parser (`src/common/uri_utils.hpp`). `query_params`, `strip_query`, and `filter_urls` also include fallbacks for URLs with unencoded `[` or `]` in query strings.
 
 | Step | Parameters & Defaults | Aliases | Notes |
 | --- | --- | --- | --- |

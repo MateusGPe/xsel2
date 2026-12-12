@@ -99,7 +99,7 @@
   ```
 
 ### `html(outer=false)` / `inner_html` & `outer_html()` `values`
-- **Behavior**: Serializes the current node's HTML via `libxml2` `htmlNodeDump` and appends it to `values`.
+- **Behavior**: Serializes the current node's HTML via the active DOM backend and appends it to `values`.
   - `html(outer=false)` (`inner_html` alias): dumps all child nodes (`outer=false`) or the node itself (`outer=true`).
   - `outer_html()`: canonical shorthand for `html(outer=true)`.
 - **Example**: `$("div.rich") { inner_html -> "body_html" }`
@@ -144,7 +144,7 @@
 
 | Step | Parameters & Defaults | Mutates | Notes |
 | --- | --- | --- | --- |
-| `xpath` | `(expr, attr="")` | Appends to `values` | `libxml2` XPath 1.0 |
+| `xpath` | `(expr, attr="")` | Appends to `values` | `libxml2` XPath 1.0 (or XPath 3.1 under Lexbor) |
 | `xpath3` | `(expr, attr="")` | Appends to `values` | `lxml2-query` XPath 3.1 (when `XSEL_USE_XPATH3=ON`) |
 | `table` | `(key="", header=true, normalize_headers=false, trim_cells=true)` | `values` (or `dict[key]` + clears `values`) | `colspan` up to 64 |
 | `dl` | `(key="", normalize_keys=false, trim_values=true, collapse_single=true)` | `values` (or `dict[key]` + clears `values`) | `<dl>/<dt>/<dd>` key-value extraction |
@@ -209,7 +209,7 @@
 - **Behavior**: Extracts the current `<form>` (as a 1-element array) or all descendant `<form>` elements into a JSON array of form objects (`id`, `name`, `action`, `method` defaulting to `"GET"`, `enctype`, and `fields`).
   - `fields` includes `<input>`, `<textarea>`, `<select>`, and `<button>` controls in DOM order (skipping nested `<form>`s).
   - `include_hidden=false` skips `<input type="hidden">`; `include_options=true` includes `<select>` `<option>` lists (`value`, `text`, `selected`).
-  - If `base_url != ""`, resolves relative `action` URLs via `xmlBuildURI`.
+  - If `base_url != ""`, resolves relative `action` URLs via RFC 3986 URI resolution.
   - If `key != ""`: writes native JSON array to `dict[key]` and **clears `values`**.
   - If `key == ""`: pushes serialized JSON string into `values`.
 - **Example**: `$("body") { forms(key="forms", base_url="https://example.com") }`

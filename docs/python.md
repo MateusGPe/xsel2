@@ -63,9 +63,16 @@ See `./scripts/pack_python.sh --help` for options (`--wheel-only`, `--sdist-only
 | `__version__` | String | Installed `scraperpy` / `_scraperpy` package version |
 | `DOM_BACKEND` | String | Active DOM parser backend (`"lexbor"` or `"libxml2"`) |
 | `HAS_QUICKJS` | Bool | `True` when built with embedded QuickJS (`exec_scripts`, `eval_js`) |
+| `HAS_WARC` | Bool | `True` when built with WARC/WACZ support (`XSEL_USE_WARC=ON`) |
+| `HAS_DEBUG_TRACE` | Bool | `True` when built with step-execution debugging (`XSEL_ENABLE_DEBUG_TRACE=ON`) |
 | `ScraperPy` | Class | Fluent HTML/XML scraping & transformation pipeline |
 | `Document` | Class | Parsed HTML/XML DOM (`Document.from_string`, `Document.from_file`) for single-parse reuse |
 | `scrape_many(scrapers, html)` | Function | Parses `html` once and executes every `ScraperPy` in `scrapers` on the shared `Document` |
+| `WarcReader` | Class | Streaming `.warc`, `.warc.gz`, `.warc.zst`, and `.wacz` archive reader (when `HAS_WARC`) |
+| `WarcWriter` | Class | `.warc` / `.warc.gz` archive writer (when `HAS_WARC`) |
+| `WarcRecord` | Class | Parsed WARC/HTTP record yielded by `WarcReader` (when `HAS_WARC`) |
+| `scrape_warc(...)` | Function | Streams and scrapes matching WARC/WACZ records with GIL released (when `HAS_WARC`) |
+| `DebugSession` | Class | Step-execution tracer and breakpoint debugger (when `HAS_DEBUG_TRACE`) |
 | `Value` | Enum | Extraction target for `find` / `find_all` (`Text`, `OwnText`, `Attribute`, `ElementExists`, `AttributeExists`, `Adjacent`) |
 | `InsertMode` | Enum | Collision handling when writing keys (`Default`, `Overwrite`, `AppendToList`, `UniqueSuffix`, `Merge`) |
 | `InsertOptions` | Class | Controls `mode`, `allow_empty`, and `nested_path` on `set`, `count`, `parse_js`, and structured extraction steps |
@@ -116,7 +123,7 @@ data = s.from_file("examples/sample.html")
 
 For the full list of pipeline steps and their parameters, see the [Pipeline Steps Reference](dsl/steps-reference.md). Keep these Python-specific notes in mind:
 
-- **Full step coverage**: All 150 registered pipeline steps (including `closest`, `parent`, `siblings`, `lists`, `headings`, `format_date`, `parse_price`, `parse_bytes`, `normalize_url`, `set_query_param`, `merge_query_params`, `url_encode`, `url_decode`, `truncate`, `strip_control_chars`, `hex_encode`, `hex_decode`, `hmac_sha256`, `regex_split`, `regex_count`, `filter_all`, `unflatten_keys`, `json_pointer`, `json_merge_patch`, `json_patch`, `group_by`, `exec_scripts`, `eval_js`, `js_mock*`, `js_spy`, `js_debug`, etc.) plus `include(other_scraper)` and the Python aliases `normalize_whitespace`, `extract_js_block`, `extract_js_blocks`, and `fields` are exposed as methods on `ScraperPy`.
+- **Full step coverage**: All 151 registered pipeline steps (including `closest`, `parent`, `siblings`, `lists`, `headings`, `format_date`, `parse_price`, `parse_bytes`, `normalize_url`, `set_query_param`, `merge_query_params`, `url_encode`, `url_decode`, `truncate`, `strip_control_chars`, `hex_encode`, `hex_decode`, `hmac_sha256`, `regex_split`, `regex_count`, `filter_all`, `unflatten_keys`, `json_pointer`, `json_merge_patch`, `json_patch`, `group_by`, `exec_scripts`, `eval_js`, `js_mock*`, `js_spy`, `js_debug`, `js_shim_state`, etc.) plus `include(other_scraper)` and the Python aliases `normalize_whitespace`, `extract_js_block`, `extract_js_blocks`, and `fields` are exposed as methods on `ScraperPy`.
 - **DSL-only syntax & block constructs**: Top-level `let` / `pipe` + `use(...)`, shorthand operators (`$`, `@`, `??`, `[i]`, `->`, `>>`, `as`), block-scoped control flow (`tee { ... }` / `branch { ... }`, `each(...) { ... }`, `when_exists(...) { ... }`, `unless_exists(...) { ... }`, `when_match(...) { ... }`, `finalize { ... }`), and short DSL aliases (`strip`, `clean`, `sub`, `grep`, `extract`, `limit`, `dedup`, `json`, `to_number`, `url_join`, `inner_html`) are `.dsl` parser features. Use `parse_dsl_string` / `load_scrapers` to run block-scoped DSL constructs from Python, or call canonical method names directly on `ScraperPy`.
 - **`InsertOptions` parameter order**: On `ScraperPy`, `set`, `count`, `parse_js`, `regex_groups`, `parse_number`, `parse_duration`, `attrs`, `table`, `dl`, `forms`, `microdata`, `extract_links`, `extract_media`, `readability`, `extract_meta`, `rdfa`, `microformats`, `coins`, and `parse_date` accept an `opts: InsertOptions` parameter. Note that `ScraperPy.set(name, opts=..., type="string")` puts `opts` second, so pass `type` as a keyword argument in Python (e.g., `s.set("qty", type="int")`).
 
@@ -186,8 +193,8 @@ s.reset_metrics()
 | `set_js_url` | `(url: str) -> None` | Set `window.location.href` / `document.URL` for QuickJS sessions |
 | `set_js_browser_shims` | `(enabled: bool = True) -> None` | Enable/disable browser DOM/BOM shims in QuickJS |
 | `exec_scripts` | `(selector="script", ignore_errors=False) -> ScraperPy` | Execute inline `<script>` elements inside QuickJS |
-| `eval_js` | `(code: str, key: str = "", opts=...) -> ScraperPy` | Evaluate JS snippet with `node`, `document`, `values`, `dict` |
-| `js_debug` | `(key: str = "", opts=...) -> ScraperPy` | Emit QuickJS session debug report into `dict[key]` or `values` |
+| `eval_js` | `(code: str, key: str = "") -> ScraperPy` | Evaluate JS snippet with `node`, `document`, `values`, `dict` |
+| `js_debug` | `(key: str = "") -> ScraperPy` | Emit QuickJS session debug report into `dict[key]` or `values` |
 | `js_debug_report` | `() -> dict` | Return the structured QuickJS debug report from the last run |
 
 ---
@@ -393,8 +400,8 @@ s = scraperpy.ScraperPy().select("article.product")
 with s.tee() as t:
     t.find("h1").trim().set("title")
 with s.when_exists(".sale-badge") as w:
-    w.find(".sale-badge").text().set("badge")
-with s.each("ul.tags li", "tags") as item:
+    w.find(".sale-badge").set("badge")
+with s.each("ul.tags li", key="tags") as item:
     item.text().trim().set("label")
 ```
 

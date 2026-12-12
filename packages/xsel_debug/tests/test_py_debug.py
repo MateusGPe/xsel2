@@ -45,7 +45,7 @@ def test_scraperpy_reexports_debug_session():
 
     assert scraperpy.HAS_DEBUG_TRACE is True
     assert scraperpy.DebugSession is dbg.DebugSession
-    assert scraperpy.__version__ == "0.8.1"
+    assert scraperpy.__version__ == "0.8.1rc1"
 
 
 def test_py_debug_breakpoint_receives_slots_and_rejects_ambiguous_scraper():

@@ -6,7 +6,7 @@ tableOfContents: false
 
 import XselPlayground from '../../components/XselPlayground.astro';
 
-Run the real C++20 `xsel2` engine (`libxml2`, `lxml2-query`, `RE2`, `utf8proc`, `abseil-cpp`, `jsoncons`) compiled to WebAssembly—no server round-trips.
+Run the real C++20 `xsel2` engine (`libxml2`, `lxml2-query`, `RE2`, `utf8proc`, `abseil-cpp`, `jsoncons`, `QuickJS`, `xsel_debug`) compiled to WebAssembly—no server round-trips.
 
 <XselPlayground fullPage />
 
@@ -20,7 +20,7 @@ Run the real C++20 `xsel2` engine (`libxml2`, `lxml2-query`, `RE2`, `utf8proc`, 
 
 - **Browser WASM sandbox**: Runs single-threaded and in-memory only—there is no local filesystem access, no network/HTTP fetching, and no `--batch` / `-j` parallelism.
 - **Memory & parser bounds**: Large HTML/JS payloads are constrained by browser WASM linear memory in addition to `MAX_PARSE_DEPTH = 512` and `MAX_JSON_DEPTH = 512`.
-- **Static input**: Like native `xsel2`, the Playground does not execute JavaScript inside the **HTML Input** buffer; `js_block` and `parse_js` parse `<script>` literals heuristically.
+- **Heuristic vs. QuickJS**: `js_block` and `parse_js` parse `<script>` literals heuristically without a JS runtime, while `exec_scripts` and `eval_js` run inside the embedded QuickJS sandbox (with offline `fetch` mocks via `js_mock_fetch` and no live network I/O).
 
 ## Degradation Detection
 

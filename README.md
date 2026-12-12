@@ -157,7 +157,7 @@ See [`xsel2` DSL Mental Model](https://github.com/MateusGPe/xsel2/blob/main/docs
 - **Telemetry, Error Policies & Safety Limits**: `ErrorPolicy` (`LogAndContinue`, `ThrowOnError`, `CollectErrors`), 25-counter `ExtractionMetrics` (`--metrics`, `--metrics-file`), `--strict-js`, `--max-scan-bytes`, `--max-digger-tokens`, QuickJS sandbox bounds (`--js-timeout-ms`, `--js-memory-mb`, `--js-debug`), and optional `xsel_debug` step-execution tracing (`xsel2-dbg`, `DebugSession`, `-e/--eval`).
 - **5 Targets**: Multi-threaded CLI (`xsel2 --batch -j 0`, `xsel2 --warc`, `xsel2 -e '...'`, plus `xsel2-dbg` when built with `XSEL_ENABLE_DEBUG_TRACE=ON`), Python bindings (`scraperpy` with `.pyi` stubs), C++20 static libraries (`xsel_common`, `digger`, `xsel_query`, `scraper`, `warc`), WebAssembly (`xsel2` Playground with Step Trace UI), and an **MV3 Browser Extension** (`packages/browser-extension/` with `xsel2_sdk.js` & CSP-safe `@cb:` callbacks).
 
-See the [Complete Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) for the full categorized matrix of all 150 steps, 18 aliases, CLI flags, Python symbols, C++ APIs, and CMake options.
+See the [Complete Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) for the full categorized matrix of all 151 steps, 18 aliases, CLI flags, Python symbols, C++ APIs, and CMake options.
 
 ---
 
@@ -168,7 +168,7 @@ See the [Complete Features Catalog](https://github.com/MateusGPe/xsel2/blob/main
 | [Website & Interactive Docs](https://mateusgpe.github.io/xsel2/) | Full documentation site |
 | [Live WASM Playground](https://mateusgpe.github.io/xsel2/playground/) | Interactive browser-based `xsel2` DSL & HTML playground |
 | [Quickstart](https://github.com/MateusGPe/xsel2/blob/main/docs/quickstart.md) | Prerequisites, CMake presets, helper scripts, building, testing, and 5-minute walkthrough |
-| [Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) | Complete categorized inventory of all 150 steps, 18 aliases, CLI flags, Python symbols, C++20 APIs, and CMake options |
+| [Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) | Complete categorized inventory of all 151 steps, 18 aliases, CLI flags, Python symbols, C++20 APIs, and CMake options |
 | [CLI Reference](https://github.com/MateusGPe/xsel2/blob/main/docs/cli.md) | `xsel2` CLI (single input, `stdin` pipe, and multi-threaded `--batch`) |
 | [Python Bindings (`scraperpy`)](https://github.com/MateusGPe/xsel2/blob/main/docs/python.md) | `ScraperPy`, `Document`, `scrape_many`, `InsertMode`, `AhoCorasick`, `.dsl` loading, JSON queries, and `pip`/`uv` packaging |
 | [`xsel2` DSL Manual](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/mental-model.md) | [Mental Model](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/mental-model.md), [Grammar & Control Flow](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/grammar-and-control-flow.md), and [Pipeline Steps Reference](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/steps-reference.md) |
@@ -210,7 +210,7 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-Or run `./scripts/build_and_test.sh`. `CMakePresets.json` also provides `release`, `asan-ubsan`, `lexbor`, `lexbor-release`, `lite`, `lite-release`, and `full` presets. To build/install the `scraperpy` Python package via `scikit-build-core`, run `uv pip install .` (or `./scripts/pack_python.sh --clean --test`). See [Quickstart](https://github.com/MateusGPe/xsel2/blob/main/docs/quickstart.md) for install, helper scripts, and preset details.
+Or run `./scripts/build_and_test.sh`. `CMakePresets.json` also provides `release`, `asan-ubsan`, `lexbor`, `lexbor-release`, `lite`, `lite-release`, `full`, `debug-trace`, and `wasm-browser-dom` presets. To build/install the `scraperpy` Python package via `scikit-build-core`, run `uv pip install .` (or `./scripts/pack_python.sh --clean --test`). See [Quickstart](https://github.com/MateusGPe/xsel2/blob/main/docs/quickstart.md) for install, helper scripts, and preset details.
 
 To run the repository Python examples against a local CMake build:
 
@@ -228,8 +228,11 @@ PYTHONPATH=build:. python3 examples/all_steps_showcase.py
 - `src/digger/` — Tokenizer, scalar parser, and JS/JSON object digger
 - `src/query/` — JMESPath and JSONPath query engine
 - `src/scraper/` — Extraction pipeline, merge logic, DSL parser, and pipeline steps
+- `src/warc/` — WARC/WACZ archive reader, writer, and stream codecs
+- `src/wasm/` — WebAssembly bindings for the Playground and Browser DOM extension
 - `src/cli/` — `xsel2` executable
 - `src/python/` — `pybind11` bindings (`_scraperpy`)
+- `packages/` — `xsel_debug` (`xsel2-dbg`, `_scraperpy_debug`) and MV3 browser extension (`browser-extension/`)
 - `scraperpy/` & `scraperpy-stubs/` — Python wrapper, `py.typed`, and `.pyi` type stubs
 - `scripts/` — Build, test, and Python wheel packaging helper scripts (`build.sh`, `test.sh`, `build_and_test.sh`, `pack_python.sh`)
 - `docs/` & `examples/` — User guides, API references, and runnable examples

@@ -224,7 +224,7 @@ Dictionary and JSON transformation steps (`cast_keys` through `json_schema`) run
 | `eval_js` | `(code, key="")` | `dict[key]` or `values` | Evaluates JS `code` with `node`, `document`, `values`, and `dict` in scope |
 | `js_mock` | `(path, value)` | JS session | Sets a JSON `value` at a dotted JS `path` (e.g. `"window.config.tier"`) |
 | `js_mock_fn` | `(path, code)` | JS session | Installs a JS function defined by `code` at dotted `path` |
-| `js_mock_fetch` | `(pattern, status=200, body="")` | JS session | Registers an offline `fetch()` mock matching URL `pattern` |
+| `js_mock_fetch` | `(pattern, status=200, body="", headers={})` | JS session | Registers an offline `fetch()` mock matching URL `pattern` |
 | `js_spy` | `(path)` | JS session | Installs a call spy on dotted JS `path` |
 | `js_debug` | `(key="")` | `dict[key]` or `values` | Emits the session's JSON debug report (calls, DOM mutations, missing accesses, needed mocks, console) |
 | `js_shim_state` | `(key="")` | `dict[key]` or `values` | Recovers browser shim state (`localStorage`, `sessionStorage`, `cookies`, `location`, `history`, `fetch` requests, `sendBeacon`, `performance`, and new `window` globals) as JSON |

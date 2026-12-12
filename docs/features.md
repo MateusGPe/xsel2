@@ -52,7 +52,7 @@
   - `-> "key"` (`set`), `>> "key"` (`append_to`), `as "key"` (`set` alias)
   - Comments (`#`, `//`, `/* ... */`), single/double/multiline strings, `=`, `:`, `:=` scraper declarations, and `.` / `|` / `|>` step separators.
 
-## 4. Complete Pipeline Steps Inventory (150 Steps + 18 Aliases)
+## 4. Complete Pipeline Steps Inventory (151 Steps + 18 Aliases)
 
 See the [Pipeline Steps Overview](dsl/steps-reference.md) or jump directly to a category: [DOM, XPath & Metadata](dsl/steps/dom-and-selection.md), [Text, Regex, URLs & Parsing](dsl/steps/text-regex-and-urls.md), [JS Digger, JSON, CSV & QuickJS](dsl/steps/js-json-and-csv.md), and [Control Flow, Slots & Debugging](dsl/steps/control-flow-and-debugging.md).
 
@@ -133,7 +133,7 @@ See the [Pipeline Steps Overview](dsl/steps-reference.md) or jump directly to a 
 
 `xsel2` surfaces silent extraction drift (site redesigns, truncated `<script>` blocks, or malformed payloads) through three complementary layers:
 
-1. **Telemetry (`ExtractionMetrics`)**: Compare attempt vs. failure counters across runs via `s.metrics()` (Python), `last_metrics()` (C++), or `--metrics` / `--metrics-file` (CLI):
+1. **Telemetry (`ExtractionMetrics`)**: Compare attempt vs. failure counters across runs via `s.metrics()` (Python), `metrics()` (C++), or `--metrics` / `--metrics-file` (CLI):
    - **DOM/XPath drift**: `selector_misses` vs. `selector_attempts`, `xpath_misses` vs. `xpath_attempts`, `xpath_errors`.
    - **JS digger degradation**: `js_block_prefix_misses`, `js_block_unbalanced`, `js_block_limit_exceeded`, `parse_js_empty`, `parse_js_partial`, `parse_js_depth_overflows`, `parse_js_limit_exceeded`.
    - **Structured/step failures**: `json_parse_failures`, `csv_parse_failures`, `structured_parse_failures`, `dict_key_misses`, `step_errors`.

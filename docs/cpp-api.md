@@ -10,7 +10,7 @@
 
 <br clear="left" />
 
-`xsel2` is organized into four static CMake libraries that you can embed directly in C++20 applications.
+`xsel2` is organized into five static CMake libraries that you can embed directly in C++20 applications.
 
 ## CMake Targets
 
@@ -233,9 +233,8 @@ b.Select("script").Text().JsBlock("window.__STATE__ =").ParseJs("state");
 
 scraper::ExtractionMetrics total;
 for (const auto &html : pages) {
-  jsoncons::json out = jsoncons::json::object();
-  b.scrape(html, out);
-  total.add(b.last_metrics());
+  jsoncons::json out = b.scrape_from_string(html);
+  total.add(b.metrics());
 }
 
 if (total.step_errors > 0 || total.js_block_prefix_misses > 0 || total.parse_js_partial > 0) {
