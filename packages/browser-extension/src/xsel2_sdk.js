@@ -1,3 +1,7 @@
+function isDomHandle(target) {
+  return Boolean(target && target._native);
+}
+
 function toSnakeCase(name) {
   return name.replace(/[A-Z]/g, (ch) => '_' + ch.toLowerCase());
 }
@@ -84,21 +88,14 @@ export async function initXsel2(options = {}) {
       scrape(domNode, scraperName = '', compact = true) {
         if (disposed) throw new Error('Scraper has been disposed.');
         try {
-          if (domNode && domNode._native) {
-            return parseEnvelope(
-              native.scrapeHandle(domNode._native, scraperName, Boolean(compact))
-            );
-          }
-          return parseEnvelope(
-            native.scrape(domNode, scraperName, Boolean(compact))
-          );
+          return target.scrapeKeep(domNode, scraperName, compact);
         } finally {
           target.dispose();
         }
       },
       scrapeKeep(domNode, scraperName = '', compact = true) {
         if (disposed) throw new Error('Scraper has been disposed.');
-        if (domNode && domNode._native) {
+        if (isDomHandle(domNode)) {
           return parseEnvelope(
             native.scrapeHandle(domNode._native, scraperName, Boolean(compact))
           );
@@ -163,8 +160,13 @@ export async function initXsel2(options = {}) {
   function runDsl(dsl, domNode, options = {}) {
     const name = options.scraperName || '';
     const compact = options.compact !== false;
-    if (domNode && domNode._native) {
+    if (isDomHandle(domNode)) {
       return parseEnvelope(mod.run_dsl_handle(domNode._native, dsl, name, compact));
+    }
+    if (options.attachOptions !== undefined) {
+      return parseEnvelope(
+        mod.run_dsl_with_options(domNode, dsl, name, compact, options.attachOptions)
+      );
     }
     return parseEnvelope(mod.run_dsl(domNode, dsl, name, compact));
   }
@@ -172,23 +174,58 @@ export async function initXsel2(options = {}) {
   function runDslTrace(dsl, domNode, options = {}) {
     const name = options.scraperName || '';
     const compact = options.compact !== false;
+    if (isDomHandle(domNode)) {
+      return parseEnvelope(
+        mod.run_dsl_trace_handle(domNode._native, dsl, name, compact)
+      );
+    }
     return parseEnvelope(mod.run_dsl_trace(domNode, dsl, name, compact));
   }
 
   function runSelector(selector, domNode, options = {}) {
     const compact = options.compact !== false;
+    if (isDomHandle(domNode)) {
+      return parseEnvelope(
+        mod.run_selector_handle(domNode._native, selector, compact)
+      );
+    }
+    if (options.attachOptions !== undefined) {
+      return parseEnvelope(
+        mod.run_selector_with_options(
+          domNode,
+          selector,
+          compact,
+          options.attachOptions
+        )
+      );
+    }
     return parseEnvelope(mod.run_selector(domNode, selector, compact));
   }
 
   function runPipeline(steps, targetOrInput, options = {}) {
     const compact = options.compact !== false;
+    const stepsJson = JSON.stringify(steps);
+    if (isDomHandle(targetOrInput)) {
+      return parseEnvelope(
+        mod.run_pipeline_handle(targetOrInput._native, stepsJson, compact)
+      );
+    }
     const isDomNode =
       typeof Node !== 'undefined' && targetOrInput instanceof Node;
     const domNode = isDomNode ? targetOrInput : null;
     const inputJson = isDomNode ? '' : JSON.stringify(targetOrInput ?? null);
-    return parseEnvelope(
-      mod.run_pipeline(domNode, JSON.stringify(steps), inputJson, compact)
-    );
+    if (isDomNode && options.attachOptions !== undefined) {
+      return parseEnvelope(
+        mod.run_pipeline_with_options(
+          domNode,
+          stepsJson,
+          inputJson,
+          compact,
+          options.attachOptions
+        )
+      );
+    }
+    return parseEnvelope(mod.run_pipeline(domNode, stepsJson, inputJson, compact));
   }
 
   function applyStep(name, input, ...args) {

@@ -88,7 +88,8 @@ void Scraper::scrape_document(Document &document, jsoncons::json &data,
   if (local_opts.source_doc == nullptr) {
     local_opts.source_doc = &document;
   }
-  QueryResult root(document.getNativeRoot());
+  auto root_opt = document.root();
+  QueryResult root(root_opt ? root_opt->getRaw() : nullptr);
   perform_extraction(root, data, error_prefix, error_stream, local_opts);
 }
 

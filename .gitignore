@@ -66,3 +66,4 @@ docs-site/.astro/
 docs-site/public/wasm/
 packages/browser-extension/wasm/
 log/
+tmp/
