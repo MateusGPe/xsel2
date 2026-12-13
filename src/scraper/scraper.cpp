@@ -84,7 +84,8 @@ void Scraper::scrape_document(Document &document, jsoncons::json &data,
                               std::string_view error_prefix,
                               std::ostream &error_stream,
                               const ExtractionOptions &opts) {
-  QueryResult root(document.getNativeRoot());
+  auto root_opt = document.root();
+  QueryResult root(root_opt ? root_opt->getRaw() : nullptr);
   perform_extraction(root, data, error_prefix, error_stream, opts);
 }
 
