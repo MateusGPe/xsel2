@@ -21,7 +21,11 @@
 [![Live WASM Playground](https://img.shields.io/badge/Try_It_Live-WASM_Playground-blue?style=for-the-badge)](https://mateusgpe.github.io/xsel2/playground/)
 [![Full Documentation](https://img.shields.io/badge/Read_the_Docs-xsel2_Manual-green?style=for-the-badge)](https://mateusgpe.github.io/xsel2/)
 
-**[Try the Live WASM Playground](https://mateusgpe.github.io/xsel2/playground/) · [Read the Full Documentation](https://mateusgpe.github.io/xsel2/) · [Browse Examples](https://github.com/MateusGPe/xsel2/tree/main/examples) · [Changelog](https://github.com/MateusGPe/xsel2/blob/main/CHANGELOG.md)**
+**[Try the Live WASM Playground](https://mateusgpe.github.io/xsel2/playground/) · [Read the Full Documentation](https://mateusgpe.github.io/xsel2/) · [Eidos Integration](https://github.com/MateusGPe/xsel2/blob/main/docs/eidos.md) · [Browse Examples](https://github.com/MateusGPe/xsel2/tree/main/examples) · [Changelog](https://github.com/MateusGPe/xsel2/blob/main/CHANGELOG.md)**
+
+> [!IMPORTANT]
+> **New: Meet [Eidos](https://mateusgpe.github.io/eidos/) — Zero-Selector Structural Extraction in `xsel2`**
+> `xsel2` now embeds **[Eidos](https://mateusgpe.github.io/eidos/)** (`XSEL_USE_EIDOS=ON`) for deterministic structural template induction (`eidos_fit`), compiled model replay with Exam Gates (`eidos_extract`, `--strict-eidos`), and compact HTML/JSON distillation (`eidos_distill`)—with zero LLM calls and zero headless browsers. See the [xsel2 + Eidos Guide](https://github.com/MateusGPe/xsel2/blob/main/docs/eidos.md) or visit [mateusgpe.github.io/eidos](https://mateusgpe.github.io/eidos/).
 
 ---
 
@@ -151,13 +155,14 @@ See [`xsel2` DSL Mental Model](https://github.com/MateusGPe/xsel2/blob/main/docs
 - **JS/JSON Digger, Hydration & Sandboxed QuickJS**: Heuristically extracts and parses embedded `<script>` JS/JSON objects (`js_block`, `js_blocks`, `parse_js`), comments, string concatenations, and typed scalars without a JS runtime, plus SvelteKit `parse_devalue`, Next.js `parse_rsc`, and HLS `parse_m3u8`. When built with `XSEL_USE_QUICKJS=ON` (default), also supports sandboxed QuickJS DOM-aware execution (`exec_scripts`, `eval_js`), mocking (`js_mock`, `js_mock_fn`, `js_mock_fetch`), spies (`js_spy`), needed-mock auto-detection (`--js-detect-mocks`, `js_needed_mocks()`), shim state recovery (`js_shim_state`, `--js-shim-state`), and trace debugging (`js_debug`).
 - **WARC & WACZ Web Archive Streaming & Packing**: Stream `.warc`, multi-member `.warc.gz`, multi-frame `.warc.zst` (including embedded skippable dictionary frames), and `.wacz` bundles (`datapackage.json`) via `--warc` / `scrape_warc()` / `WarcReader`, or pack new archives via `--pack-warc` / `WarcWriter`.
 - **Open Metadata Standards**: Extracts and normalizes `extract_meta` (OpenGraph, Twitter Cards, JSON-LD, Dublin Core, Citation, Robots), `microdata`, `rdfa`, `microformats`, `coins`, and `format_metadata` profiles.
+- **Zero-Selector Structural Induction ([Eidos](https://mateusgpe.github.io/eidos/))**: Induce reusable extraction models (`eidos_fit`), replay compiled models with Exam Gates (`eidos_extract`, `--strict-eidos`, `--eidos-context`), and distill noisy DOMs into compact HTML/JSON (`eidos_distill`) when built with `XSEL_USE_EIDOS=ON` (default).
 - **Multi-Pattern & Fuzzy Algorithms**: Compressed-DFA Aho-Corasick matcher (`AhoCorasick`, `filter`, `replace`, `extract_many`) and UTF-8 Jaro-Winkler / Levenshtein fuzzy matching (`fuzzy_filter`, `similarity`).
 - **JSON, CSV & Schema Queries**: JMESPath, JSONPath, JSON Schema validation, and CSV parsing/serialization powered by `jsoncons`.
 - **Text, URL, Date, Phone, Crypto & Unicode**: RE2 regex filtering/replacement/extraction, RFC 3986 URL normalization & `parse_srcset`/`css_url`, `absl::Time` date & duration parsing, `format_phone`/`extract_phones` (built-in RE2 or optional `libphonenumber`), `utf8proc` Unicode normalization, `decode_cf_email`/`rot13`/`visible_text`, `FNV-1a 64`/`SHA-256`/Base64, and `decrypt_aes128`.
-- **Telemetry, Error Policies & Safety Limits**: `ErrorPolicy` (`LogAndContinue`, `ThrowOnError`, `CollectErrors`), 25-counter `ExtractionMetrics` (`--metrics`, `--metrics-file`), `--strict-js`, `--max-scan-bytes`, `--max-digger-tokens`, QuickJS sandbox bounds (`--js-timeout-ms`, `--js-memory-mb`, `--js-debug`), and optional `xsel_debug` step-execution tracing (`xsel2-dbg`, `DebugSession`, `-e/--eval`).
+- **Telemetry, Error Policies & Safety Limits**: `ErrorPolicy` (`LogAndContinue`, `ThrowOnError`, `CollectErrors`), 35-counter `ExtractionMetrics` (`--metrics`, `--metrics-file`), `--strict-js`, `--strict-eidos`, `--max-scan-bytes`, `--max-digger-tokens`, QuickJS sandbox bounds (`--js-timeout-ms`, `--js-memory-mb`, `--js-debug`), and optional `xsel_debug` step-execution tracing (`xsel2-dbg`, `DebugSession`, `-e/--eval`).
 - **5 Targets**: Multi-threaded CLI (`xsel2 --batch -j 0`, `xsel2 --warc`, `xsel2 -e '...'`, plus `xsel2-dbg` when built with `XSEL_ENABLE_DEBUG_TRACE=ON`), Python bindings (`scraperpy` with `.pyi` stubs), C++20 static libraries (`xsel_common`, `digger`, `xsel_query`, `scraper`, `warc`), WebAssembly (`xsel2` Playground with Step Trace UI), and an **MV3 Browser Extension** (`packages/browser-extension/` with `xsel2_sdk.js` & CSP-safe `@cb:` callbacks).
 
-See the [Complete Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) for the full categorized matrix of all 151 steps, 18 aliases, CLI flags, Python symbols, C++ APIs, and CMake options.
+See the [Complete Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) for the full categorized matrix of all 154 steps, 18 aliases, CLI flags, Python symbols, C++ APIs, and CMake options.
 
 ---
 
@@ -168,7 +173,8 @@ See the [Complete Features Catalog](https://github.com/MateusGPe/xsel2/blob/main
 | [Website & Interactive Docs](https://mateusgpe.github.io/xsel2/) | Full documentation site |
 | [Live WASM Playground](https://mateusgpe.github.io/xsel2/playground/) | Interactive browser-based `xsel2` DSL & HTML playground |
 | [Quickstart](https://github.com/MateusGPe/xsel2/blob/main/docs/quickstart.md) | Prerequisites, CMake presets, helper scripts, building, testing, and 5-minute walkthrough |
-| [Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) | Complete categorized inventory of all 151 steps, 18 aliases, CLI flags, Python symbols, C++20 APIs, and CMake options |
+| [Eidos Integration](https://github.com/MateusGPe/xsel2/blob/main/docs/eidos.md) | Zero-selector structural induction (`eidos_fit`), compiled extraction (`eidos_extract`), and distillation (`eidos_distill`) |
+| [Features Catalog](https://github.com/MateusGPe/xsel2/blob/main/docs/features.md) | Complete categorized inventory of all 154 steps, 18 aliases, CLI flags, Python symbols, C++20 APIs, and CMake options |
 | [CLI Reference](https://github.com/MateusGPe/xsel2/blob/main/docs/cli.md) | `xsel2` CLI (single input, `stdin` pipe, and multi-threaded `--batch`) |
 | [Python Bindings (`scraperpy`)](https://github.com/MateusGPe/xsel2/blob/main/docs/python.md) | `ScraperPy`, `Document`, `scrape_many`, `InsertMode`, `AhoCorasick`, `.dsl` loading, JSON queries, and `pip`/`uv` packaging |
 | [`xsel2` DSL Manual](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/mental-model.md) | [Mental Model](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/mental-model.md), [Grammar & Control Flow](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/grammar-and-control-flow.md), and [Pipeline Steps Reference](https://github.com/MateusGPe/xsel2/blob/main/docs/dsl/steps-reference.md) |

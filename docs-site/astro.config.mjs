@@ -35,6 +35,9 @@ export default defineConfig({
       social: {
         github: 'https://github.com/MateusGPe/xsel2',
       },
+      components: {
+        Banner: './src/components/EidosBanner.astro',
+      },
       customCss: ['./src/styles/custom.css'],
       sidebar: [
         {
@@ -42,6 +45,7 @@ export default defineConfig({
           items: [
             { label: 'Quickstart', slug: 'quickstart' },
             { label: 'Features', slug: 'features' },
+            { label: 'Eidos (Zero-Selector Extraction)', slug: 'eidos' },
           ],
         },
         {

@@ -30,6 +30,19 @@ import BenchmarkComparison from '../../components/BenchmarkComparison.astro';
 
 <HomeHook />
 
+<section class="xsel-eidos-spotlight" aria-label="Eidos integration announcement">
+  <div class="xsel-eidos-spotlight__head">
+    <h2>New: Zero-Selector Structural Extraction with <a href="https://mateusgpe.github.io/eidos/" target="_blank" rel="noopener noreferrer">Eidos</a></h2>
+    <div class="xsel-eidos-spotlight__actions">
+      <a href="/xsel2/eidos/" class="xsel-cta-pill">Read the xsel2 + Eidos Guide &rarr;</a>
+      <a href="https://mateusgpe.github.io/eidos/" target="_blank" rel="noopener noreferrer" class="xsel-cta-pill">Visit Eidos Docs &nearr;</a>
+    </div>
+  </div>
+  <p>
+    <code>xsel2</code> now embeds <a href="https://mateusgpe.github.io/eidos/" target="_blank" rel="noopener noreferrer"><strong>Eidos</strong></a> (<code>XSEL_USE_EIDOS=ON</code>) to induce structural templates (<code>eidos_fit</code>), replay compiled rules at C++20 speed (<code>eidos_extract</code>), and distill noisy DOMs into compact HTML/JSON (<code>eidos_distill</code>)&mdash;with zero LLM calls, zero headless browsers, and built-in Exam Gates (<code>--strict-eidos</code>).
+  </p>
+</section>
+
 ## Try `xsel2` Live in WebAssembly
 
 Click any preset pill below or edit the CLI command (including `-e` inline DSL), HTML input, and `xsel2` (`.dsl`) pipeline—it runs the real C++20 `xsel2` engine (`libxml2`/`Lexbor` + `RE2` + `jsoncons` + `QuickJS` + `xsel_debug` Step Trace UI) directly in your browser.
@@ -168,6 +181,11 @@ const result = xsel.runDsl(
     <h3>Interactive <code>xsel2-dbg</code> &amp; Trace UI</h3>
     <p>Step through pipelines with <code>breakpoint</code>, <code>snapshot</code>/<code>diff</code>, and <code>assert_*</code> in <code>xsel2-dbg</code>, Python <code>DebugSession</code>, or the WASM Trace UI.</p>
   </div>
+  <div class="xsel-recipe">
+    <span class="xsel-recipe__tag">Zero-Selector AI-Free</span>
+    <h3><a href="https://mateusgpe.github.io/eidos/" target="_blank" rel="noopener noreferrer">Eidos</a> Structural Induction</h3>
+    <p>Induce reusable extraction models (<code>eidos_fit</code>), replay them with Exam Gates (<code>eidos_extract</code>), or distill pages (<code>eidos_distill</code>).</p>
+  </div>
 </div>
 
 ## Core Capabilities
@@ -194,6 +212,9 @@ const result = xsel.runDsl(
   <Card title="Live Browser DOM & Step Debugger" icon="laptop">
     Run <code>xsel2</code> directly on live pages via the MV3 Browser Extension (<code>xsel2_sdk.js</code>) and debug pipelines with <code>xsel2-dbg</code> &amp; <code>DebugSession</code>.
   </Card>
+  <Card title="Eidos Structural Induction" icon="approve-check">
+    Zero-selector template induction (<code>eidos_fit</code>), compiled model extraction (<code>eidos_extract</code>), and DOM distillation (<code>eidos_distill</code>) powered by <a href="https://mateusgpe.github.io/eidos/" target="_blank" rel="noopener noreferrer">Eidos</a>.
+  </Card>
 </CardGrid>
 
 ## Limitations
@@ -202,8 +223,8 @@ const result = xsel.runDsl(
 
 ## Degradation Detection
 
-- **Extraction telemetry**: Every run populates 25 `ExtractionMetrics` counters (`selector_misses`, `js_block_prefix_misses`, `parse_js_partial`, `js_eval_errors`, `step_errors`, etc.) via `--metrics` / `--metrics-file` in the CLI, `s.metrics()` in Python, or `metrics()` in C++.
-- **Fail-fast & guards**: Enable `--strict-js` / `set_strict_js(true)` to turn silent JS digger degradation into explicit errors, switch `ErrorPolicy` to `ThrowOnError` or `CollectErrors`, and guard pipelines with `abort_if_exists` and `skip_if_empty`.
+- **Extraction telemetry**: Every run populates 35 `ExtractionMetrics` counters (`selector_misses`, `js_block_prefix_misses`, `parse_js_partial`, `js_eval_errors`, `eidos_gate_failures`, `eidos_container_misses`, `step_errors`, etc.) via `--metrics` / `--metrics-file` in the CLI, `s.metrics()` in Python, or `metrics()` in C++.
+- **Fail-fast & guards**: Enable `--strict-js` / `set_strict_js(true)` for JS digger degradation or `--strict-eidos` / `set_strict_eidos(true)` for Eidos Exam Gate failures, switch `ErrorPolicy` to `ThrowOnError` or `CollectErrors`, and guard pipelines with `abort_if_exists` and `skip_if_empty`.
 
 ## Explore the Docs
 
@@ -227,6 +248,11 @@ const result = xsel.runDsl(
     title="Cookbook & Recipes"
     description="End-to-end patterns for e-commerce catalogs, JS hydration, and batch pipelines."
     href="/xsel2/recipes/ecommerce-scraping/"
+  />
+  <LinkCard
+    title="Eidos Zero-Selector Extraction"
+    description="Induce structural templates, extract with Exam Gates, and distill DOMs with Eidos."
+    href="/xsel2/eidos/"
   />
   <LinkCard
     title="CLI, Python & C++20 Guides"

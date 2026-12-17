@@ -10,7 +10,7 @@
 
 <br clear="left" />
 
-`xsel2` ships **151 built-in pipeline steps** and **18 aliases** that operate on the per-node `values` stack, the `dict` output object, or the document-level `dest` JSON tree.
+`xsel2` ships **154 built-in pipeline steps** and **18 aliases** that operate on the per-node `values` stack, the `dict` output object, or the document-level `dest` JSON tree.
 
 > [!TIP]
 > **How to read step signatures**
@@ -32,6 +32,7 @@
 - **XPath (`xpath`, `xpath3`)**: `xpath3` requires `-DXSEL_USE_XPATH3=ON` (default).
 - **Fuzzy (`fuzzy_filter`, `similarity`)**: `case_sensitive=false` performs full Unicode case folding with NFC composition via `utf8proc`.
 - **Save/Restore (`save`, `restore`)**: Calling `SaveValuesStep` in C++ without an `ExecutionContext` throws `std::runtime_error`; slots do not cross node or `each(...)` boundaries.
+- **Eidos (`eidos_fit`, `eidos_extract`, `eidos_distill`)**: Requires `-DXSEL_USE_EIDOS=ON` (default `ON` for native builds; forced `OFF` when `XSEL_USE_BROWSER_DOM=ON`). See the [Eidos Guide](../eidos.md).
 
 ---
 
@@ -46,4 +47,5 @@ Each step family updates corresponding `ExtractionMetrics` counters so you can p
 | **JS Digger (`js_block`, `js_blocks`, `parse_js`)** | `bytes_scanned`, `js_block_prefix_misses`, `js_block_unbalanced`, `js_block_limit_exceeded`, `parse_js_empty`, `parse_js_partial`, `parse_js_depth_overflows`, `parse_js_limit_exceeded` (plus `--strict-js` / `strict=true`) |
 | **QuickJS (`exec_scripts`, `eval_js`)** | `js_eval_attempts`, `js_eval_errors`, `js_scripts_executed`, `js_dom_mutations`, plus `js_debug()` / `--js-debug` |
 | **JSON / CSV / Structured** | `json_parse_failures`, `csv_parse_failures`, `structured_parse_failures` |
+| **Eidos (`eidos_fit`, `eidos_extract`, `eidos_distill`)** | `eidos_fit_attempts`, `eidos_fit_failures`, `eidos_extract_attempts`, `eidos_distill_attempts`, `eidos_gate_failures`, `eidos_container_misses`, `eidos_simhash_drifts`, `eidos_slot_fill_failures`, `eidos_slot_type_drifts`, `eidos_cardinality_drops` (plus `--strict-eidos` / `strict=true`) |
 | **Dict & Pipeline** | `dict_key_misses`, `step_errors`, plus `debug(label)` and `abort_if_exists` / `skip_if_empty` |

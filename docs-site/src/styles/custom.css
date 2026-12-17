@@ -1020,3 +1020,113 @@ pre,
 .xsel-recipes > * {
   margin-top: 0 !important;
 }
+
+/* Eidos announcement banner & homepage spotlight */
+.xsel-eidos-banner {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--sl-color-accent) 16%, var(--sl-color-bg-nav)),
+    color-mix(in srgb, var(--xsel-emerald) 14%, var(--sl-color-bg-nav))
+  );
+  border-bottom: 1px solid color-mix(in srgb, var(--sl-color-accent) 35%, var(--sl-color-hairline));
+  padding: 0.55rem 1.25rem;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.xsel-eidos-banner__inner {
+  max-width: 84rem;
+  margin-inline: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem 0.85rem;
+  text-align: center;
+}
+
+.xsel-eidos-banner__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.48rem;
+  border-radius: 999px;
+  font-family: var(--sl-font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: var(--sl-color-accent);
+  color: #06141a;
+}
+
+.xsel-eidos-banner__text {
+  color: var(--sl-color-text);
+}
+
+.xsel-eidos-banner__text a {
+  color: var(--sl-color-accent-high);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.xsel-eidos-banner__links {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.xsel-eidos-banner__link {
+  font-family: var(--sl-font-mono);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--sl-color-accent-high);
+  text-decoration: none;
+  padding: 0.15rem 0.55rem;
+  border-radius: 0.4rem;
+  border: 1px solid color-mix(in srgb, var(--sl-color-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--sl-color-accent) 10%, transparent);
+}
+
+.xsel-eidos-banner__link:hover {
+  background: color-mix(in srgb, var(--sl-color-accent) 22%, transparent);
+}
+
+.xsel-eidos-spotlight {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.25rem 1.4rem;
+  margin-block: 1.5rem;
+  border-radius: 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--sl-color-accent) 40%, var(--sl-color-hairline));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--sl-color-accent) 10%, var(--sl-color-bg-nav)),
+    color-mix(in srgb, var(--xsel-emerald) 8%, var(--sl-color-bg-nav))
+  );
+}
+
+.xsel-eidos-spotlight__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.xsel-eidos-spotlight__head h2 {
+  margin: 0 !important;
+  font-size: 1.2rem;
+}
+
+.xsel-eidos-spotlight__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.xsel-eidos-spotlight p {
+  margin: 0;
+  color: var(--sl-color-gray-2);
+  line-height: 1.55;
+}

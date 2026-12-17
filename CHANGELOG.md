@@ -4,6 +4,18 @@ All notable changes to `xsel2` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.8.2] - 2026-12-17
+
+### Added
+
+- **[Eidos](https://mateusgpe.github.io/eidos/) Integration (`XSEL_USE_EIDOS=ON`)**:
+  - Added CPM integration for `MateusGPe/eidos` (`XSEL_USE_EIDOS=ON` by default, forced `OFF` under `XSEL_USE_BROWSER_DOM`, and disabled in `lite` / `lite-release` presets and CI `lite` builds).
+  - Added `eidos_fit`, `eidos_extract`, and `eidos_distill` pipeline steps across C++ (`ScraperBuilder::EidosFit`, `EidosExtract`, `EidosDistill`), the `xsel2` DSL, `scraperpy` Python bindings + stubs (`HAS_EIDOS`), and CLI (`--strict-eidos`, `--eidos-context`).
+  - Added 10 `eidos_*` counters to `ExtractionMetrics` (`eidos_fit_attempts`, `eidos_fit_failures`, `eidos_extract_attempts`, `eidos_distill_attempts`, `eidos_gate_failures`, `eidos_container_misses`, `eidos_simhash_drifts`, `eidos_slot_fill_failures`, `eidos_slot_type_drifts`, `eidos_cardinality_drops`) and `set_strict_eidos` / `--strict-eidos` Exam Gate routing through `ErrorPolicy`.
+  - Added `docs/eidos.md` / `docs-site` Eidos guide and announcement banner linking to [mateusgpe.github.io/eidos](https://mateusgpe.github.io/eidos/).
+
 ## [0.8.1] - 2026-12-12
 
 ### Added

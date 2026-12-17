@@ -33,6 +33,7 @@ jobs:
             cmake_flags: >-
               -DLXML2_QUERY_BACKEND=LIBXML2
               -DXSEL_USE_QUICKJS=OFF
+              -DXSEL_USE_EIDOS=OFF
     runs-on: ubuntu-latest
 
     steps:
@@ -79,6 +80,7 @@ jobs:
               -DXSEL_FETCH_LIBXML2=ON
               -DXSEL_USE_XPATH3=ON
               -DXSEL_USE_QUICKJS=OFF
+              -DXSEL_USE_EIDOS=OFF
               -DLXML2_QUERY_HTML5=OFF
               -DLXML2_QUERY_CSS_RE2=OFF
           - name: lexbor

@@ -11,6 +11,7 @@ description: Exhaustive categorized inventory of every engine, interface, DSL co
 | --- | --- | --- |
 | **Fetch-Agnostic & Zero-I/O** | Pure in-memory / local stream engine | Drops into `curl_cffi` (TLS/JA3 impersonation), `httpx`, `curl`, or Playwright pipelines without owning sockets or competing with async event loops; deterministic CPU-bound parsing & replay |
 | **DOM & XPath Engine** | `libxml2`, `lexbor`, or Browser DOM (`XSEL_USE_BROWSER_DOM`) | CSS selectors, XPath 1.0 (`xpath`), XPath 3.1 (`xpath3`), single-pass multi-field extraction (`find`, `find_all`, `extract_fields`), HTML/outerHTML/tag/class/attribute inspection, plus live browser DOM execution in WASM |
+| **Eidos Structural Induction** | [Eidos](https://mateusgpe.github.io/eidos/) (`XSEL_USE_EIDOS=ON`) | Deterministic zero-selector template induction (`eidos_fit`), compiled model replay (`eidos_extract`), compact HTML/JSON distillation (`eidos_distill`), `RuntimeContext` overlays (`--eidos-context`), CSS canonicalization, and Exam Gates (`--strict-eidos`) |
 | **Embedded QuickJS Runtime** | `quickjs-ng` (`XSEL_USE_QUICKJS=ON`) | Sandboxed DOM-aware JS execution (`exec_scripts`, `eval_js`) with browser shims, value/function/`fetch` mocks (`js_mock*`), call spies (`js_spy`), needed-mock auto-detection (`--js-detect-mocks`), shim state recovery (`js_shim_state`), and trace debugging (`js_debug`) |
 | **JS / JSON Digger** | Custom heuristic tokenizer & scalar parser (`digger`) | Extracts `<script>` assignment/object blocks (`js_block`, `js_blocks`) and parses JS object literals (unquoted keys, comments, single quotes, trailing commas, `undefined`, `+` string concatenation) without a JS runtime |
 | **Hydration & Playlist Parsers** | Built-in `scraper` parsers | SvelteKit `devalue` (`parse_devalue`), Next.js App Router RSC payloads (`parse_rsc`), and HLS `.m3u8` playlists (`parse_m3u8`) |
@@ -27,8 +28,8 @@ description: Exhaustive categorized inventory of every engine, interface, DSL co
 
 | Interface | Entry Point | Highlights |
 | --- | --- | --- |
-| **CLI (`xsel2` & `xsel2-dbg`)** | `src/cli/main.cpp` | Quick CSS mode (`-s`), `.dsl` file mode (`-d`, optional `-n`), inline DSL (`-e`/`--eval`), `stdin` piping, multi-threaded `--batch` (`-j 0`) & `--warc` / `--pack-warc` archive streaming/packing, `--metrics`/`--metrics-file`, `--strict-js`, QuickJS controls (`--js-timeout-ms`, `--js-memory-mb`, `--js-url`, `--js-debug`, `--js-trace-file`, `--js-strict-missing`, `--js-auto-stub-missing`, `--js-detect-mocks`, `--js-shim-state`, `--js-state-file`, `--js-mock`), plus interactive `xsel2-dbg` (`--step-trace`, `--step-debug`, `--break`) |
-| **Python (`scraperpy`)** | `pip install xsel2` / `pip install xsel2-xml` | `ScraperPy` fluent API (with `with` block contexts for `tee`/`each`/`when_*`/`finalize`/`use`), `Document` single-parse reuse, `scrape_many`, `scrape_warc`, `WarcReader`, `WarcWriter`, `DebugSession`, `Value`, `InsertMode`, `InsertOptions`, `ErrorPolicy`, `AhoCorasick`, `parse_dsl_string`, `load_scrapers`, `parse_js`, `json_parse`, `jmespath_eval`, `jsonpath_query`, `json_schema_validate`, `DOM_BACKEND`, `HAS_QUICKJS`, `HAS_DEBUG_TRACE`, plus `.pyi` type stubs & `py.typed` |
+| **CLI (`xsel2` & `xsel2-dbg`)** | `src/cli/main.cpp` | Quick CSS mode (`-s`), `.dsl` file mode (`-d`, optional `-n`), inline DSL (`-e`/`--eval`), `stdin` piping, multi-threaded `--batch` (`-j 0`) & `--warc` / `--pack-warc` archive streaming/packing, `--metrics`/`--metrics-file`, `--strict-js`, `--strict-eidos`, `--eidos-context`, QuickJS controls (`--js-timeout-ms`, `--js-memory-mb`, `--js-url`, `--js-debug`, `--js-trace-file`, `--js-strict-missing`, `--js-auto-stub-missing`, `--js-detect-mocks`, `--js-shim-state`, `--js-state-file`, `--js-mock`), plus interactive `xsel2-dbg` (`--step-trace`, `--step-debug`, `--break`) |
+| **Python (`scraperpy`)** | `pip install xsel2` / `pip install xsel2-xml` | `ScraperPy` fluent API (with `with` block contexts for `tee`/`each`/`when_*`/`finalize`/`use`), `Document` single-parse reuse, `scrape_many`, `scrape_warc`, `WarcReader`, `WarcWriter`, `DebugSession`, `Value`, `InsertMode`, `InsertOptions`, `ErrorPolicy`, `AhoCorasick`, `parse_dsl_string`, `load_scrapers`, `parse_js`, `json_parse`, `jmespath_eval`, `jsonpath_query`, `json_schema_validate`, `DOM_BACKEND`, `HAS_QUICKJS`, `HAS_EIDOS`, `HAS_DEBUG_TRACE`, plus `.pyi` type stubs & `py.typed` |
 | **C++20 Libraries** | `xsel_common`, `digger`, `xsel_query`, `scraper`, `warc` | Zero-overhead embedding via CMake, `ScraperBuilder` fluent API, `DslParser`, `ExtractionMetrics`, `ErrorPolicy`, `WarcReader` / `WarcWriter` |
 | **WebAssembly & Browser Extension** | `src/wasm/` & `packages/browser-extension/` | Powers the [WASM Playground](/xsel2/playground/) (with Step Trace UI) and the **MV3 Chrome/Edge Browser Extension** (`XSEL_USE_BROWSER_DOM=ON`) with `xsel2_sdk.js` Proxy builder & CSP-safe `@cb:<name>` callbacks |
 
@@ -45,7 +46,7 @@ description: Exhaustive categorized inventory of every engine, interface, DSL co
   - `-> "key"` (`set`), `>> "key"` (`append_to`), `as "key"` (`set` alias)
   - Comments (`#`, `//`, `/* ... */`), single/double/multiline strings, `=`, `:`, `:=` scraper declarations, and `.` / `|` / `|>` step separators.
 
-## 4. Complete Pipeline Steps Inventory (151 Steps + 18 Aliases)
+## 4. Complete Pipeline Steps Inventory (154 Steps + 18 Aliases)
 
 See the [Pipeline Steps Overview](/xsel2/dsl/steps-reference/) or jump directly to a category: [DOM, XPath & Metadata](/xsel2/dsl/steps/dom-and-selection/), [Text, Regex, URLs & Parsing](/xsel2/dsl/steps/text-regex-and-urls/), [JS Digger, JSON, CSV & QuickJS](/xsel2/dsl/steps/js-json-and-csv/), and [Control Flow, Slots & Debugging](/xsel2/dsl/steps/control-flow-and-debugging/).
 
@@ -62,6 +63,7 @@ See the [Pipeline Steps Overview](/xsel2/dsl/steps-reference/) or jump directly 
 | **Dictionary & Array Transforms (15)** | `set`, `append_to`, `count`, `flatten`, `unflatten_keys`, `group_by`, `pick_keys`, `omit_keys`, `rename_keys`, `merge_keys`, `zip_keys`, `coalesce_keys`, `cast_keys`, `sort_array`, `deduplicate` |
 | **Structured Extraction & Readability (9)** | `table`, `dl`, `lists`, `headings`, `forms`, `microdata`, `extract_links`, `extract_media`, `readability` |
 | **Open Metadata Standards (5)** | `extract_meta`, `rdfa`, `microformats`, `coins`, `format_metadata` |
+| **Eidos Structural Induction & Distillation (3)** | `eidos_fit`, `eidos_extract`, `eidos_distill` |
 | **Deobfuscation & Hydration (8)** | `decode_cf_email`, `rot13`, `reverse_text`, `visible_text`, `decrypt_aes128`, `parse_devalue`, `parse_rsc`, `parse_m3u8` |
 | **Embedded QuickJS, Mocking & Debugging (8)** | `exec_scripts`, `eval_js`, `js_mock`, `js_mock_fn`, `js_mock_fetch`, `js_spy`, `js_debug`, `js_shim_state` |
 | **State, Guards & Diagnostics (6)** | `save`, `restore`, `skip_if_exists`, `skip_if_empty`, `abort_if_exists`, `debug` |
@@ -83,10 +85,11 @@ See the [Pipeline Steps Overview](/xsel2/dsl/steps-reference/) or jump directly 
   - `CollectErrors`: records formatted errors in `errors()` without printing (`clear_errors()` resets).
 - **Safety Limits & Strict Mode** (C++, Python, CLI):
   - `set_strict_js(bool)` / `--strict-js`: fail visibly when `js_block` or `parse_js` degrades (prefix miss, unbalanced braces, depth overflow, or scan/token cap hit).
+  - `set_strict_eidos(bool)` / `--strict-eidos`: route Eidos Exam Gate failures (`eidos_fit`, `eidos_extract`) through `ErrorPolicy`.
   - `set_max_scan_bytes(N)` / `--max-scan-bytes <N>`: cap bytes scanned by `js_block` (`0` = unlimited).
   - `set_max_digger_tokens(N)` / `--max-digger-tokens <N>`: cap tokens parsed by `parse_js` (`0` = unlimited).
-- **`ExtractionMetrics`** (25 counters exposed via `metrics()` / `--metrics` / `--metrics-file`):
-  `bytes_scanned`, `js_block_attempts`, `js_block_hits`, `js_block_prefix_misses`, `js_block_unbalanced`, `js_block_limit_exceeded`, `parse_js_attempts`, `parse_js_empty`, `parse_js_partial`, `parse_js_depth_overflows`, `parse_js_limit_exceeded`, `json_parse_failures`, `csv_parse_failures`, `structured_parse_failures`, `selector_attempts`, `selector_misses`, `xpath_attempts`, `xpath_misses`, `xpath_errors`, `dict_key_misses`, `step_errors`, `js_eval_attempts`, `js_eval_errors`, `js_scripts_executed`, `js_dom_mutations`.
+- **`ExtractionMetrics`** (35 counters exposed via `metrics()` / `--metrics` / `--metrics-file`):
+  `bytes_scanned`, `js_block_attempts`, `js_block_hits`, `js_block_prefix_misses`, `js_block_unbalanced`, `js_block_limit_exceeded`, `parse_js_attempts`, `parse_js_empty`, `parse_js_partial`, `parse_js_depth_overflows`, `parse_js_limit_exceeded`, `json_parse_failures`, `csv_parse_failures`, `structured_parse_failures`, `selector_attempts`, `selector_misses`, `xpath_attempts`, `xpath_misses`, `xpath_errors`, `dict_key_misses`, `step_errors`, `js_eval_attempts`, `js_eval_errors`, `js_scripts_executed`, `js_dom_mutations`, `eidos_fit_attempts`, `eidos_fit_failures`, `eidos_extract_attempts`, `eidos_distill_attempts`, `eidos_gate_failures`, `eidos_container_misses`, `eidos_simhash_drifts`, `eidos_slot_fill_failures`, `eidos_slot_type_drifts`, `eidos_cardinality_drops`.
 
 ## 6. CMake Build Options
 

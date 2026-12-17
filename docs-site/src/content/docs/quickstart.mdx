@@ -42,8 +42,8 @@ Get `xsel2` built, tested, and running in a few minutes—or try it immediately 
 | `asan-ubsan` | Clang (`clang` / `clang++`) | `build-asan/` | AddressSanitizer + UndefinedBehaviorSanitizer (`XSEL_ENABLE_DEBUG_TRACE=ON`) |
 | `lexbor` | System default | `build-lexbor/` | Debug build with Lexbor DOM backend + QuickJS |
 | `lexbor-release` | System default | `build-lexbor-release/` | Release build with Lexbor DOM backend + XPath 3.1 + QuickJS + RE2 CSS |
-| `lite` | System default | `build-lite/` | Debug build with `libxml2` backend and QuickJS/HTML5/RE2 CSS disabled |
-| `lite-release` | System default | `build-lite-release/` | Release build with `libxml2` backend and QuickJS/HTML5/RE2 CSS disabled |
+| `lite` | System default | `build-lite/` | Debug build with `libxml2` backend and QuickJS/Eidos/HTML5/RE2 CSS disabled |
+| `lite-release` | System default | `build-lite-release/` | Release build with `libxml2` backend and QuickJS/Eidos/HTML5/RE2 CSS disabled |
 | `full` | System default | `build-full/` | Release build with all optional features enabled (`libxml2`, HTML5, RE2 CSS, XPath 3.1, QuickJS, AES, `libphonenumber`) |
 | `debug-trace` | System default | `build-debug-trace/` | Debug build with `packages/xsel_debug` (`xsel2-dbg` & `_scraperpy_debug`) enabled |
 | `wasm-browser-dom` | Emscripten (`emcmake`) | `build-wasm-browser-dom/` | WebAssembly build using the host browser DOM & JS engine (`XSEL_USE_BROWSER_DOM=ON`) |

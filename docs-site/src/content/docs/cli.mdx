@@ -46,7 +46,7 @@ GitHub release archives ship three `xsel2` CLI variants (renamed in `0.8.0` from
 
 | Variant | DOM Backend | QuickJS | Extra Features |
 | --- | --- | --- | --- |
-| `lite` | `libxml2` | Off | XPath 3.1, minimal dependencies |
+| `lite` | `libxml2` | Off | XPath 3.1, no Eidos, minimal dependencies |
 | `lexbor` | `Lexbor` (HTML5) | On | XPath 3.1, RE2 CSS |
 | `full` | `Lexbor` (HTML5) | On | RE2 CSS, XPath 3.1, AES-128, `libphonenumber` |
 
@@ -69,6 +69,8 @@ GitHub release archives ship three `xsel2` CLI variants (renamed in `0.8.0` from
 | `--metrics` | No | Print JSON extraction metrics (`ExtractionMetrics`) to `stderr` |
 | `--metrics-file <path>` | No | Write JSON extraction metrics to `<path>` |
 | `--strict-js` | No | Fail visibly on `js_block` / `parse_js` degradation (prefix miss, unbalanced braces, depth overflow, or scan/token limit) |
+| `--strict-eidos` | No | Fail visibly on Eidos Exam Gate failures (`eidos_fit`, `eidos_extract`) |
+| `--eidos-context <f>` | No | Apply Eidos `RuntimeContext` JSON overlay file (repeatable) |
 | `--max-scan-bytes <N>` | No | Cap bytes scanned by `js_block` (`0` = unlimited) |
 | `--max-digger-tokens <N>` | No | Cap tokens parsed by `parse_js` (`0` = unlimited) |
 | `--js-timeout-ms <N>` | No | QuickJS script execution timeout in milliseconds (`0` = default) |

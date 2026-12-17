@@ -159,6 +159,9 @@
 | `rdfa` | `(key="", resolve_urls=false, base_url="", format="spec")` | `values` (or `dict[key]` + clears `values`) | W3C RDFa 1.1 Core/Lite (`spec`/`common`) |
 | `microformats` | `(key="", base_url="", format="spec")` | `values` (or `dict[key]` + clears `values`) | Microformats2 `h-*` + `rels` (`spec`/`common`) |
 | `coins` | `(key="", format="spec")` | `values` (or `dict[key]` + clears `values`) | OpenURL COinS Z39.88 KEV (`spec`/`common`) |
+| `eidos_fit` | `(key="", mode="auto", ..., save_model_key="")` | `values` or `dict[key]` | Zero-selector [Eidos](../../eidos.md) template induction & extraction |
+| `eidos_extract` | `(model, key="", normalize=false, ...)` | `values` or `dict[key]` | Replay compiled [Eidos](../../eidos.md) model with optional Exam Gates |
+| `eidos_distill` | `(key="", format="html", top_k=3, ...)` | `values` or `dict[key]` | Compact HTML/JSON DOM distillation via [Eidos](../../eidos.md) |
 
 ### `xpath(expr, attr="")`
 - **Behavior**: Evaluates XPath 1.0 `expr` with `ctx->node` set to the current `Node`.

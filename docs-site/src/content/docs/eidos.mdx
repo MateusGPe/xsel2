@@ -1,0 +1,187 @@
+---
+title: Eidos (Zero-Selector Extraction)
+description: Deterministic structural template induction, compiled model extraction, and DOM distillation with Eidos inside xsel2.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+`xsel2` integrates **[Eidos](https://mateusgpe.github.io/eidos/)** (`XSEL_USE_EIDOS=ON`, enabled by default for native C++, Python, and CLI builds) to add **deterministic, zero-selector structural template induction, compiled extraction, and DOM distillation** directly inside your `xsel2` pipelines.
+
+> [!NOTE]
+> **Full Eidos Documentation**: For deep dives into Eidos's structural alignment algorithms, `RuntimeContext` schema, CSS canonicalization, and Exam Gates, visit **[mateusgpe.github.io/eidos](https://mateusgpe.github.io/eidos/)**.
+
+---
+
+## Why Use Eidos Inside `xsel2`?
+
+- **Zero CSS/XPath selectors needed**: `eidos_fit` automatically discovers repeated record containers or key-value regions from raw HTML and induces a reusable JSON model (`save_model_key`).
+- **Compiled replay with Exam Gates**: `eidos_extract` replays a saved Eidos model across pages at C++20 speed and validates structural health (`min_fill_rate`, `min_type_conformance`, `max_simhash_hamming`, `min_records`, `max_cardinality_drop`) via `diag` and `--strict-eidos`.
+- **Compact DOM distillation**: `eidos_distill` strips boilerplate and collapses repeated patterns into compact HTML or JSON (`max_bytes`, `top_k`, `max_instances`)—ideal for downstream LLM or inspection workflows.
+- **Root zero-copy & subtree scoping**: At document root, `xsel2` passes the parsed `libxml2`/`Lexbor` document zero-copy; inside a `select("...")` / `$("...")` block, Eidos scopes cleanly to the selected subtree.
+- **Build & runtime availability**: Controlled by `-DXSEL_USE_EIDOS=ON` (default `ON`; forced `OFF` when `XSEL_USE_BROWSER_DOM=ON`). Check `scraperpy.HAS_EIDOS` in Python.
+
+---
+
+## Quick Examples
+
+<Tabs>
+  <TabItem label="xsel2 DSL">
+```xsel2
+// 1. Induce a model from a catalog page and distill a compact summary
+fit = Scraper()
+  .eidos_fit(key="items", mode="list", normalize=true, save_model_key="rules", diag_key="diag")
+  .eidos_distill(key="summary", format="html", top_k=2)
+
+// 2. Replay a saved model with Exam Gate enforcement
+extract = Scraper()
+  .eidos_extract(
+    model="...",
+    key="items",
+    strict=true,
+    diag_key="diag",
+    diag={"min_fill_rate": 0.9, "min_records": 1}
+  )
+```
+  </TabItem>
+  <TabItem label="Python (scraperpy)">
+```python
+import scraperpy
+
+assert scraperpy.HAS_EIDOS
+
+# 1. Induce model + distill
+s = scraperpy.ScraperPy()
+s.eidos_fit(
+    key="items",
+    mode="list",
+    normalize=True,
+    context={"locale": "en-US"},
+    save_model_key="rules",
+    diag_key="diag",
+    diag={"min_records": 1},
+)
+s.eidos_distill(key="distilled", format="html", top_k=2)
+out = s.from_string(html)
+
+# 2. Replay saved model across pages
+ext = scraperpy.ScraperPy()
+ext.set_strict_eidos(True)
+ext.eidos_extract(model=out["rules"], key="extracted")
+out2 = ext.from_string(html)
+```
+  </TabItem>
+  <TabItem label="C++20">
+```cpp
+#include "scraper/scraper.hpp"
+
+scraper::ScraperBuilder fit_scraper;
+scraper::EidosFitSpec fit_spec;
+fit_spec.key = "items";
+fit_spec.mode = "list";
+fit_spec.normalize = true;
+fit_spec.base_url = "https://example.com";
+fit_spec.save_model_key = "model_rules";
+fit_spec.diag.enabled = true;
+fit_spec.diag.diag_key = "diag";
+fit_scraper.EidosFit(std::move(fit_spec));
+
+const jsoncons::json out = fit_scraper.scrape_from_string(html);
+
+scraper::ScraperBuilder ext_scraper;
+ext_scraper.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+ext_scraper.set_strict_eidos(true);
+scraper::EidosExtractSpec ext_spec;
+ext_spec.model = out["model_rules"].to_string();
+ext_spec.key = "extracted";
+ext_scraper.EidosExtract(std::move(ext_spec));
+```
+  </TabItem>
+  <TabItem label="CLI">
+```bash
+# Run a pipeline with strict Eidos Exam Gate enforcement and RuntimeContext overlays
+xsel2 -d catalog.dsl --strict-eidos --eidos-context locale_pt.json --batch pages/*.html -j 0 --metrics
+```
+  </TabItem>
+</Tabs>
+
+---
+
+## Pipeline Steps
+
+### `eidos_fit(...)`
+
+Induces a structural template from the current document or selected subtree, extracts records, and optionally saves the compiled model JSON.
+
+- **Key parameters**:
+  - `key=""` — Destination key in `dict` for extracted records (or pushes to `values` if empty and applicable).
+  - `mode="auto"` — Induction mode (`"auto"`, `"list"`, etc.).
+  - `top_k=1`, `similarity=0.65`, `simhash_hamming=12`, `min_entropy=0.05` — Structural clustering & alignment thresholds.
+  - `ignore_hashed_classes=true`, `keep_all_attrs=false`, `iterative_full_page=false`, `dedup_mirror_attrs=true` — Attribute and DOM normalization controls.
+  - `seeds=[]`, `labeled_seeds={}` — Optional seed strings or labeled field-to-seed lists to guide slot induction.
+  - `bind=null` — Optional slot binding overrides (object or JSON string).
+  - `normalize=false`, `base_url=""`, `include_regions=false` — Value normalization, URL resolution, and region metadata.
+  - `context=null`, `context_merge=true` — `RuntimeContext` JSON object or file path overlay.
+  - `strict=false`, `diag_key=""`, `diag=null` — Exam Gate configuration (see below).
+  - `css=null` — CSS canonicalization options (see below).
+  - `ablation=null` — Optional ablation flags (`wrapper_contraction`, `dbscan`, `token_lcs`, `pta`, `minhash_lsh`, `weighted_stm`, `landmark_anchoring`, `context_propagation`).
+  - `save_model_key=""` — If set, stores the induced model JSON under `dict[save_model_key]`.
+
+### `eidos_extract(model, ...)`
+
+Applies a compiled Eidos model (JSON string or object/dict) to extract structured records.
+
+- **Key parameters**:
+  - `model` *(required)* — Compiled Eidos model (JSON object/dict or serialized JSON string).
+  - `key=""` — Destination key in `dict`.
+  - `normalize=false`, `base_url=""`, `include_regions=false`, `bind=null` — Normalization, URL resolution, region metadata, and slot bindings.
+  - `strict=false`, `diag_key=""`, `diag=null` — Exam Gate configuration.
+  - `css=null` — CSS canonicalization options.
+
+### `eidos_distill(...)`
+
+Distills the current document or subtree into a compact representation by collapsing boilerplate and repeated structures.
+
+- **Key parameters**:
+  - `key=""` — Destination key in `dict`.
+  - `format="html"` — Output format (`"html"` or `"json"`).
+  - `top_k=3`, `max_instances=2`, `max_text=120`, `max_bytes=16384` — Distillation budget and repetition limits.
+  - `ignore_hashed_classes=true` — Strip unstable hashed CSS classes.
+  - `context=null`, `context_merge=true` — `RuntimeContext` overrides.
+  - `css=null` — CSS canonicalization options.
+
+---
+
+## Configuration Objects
+
+### `context` (`EidosContextSpec`) & `--eidos-context`
+
+Pass an inline JSON object/dict (e.g., `{"locale": "pt-BR", "languages": ["pt", "en"]}`) or a file path string. When `context_merge=true` (default), overlays merge on top of the active context; when `context_merge=false`, a file path replaces it. On the CLI, `--eidos-context <file>` is repeatable.
+
+### `diag` (`EidosDiagSpec`) & Exam Gates (`--strict-eidos`)
+
+Passing `diag={...}` enables Exam Gate checks and optionally writes a diagnostic report (including `healthy`) to `dict[diag_key]`:
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `min_fill_rate` | `0.90` | Minimum required slot fill rate |
+| `min_type_conformance` | `0.80` | Minimum slot type conformance ratio |
+| `max_simhash_hamming` | `0` | Maximum allowed SimHash Hamming distance |
+| `min_records` | `1` | Minimum extracted record count |
+| `max_cardinality_drop` | `0.0` | Maximum allowed cardinality drop ratio |
+
+When `strict=true` on a step or `--strict-eidos` / `set_strict_eidos(true)` on the scraper is enabled, Exam Gate failures route through `ErrorPolicy` (throw or collect error instead of silently continuing).
+
+### `css` (`EidosCssSpec`)
+
+Optional CSS canonicalization settings: `canonicalize` (`false`), `files` (`[]`), `inline` (`[]`), `store` (`""`), `min_jaccard` (`0.75`), `max_hamming` (`14`), `include_inline` (`true`), `resolve_links` (`false`), `base_dir` (`""`), `detect_minified` (`true`).
+
+---
+
+## Metrics & Degradation Detection
+
+`ExtractionMetrics` tracks 10 dedicated Eidos counters (visible via `--metrics`, `s.metrics()`, or `metrics()`):
+
+- `eidos_fit_attempts`, `eidos_fit_failures`
+- `eidos_extract_attempts`, `eidos_distill_attempts`
+- `eidos_gate_failures`, `eidos_container_misses`
+- `eidos_simhash_drifts`, `eidos_slot_fill_failures`, `eidos_slot_type_drifts`, `eidos_cardinality_drops`
