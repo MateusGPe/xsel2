@@ -52,6 +52,8 @@ void print_usage() {
       << "      --metrics          Print JSON extraction metrics to stderr\n"
       << "      --metrics-file <p> Write JSON extraction metrics to file\n"
       << "      --strict-js        Fail visibly on js_block/parse_js degradation\n"
+      << "      --strict-eidos     Fail visibly on Eidos exam gate failures\n"
+      << "      --eidos-context <f> Apply Eidos RuntimeContext JSON overlay (repeatable)\n"
       << "      --max-scan-bytes <N>    Cap bytes scanned by js_block (0 = unlimited)\n"
       << "      --max-digger-tokens <N> Cap tokens parsed by parse_js (0 = unlimited)\n"
       << "      --js-debug         Enable JS debug tracing (calls, DOM mutations, missing access, console)\n"
@@ -223,6 +225,10 @@ CliOptions parse_args(const std::vector<std::string_view> &args) {
       opts.metrics_file = require_flag_value(args, i);
     } else if (arg == "--strict-js") {
       opts.strict_js = true;
+    } else if (arg == "--strict-eidos") {
+      opts.strict_eidos = true;
+    } else if (arg == "--eidos-context") {
+      opts.eidos_context_files.push_back(require_flag_value(args, i));
     } else if (arg == "--max-scan-bytes") {
       opts.max_scan_bytes =
           parse_non_negative_size(require_flag_value(args, i), arg);

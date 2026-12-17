@@ -8,6 +8,7 @@ DOM_BACKEND = _core.DOM_BACKEND
 Document = _core.Document
 ErrorPolicy = _core.ErrorPolicy
 HAS_QUICKJS = _core.HAS_QUICKJS
+HAS_EIDOS = _core.HAS_EIDOS
 InsertMode = _core.InsertMode
 InsertOptions = _core.InsertOptions
 ScraperPy = _core.ScraperPy
@@ -51,6 +52,7 @@ __all__ = [
     "Document",
     "ErrorPolicy",
     "HAS_DEBUG_TRACE",
+    "HAS_EIDOS",
     "HAS_QUICKJS",
     "InsertMode",
     "InsertOptions",

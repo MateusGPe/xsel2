@@ -84,8 +84,12 @@ void Scraper::scrape_document(Document &document, jsoncons::json &data,
                               std::string_view error_prefix,
                               std::ostream &error_stream,
                               const ExtractionOptions &opts) {
+  ExtractionOptions local_opts = opts;
+  if (local_opts.source_doc == nullptr) {
+    local_opts.source_doc = &document;
+  }
   QueryResult root(document.getNativeRoot());
-  perform_extraction(root, data, error_prefix, error_stream, opts);
+  perform_extraction(root, data, error_prefix, error_stream, local_opts);
 }
 
 void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
@@ -114,6 +118,12 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
   }
   if (!local_opts.strict_js) {
     local_opts.strict_js = strict_js_;
+  }
+  if (!local_opts.strict_eidos) {
+    local_opts.strict_eidos = strict_eidos_;
+  }
+  if (local_opts.eidos_context_files == nullptr) {
+    local_opts.eidos_context_files = &eidos_context_files_;
   }
   if (local_opts.max_scan_bytes == 0) {
     local_opts.max_scan_bytes = max_scan_bytes_;

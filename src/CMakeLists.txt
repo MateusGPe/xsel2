@@ -95,6 +95,13 @@ endif()
 if(XSEL_USE_BROWSER_DOM)
   target_sources(scraper PRIVATE scraper/js/browser_js_session.cpp)
 endif()
+if(XSEL_USE_EIDOS)
+  target_sources(scraper PRIVATE scraper/steps/eidos_steps.cpp)
+  target_compile_definitions(scraper PUBLIC XSEL_USE_EIDOS=1)
+  target_link_libraries(scraper PRIVATE eidos::eidos)
+else()
+  target_compile_definitions(scraper PUBLIC XSEL_USE_EIDOS=0)
+endif()
 target_link_libraries(scraper PUBLIC
   xsel_common
   digger

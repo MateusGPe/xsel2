@@ -30,7 +30,17 @@ namespace scraper {
   X(js_eval_attempts)                                                          \
   X(js_eval_errors)                                                            \
   X(js_scripts_executed)                                                       \
-  X(js_dom_mutations)
+  X(js_dom_mutations)                                                          \
+  X(eidos_fit_attempts)                                                        \
+  X(eidos_fit_failures)                                                        \
+  X(eidos_extract_attempts)                                                    \
+  X(eidos_distill_attempts)                                                    \
+  X(eidos_gate_failures)                                                       \
+  X(eidos_container_misses)                                                    \
+  X(eidos_simhash_drifts)                                                      \
+  X(eidos_slot_fill_failures)                                                  \
+  X(eidos_slot_type_drifts)                                                    \
+  X(eidos_cardinality_drops)
 
 /**
  * Operational counters and byte-scan metrics collected during document

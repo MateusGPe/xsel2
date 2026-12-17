@@ -4,6 +4,9 @@
 #include "scraper/steps/block_steps.hpp"
 #include "scraper/steps/dict_steps.hpp"
 #include "scraper/steps/dom_steps.hpp"
+#if defined(XSEL_USE_EIDOS) && XSEL_USE_EIDOS
+#include "scraper/steps/eidos_steps.hpp"
+#endif
 #include "scraper/steps/extraction_steps.hpp"
 #include "scraper/steps/json_steps.hpp"
 #include "scraper/steps/js_steps.hpp"
@@ -71,6 +74,17 @@ public:
 
   void set_strict_js(bool strict) noexcept { strict_js_ = strict; }
   [[nodiscard]] bool strict_js() const noexcept { return strict_js_; }
+
+  void set_strict_eidos(bool strict) noexcept { strict_eidos_ = strict; }
+  [[nodiscard]] bool strict_eidos() const noexcept { return strict_eidos_; }
+
+  void add_eidos_context_file(std::string path) {
+    eidos_context_files_.push_back(std::move(path));
+  }
+  [[nodiscard]] const std::vector<std::string> &
+  eidos_context_files() const noexcept {
+    return eidos_context_files_;
+  }
 
   void set_max_scan_bytes(size_t max_bytes) noexcept {
     max_scan_bytes_ = max_bytes;
@@ -206,6 +220,8 @@ protected:
   bool in_block_ = false;
   ExtractionMetrics last_metrics_;
   bool strict_js_ = false;
+  bool strict_eidos_ = false;
+  std::vector<std::string> eidos_context_files_;
   size_t max_scan_bytes_ = 0;
   size_t max_digger_tokens_ = 0;
   js::JsConfig js_config_;
@@ -834,6 +850,23 @@ public:
                                                opts));
     return self();
   }
+
+#if defined(XSEL_USE_EIDOS) && XSEL_USE_EIDOS
+  Derived &EidosExtract(EidosExtractSpec spec, InsertOptions opts = {}) {
+    add_step(std::make_shared<EidosExtractStep>(std::move(spec), opts));
+    return self();
+  }
+
+  Derived &EidosFit(EidosFitSpec spec, InsertOptions opts = {}) {
+    add_step(std::make_shared<EidosFitStep>(std::move(spec), opts));
+    return self();
+  }
+
+  Derived &EidosDistill(EidosDistillSpec spec, InsertOptions opts = {}) {
+    add_step(std::make_shared<EidosDistillStep>(std::move(spec), opts));
+    return self();
+  }
+#endif
 
   Derived &ExtractMeta(std::string_view key = "meta",
                        bool include_json_ld = true, InsertOptions opts = {},

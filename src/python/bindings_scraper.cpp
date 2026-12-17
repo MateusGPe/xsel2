@@ -279,6 +279,159 @@ ScraperPy &py_apply_js_blocks(ScraperPy &self, const py::object &prefixes,
 
 } // namespace
 
+#if defined(XSEL_USE_EIDOS) && XSEL_USE_EIDOS
+static jsoncons::json py_opt_json(const py::object &obj) {
+  if (obj.is_none()) {
+    return jsoncons::json::null();
+  }
+  if (py::isinstance<py::str>(obj)) {
+    return jsoncons::json::parse(obj.cast<std::string>());
+  }
+  return python_to_json(obj);
+}
+
+static scraper::EidosContextSpec py_to_eidos_context(const py::object &ctx_obj,
+                                                      bool merge) {
+  scraper::EidosContextSpec spec;
+  spec.merge = merge;
+  if (ctx_obj.is_none()) {
+    return spec;
+  }
+  if (py::isinstance<py::dict>(ctx_obj)) {
+    spec.inline_overrides = python_to_json(ctx_obj);
+  } else if (py::isinstance<py::str>(ctx_obj)) {
+    const std::string s = ctx_obj.cast<std::string>();
+    auto it = std::find_if_not(s.begin(), s.end(), [](unsigned char c) {
+      return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+    });
+    if (it != s.end() && *it == '{') {
+      spec.inline_overrides = jsoncons::json::parse(s);
+    } else if (!s.empty()) {
+      if (merge) {
+        spec.overlay_files.push_back(s);
+      } else {
+        spec.replace_file = s;
+      }
+    }
+  } else {
+    throw std::runtime_error("context must be a dict, JSON string, or file path");
+  }
+  return spec;
+}
+
+static scraper::EidosDiagSpec py_to_eidos_diag(bool strict,
+                                                const std::string &diag_key,
+                                                const py::object &diag_obj) {
+  scraper::EidosDiagSpec spec;
+  spec.strict = strict;
+  spec.diag_key = diag_key;
+  if (!diag_obj.is_none()) {
+    spec.enabled = true;
+    const jsoncons::json j = py_opt_json(diag_obj);
+    if (!j.is_object()) {
+      throw std::runtime_error("diag must be a dict or JSON object");
+    }
+    if (j.contains("min_fill_rate")) {
+      spec.min_required_fill_rate = j["min_fill_rate"].as<float>();
+    }
+    if (j.contains("min_type_conformance")) {
+      spec.min_type_conformance = j["min_type_conformance"].as<float>();
+    }
+    if (j.contains("max_simhash_hamming")) {
+      spec.max_simhash_hamming = j["max_simhash_hamming"].as<uint8_t>();
+    }
+    if (j.contains("min_records")) {
+      spec.min_record_count = j["min_records"].as<uint32_t>();
+    }
+    if (j.contains("max_cardinality_drop")) {
+      spec.max_cardinality_drop_ratio = j["max_cardinality_drop"].as<float>();
+    }
+  }
+  return spec;
+}
+
+static scraper::EidosCssSpec py_to_eidos_css(const py::object &css_obj) {
+  scraper::EidosCssSpec spec;
+  if (!css_obj.is_none()) {
+    const jsoncons::json j = py_opt_json(css_obj);
+    if (!j.is_object()) {
+      throw std::runtime_error("css must be a dict or JSON object");
+    }
+    if (j.contains("canonicalize")) {
+      spec.canonicalize = j["canonicalize"].as<bool>();
+    }
+    if (j.contains("files") && j["files"].is_array()) {
+      for (const auto &f : j["files"].array_range()) {
+        spec.css_files.push_back(f.as_string());
+      }
+    }
+    if (j.contains("inline") && j["inline"].is_array()) {
+      for (const auto &c : j["inline"].array_range()) {
+        spec.css_inline.push_back(c.as_string());
+      }
+    }
+    if (j.contains("store")) {
+      spec.css_store_file = j["store"].as_string();
+    }
+    if (j.contains("min_jaccard")) {
+      spec.min_prop_jaccard = j["min_jaccard"].as<float>();
+    }
+    if (j.contains("max_hamming")) {
+      spec.max_simhash_hamming = j["max_hamming"].as<uint8_t>();
+    }
+    if (j.contains("include_inline")) {
+      spec.include_inline_styles = j["include_inline"].as<bool>();
+    }
+    if (j.contains("resolve_links")) {
+      spec.resolve_local_links = j["resolve_links"].as<bool>();
+    }
+    if (j.contains("base_dir")) {
+      spec.base_dir = j["base_dir"].as_string();
+    }
+    if (j.contains("detect_minified")) {
+      spec.detect_minified = j["detect_minified"].as<bool>();
+    }
+  }
+  return spec;
+}
+
+static scraper::EidosAblationSpec
+py_to_eidos_ablation(const py::object &abl_obj) {
+  scraper::EidosAblationSpec spec;
+  if (!abl_obj.is_none()) {
+    const jsoncons::json j = py_opt_json(abl_obj);
+    if (!j.is_object()) {
+      throw std::runtime_error("ablation must be a dict or JSON object");
+    }
+    if (j.contains("wrapper_contraction")) {
+      spec.enable_wrapper_contraction = j["wrapper_contraction"].as<bool>();
+    }
+    if (j.contains("dbscan")) {
+      spec.enable_dbscan_clustering = j["dbscan"].as<bool>();
+    }
+    if (j.contains("token_lcs")) {
+      spec.enable_token_lcs = j["token_lcs"].as<bool>();
+    }
+    if (j.contains("pta")) {
+      spec.enable_partial_tree_alignment = j["pta"].as<bool>();
+    }
+    if (j.contains("minhash_lsh")) {
+      spec.enable_minhash_lsh = j["minhash_lsh"].as<bool>();
+    }
+    if (j.contains("weighted_stm")) {
+      spec.enable_weighted_stm = j["weighted_stm"].as<bool>();
+    }
+    if (j.contains("landmark_anchoring")) {
+      spec.enable_landmark_anchoring = j["landmark_anchoring"].as<bool>();
+    }
+    if (j.contains("context_propagation")) {
+      spec.enable_context_propagation = j["context_propagation"].as<bool>();
+    }
+  }
+  return spec;
+}
+#endif
+
 void register_scraper_bindings(py::module_ &m) {
   py::class_<DocumentPy, std::shared_ptr<DocumentPy>>(m, "Document")
       .def_static("from_string", &DocumentPy::from_string, py::arg("content"))
@@ -955,6 +1108,129 @@ void register_scraper_bindings(py::module_ &m) {
            py::arg("min_text_len") = 25,
            py::arg("opts") = scraper::InsertOptions{},
            py::return_value_policy::reference_internal)
+      .def("set_strict_eidos",
+           [](ScraperPy &self, bool strict) -> ScraperPy & {
+             self.set_strict_eidos(strict);
+             return self;
+           },
+           py::arg("strict") = true,
+           py::return_value_policy::reference_internal)
+#if defined(XSEL_USE_EIDOS) && XSEL_USE_EIDOS
+      .def("eidos_extract",
+           [](ScraperPy &self, const py::object &model,
+              const std::string &key, bool normalize,
+              const std::string &base_url, bool include_regions,
+              const py::object &bind, bool strict, const std::string &diag_key,
+              const py::object &diag, const py::object &css,
+              const scraper::InsertOptions &opts) -> ScraperPy & {
+             scraper::EidosExtractSpec spec;
+             spec.model = py::isinstance<py::dict>(model)
+                              ? python_to_json(model).to_string()
+                              : model.cast<std::string>();
+             spec.key = key;
+             spec.normalize = normalize;
+             spec.base_url = base_url;
+             spec.include_regions = include_regions;
+             spec.bind = py_opt_json(bind);
+             spec.diag = py_to_eidos_diag(strict, diag_key, diag);
+             spec.css = py_to_eidos_css(css);
+             return self.EidosExtract(std::move(spec), opts);
+           },
+           py::arg("model"), py::arg("key") = "", py::arg("normalize") = false,
+           py::arg("base_url") = "", py::arg("include_regions") = false,
+           py::arg("bind") = py::none(), py::arg("strict") = false,
+           py::arg("diag_key") = "", py::arg("diag") = py::none(),
+           py::arg("css") = py::none(),
+           py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+      .def("eidos_fit",
+           [](ScraperPy &self, const std::string &key, const std::string &mode,
+              uint32_t top_k, float similarity, uint8_t simhash_hamming,
+              float min_entropy, bool ignore_hashed_classes,
+              bool keep_all_attrs, bool iterative_full_page,
+              bool dedup_mirror_attrs, const std::vector<std::string> &seeds,
+              const py::object &labeled_seeds, const py::object &bind,
+              bool normalize, const std::string &base_url,
+              bool include_regions, const py::object &context,
+              bool context_merge, bool strict, const std::string &diag_key,
+              const py::object &diag, const py::object &css,
+              const py::object &ablation, const std::string &save_model_key,
+              const scraper::InsertOptions &opts) -> ScraperPy & {
+             scraper::EidosFitSpec spec;
+             spec.key = key;
+             spec.mode = mode;
+             spec.top_k = top_k;
+             spec.similarity = similarity;
+             spec.simhash_hamming = simhash_hamming;
+             spec.min_entropy = min_entropy;
+             spec.ignore_hashed_classes = ignore_hashed_classes;
+             spec.keep_all_attrs = keep_all_attrs;
+             spec.iterative_full_page = iterative_full_page;
+             spec.dedup_mirror_attrs = dedup_mirror_attrs;
+             spec.wanted_seeds = seeds;
+             if (!labeled_seeds.is_none()) {
+               for (const auto &item :
+                    labeled_seeds.cast<py::dict>()) {
+                 spec.labeled_seeds[item.first.cast<std::string>()] =
+                     item.second.cast<std::vector<std::string>>();
+               }
+             }
+             spec.bind = py_opt_json(bind);
+             spec.normalize = normalize;
+             spec.base_url = base_url;
+             spec.include_regions = include_regions;
+             spec.context = py_to_eidos_context(context, context_merge);
+             spec.diag = py_to_eidos_diag(strict, diag_key, diag);
+             spec.css = py_to_eidos_css(css);
+             spec.ablation = py_to_eidos_ablation(ablation);
+             spec.save_model_key = save_model_key;
+             return self.EidosFit(std::move(spec), opts);
+           },
+           py::arg("key") = "", py::arg("mode") = "auto",
+           py::arg("top_k") = 1, py::arg("similarity") = 0.65f,
+           py::arg("simhash_hamming") = 12, py::arg("min_entropy") = 0.05f,
+           py::arg("ignore_hashed_classes") = true,
+           py::arg("keep_all_attrs") = false,
+           py::arg("iterative_full_page") = false,
+           py::arg("dedup_mirror_attrs") = true,
+           py::arg("seeds") = std::vector<std::string>{},
+           py::arg("labeled_seeds") = py::none(), py::arg("bind") = py::none(),
+           py::arg("normalize") = false, py::arg("base_url") = "",
+           py::arg("include_regions") = false, py::arg("context") = py::none(),
+           py::arg("context_merge") = true, py::arg("strict") = false,
+           py::arg("diag_key") = "", py::arg("diag") = py::none(),
+           py::arg("css") = py::none(), py::arg("ablation") = py::none(),
+           py::arg("save_model_key") = "",
+           py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+      .def("eidos_distill",
+           [](ScraperPy &self, const std::string &key,
+              const std::string &format, uint32_t top_k,
+              uint32_t max_instances, uint32_t max_text, size_t max_bytes,
+              bool ignore_hashed_classes, const py::object &context,
+              bool context_merge, const py::object &css,
+              const scraper::InsertOptions &opts) -> ScraperPy & {
+             scraper::EidosDistillSpec spec;
+             spec.key = key;
+             spec.format = format;
+             spec.top_k = top_k;
+             spec.max_instances = max_instances;
+             spec.max_text = max_text;
+             spec.max_bytes = max_bytes;
+             spec.ignore_hashed_classes = ignore_hashed_classes;
+             spec.context = py_to_eidos_context(context, context_merge);
+             spec.css = py_to_eidos_css(css);
+             return self.EidosDistill(std::move(spec), opts);
+           },
+           py::arg("key") = "", py::arg("format") = "html",
+           py::arg("top_k") = 3, py::arg("max_instances") = 2,
+           py::arg("max_text") = 120, py::arg("max_bytes") = 16384,
+           py::arg("ignore_hashed_classes") = true,
+           py::arg("context") = py::none(), py::arg("context_merge") = true,
+           py::arg("css") = py::none(),
+           py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+#endif
       .def("extract_meta", &ScraperPy::ExtractMeta, py::arg("key") = "meta",
            py::arg("include_json_ld") = true,
            py::arg("opts") = scraper::InsertOptions{},

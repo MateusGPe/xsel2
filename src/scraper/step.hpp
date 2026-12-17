@@ -33,6 +33,9 @@ struct ExecutionContext {
   std::vector<std::string> *errors = nullptr;
   std::ostream *error_stream = nullptr;
   bool strict_js = false;
+  bool strict_eidos = false;
+  const Document *source_doc = nullptr;
+  const std::vector<std::string> *eidos_context_files = nullptr;
   size_t max_scan_bytes = 0;
   size_t max_digger_tokens = 0;
   js::JsConfig js_config;

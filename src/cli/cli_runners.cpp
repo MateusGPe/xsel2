@@ -81,6 +81,13 @@ void configure_builder(scraper::ScraperBuilder &b, const CliOptions &opts) {
     b.set_strict_js(true);
     b.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
   }
+  if (opts.strict_eidos) {
+    b.set_strict_eidos(true);
+    b.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+  }
+  for (const auto &ctx_file : opts.eidos_context_files) {
+    b.add_eidos_context_file(ctx_file);
+  }
   if (opts.max_scan_bytes > 0) {
     b.set_max_scan_bytes(opts.max_scan_bytes);
   }

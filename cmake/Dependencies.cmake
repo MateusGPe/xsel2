@@ -159,6 +159,25 @@ if(NOT XSEL_USE_BROWSER_DOM)
   endif()
 endif()
 
+if(XSEL_USE_EIDOS AND NOT XSEL_USE_BROWSER_DOM)
+  set(_xsel_saved_module_path "${CMAKE_MODULE_PATH}")
+  list(REMOVE_ITEM CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
+  CPMAddPackage(
+    NAME eidos
+    GITHUB_REPOSITORY MateusGPe/eidos
+    GIT_TAG main
+    GIT_SHALLOW TRUE
+    SYSTEM ON
+    OPTIONS
+      "EIDOS_BUILD_CLI OFF"
+      "EIDOS_BUILD_TESTS OFF"
+      "EIDOS_BUILD_BENCHMARKS OFF"
+      "EIDOS_BUILD_WASM OFF"
+      "EIDOS_BUILD_PYTHON OFF"
+      "EIDOS_SUPPRESS_THIRD_PARTY_WARNINGS OFF")
+  set(CMAKE_MODULE_PATH "${_xsel_saved_module_path}")
+endif()
+
 if(XSEL_USE_QUICKJS)
   CPMAddPackage(
     NAME quickjs

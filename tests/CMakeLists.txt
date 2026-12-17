@@ -6,6 +6,10 @@ if(NOT XSEL_USE_QUICKJS)
   list(FILTER XSEL_CPP_TEST_SOURCES EXCLUDE REGEX
     ".*/tests/steps/(test_browser_shims|test_js_debug|test_quickjs_session|test_steps_quickjs)\\.cpp$")
 endif()
+if(NOT XSEL_USE_EIDOS)
+  list(FILTER XSEL_CPP_TEST_SOURCES EXCLUDE REGEX
+    ".*/tests/steps/test_eidos_steps\\.cpp$")
+endif()
 
 add_executable(xsel_tests ${XSEL_CPP_TEST_SOURCES})
 xsel_configure_target(xsel_tests)

@@ -13,6 +13,11 @@ PYBIND11_MODULE(_scraperpy, m) {
 #else
   m.attr("HAS_QUICKJS") = false;
 #endif
+#if defined(XSEL_USE_EIDOS) && XSEL_USE_EIDOS
+  m.attr("HAS_EIDOS") = true;
+#else
+  m.attr("HAS_EIDOS") = false;
+#endif
 #ifdef LXQ_BACKEND_LEXBOR
   m.attr("DOM_BACKEND") = "lexbor";
 #else

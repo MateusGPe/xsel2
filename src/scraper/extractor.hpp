@@ -38,6 +38,9 @@ struct ExtractionOptions {
   const std::vector<js::JsMockSpec> *js_mocks = nullptr;
   const std::vector<std::string> *js_spies = nullptr;
   std::shared_ptr<js::JsSession> *js_session = nullptr;
+  bool strict_eidos = false;
+  const Document *source_doc = nullptr;
+  const std::vector<std::string> *eidos_context_files = nullptr;
 #ifdef XSEL_ENABLE_DEBUG_TRACE
   void *step_debug = nullptr;
   StepDebugObserver *step_observer = nullptr;
@@ -56,6 +59,9 @@ struct ExtractionOptions {
     ctx.js_mocks = js_mocks;
     ctx.js_spies = js_spies;
     ctx.js_session = js_session;
+    ctx.strict_eidos = strict_eidos;
+    ctx.source_doc = source_doc;
+    ctx.eidos_context_files = eidos_context_files;
 #ifdef XSEL_ENABLE_DEBUG_TRACE
     ctx.step_debug = step_debug;
 #endif
@@ -73,6 +79,9 @@ struct ExtractionOptions {
     js_mocks = ctx.js_mocks;
     js_spies = ctx.js_spies;
     js_session = ctx.js_session;
+    strict_eidos = ctx.strict_eidos;
+    source_doc = ctx.source_doc;
+    eidos_context_files = ctx.eidos_context_files;
 #ifdef XSEL_ENABLE_DEBUG_TRACE
     step_debug = ctx.step_debug;
 #endif
