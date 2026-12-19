@@ -815,12 +815,25 @@ TEST_CASE("step_registry_ext covers URL, DOM, encoding, crypto, JSON, and JS DSL
         | find("a.u", Value.Attribute, "href") | query_params(["a"], "def")
         | skip_if_exists("span.never")
         | find("span.raw") | skip_if_empty() -> "kept"
+  )DSL"
+#ifdef XSEL_USE_QUICKJS
+      R"DSL(
         | eval_js("1 + 2", "js_val")
         | js_debug("dbg")
         | js_shim_state("shim")
         | json_pointer("/js_val", "ptr_val")
+      )DSL"
+#endif
+      R"DSL(
         | json_merge_patch('{"mp": 1}')
         | json_patch('[{"op":"add","path":"/jp","value":2}]')
+      )DSL"
+#ifndef XSEL_USE_QUICKJS
+      R"DSL(
+        | json_pointer("/mp", "ptr_val")
+      )DSL"
+#endif
+      R"DSL(
         | unflatten_keys(".")
       };
   )DSL";
@@ -849,7 +862,11 @@ TEST_CASE("step_registry_ext covers URL, DOM, encoding, crypto, JSON, and JS DSL
   CHECK(out["hmac"].as<std::string>().size() == 64);
   CHECK(out["u_norm"].as<std::string>().find("p=2") != std::string::npos);
   CHECK(out["u_norm"].as<std::string>().find("#frag") == std::string::npos);
+#ifdef XSEL_USE_QUICKJS
   CHECK(out["ptr_val"].as<int>() == 3);
+#else
+  CHECK(out["ptr_val"].as<int>() == 1);
+#endif
   CHECK(out["mp"].as<int>() == 1);
   CHECK(out["jp"].as<int>() == 2);
   CHECK(out["qa"].as<std::string>() == "hello world");
