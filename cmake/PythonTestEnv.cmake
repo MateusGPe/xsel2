@@ -1,7 +1,7 @@
 # ── ASan Python Test Environment Helper ──────────────────────────────────────
 function(xsel_get_asan_python_env out_var)
   set(_env "")
-  if(NOT WIN32 AND (CMAKE_CXX_FLAGS MATCHES "-fsanitize=address" OR CMAKE_C_FLAGS MATCHES "-fsanitize=address"))
+  if(NOT WIN32 AND (CMAKE_CXX_FLAGS MATCHES "-fsanitize=address" OR CMAKE_C_FLAGS MATCHES "-fsanitize=address" OR _XSEL_ACTIVE_SANITIZER STREQUAL "asan"))
     set(_asan_rt_name "libasan.so")
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
       if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")

@@ -222,10 +222,13 @@ jsoncons::json Scraper::scrape_from_string(std::string_view content) {
   if (!doc.parseMemory(content)) {
     errors_.clear();
     last_metrics_.reset();
-    std::runtime_error err("Failed to parse HTML/XML content from string");
     ExtractionOptions opts{error_policy_, &errors_, nullptr, &last_metrics_,
                            strict_js_, max_scan_bytes_, max_digger_tokens_};
-    handle_step_error(err, "string_content", "parse", std::cerr, opts);
+    try {
+      throw std::runtime_error("Failed to parse HTML/XML content from string");
+    } catch (const std::exception &err) {
+      handle_step_error(err, "string_content", "parse", std::cerr, opts);
+    }
     return jsoncons::json::object();
   }
   jsoncons::json result = jsoncons::json::object();
@@ -238,11 +241,14 @@ jsoncons::json Scraper::scrape_from_file(std::string_view filename) {
   if (!doc.parse(filename)) {
     errors_.clear();
     last_metrics_.reset();
-    std::runtime_error err("Failed to open or parse file: " +
-                           std::string(filename));
     ExtractionOptions opts{error_policy_, &errors_, nullptr, &last_metrics_,
                            strict_js_, max_scan_bytes_, max_digger_tokens_};
-    handle_step_error(err, filename, "parse_file", std::cerr, opts);
+    try {
+      throw std::runtime_error("Failed to open or parse file: " +
+                               std::string(filename));
+    } catch (const std::exception &err) {
+      handle_step_error(err, filename, "parse_file", std::cerr, opts);
+    }
     return jsoncons::json::object();
   }
   jsoncons::json result = jsoncons::json::object();

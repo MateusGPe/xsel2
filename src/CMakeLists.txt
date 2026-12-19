@@ -146,7 +146,11 @@ endif()
 
 # ── Python module target ─────────────────────────────────────────────────────
 if(NOT EMSCRIPTEN)
-  pybind11_add_module(_scraperpy
+  set(_xsel_py_module_args)
+  if(NOT _XSEL_ACTIVE_SANITIZER STREQUAL "off" OR XSEL_FUZZ_WITH_LIBFUZZER OR XSEL_COVERAGE)
+    list(APPEND _xsel_py_module_args NO_EXTRAS)
+  endif()
+  pybind11_add_module(_scraperpy ${_xsel_py_module_args}
     python/module.cpp
     python/bindings_scraper.cpp
     python/bindings_utils.cpp

@@ -2,6 +2,8 @@ include(PythonTestEnv)
 
 file(GLOB_RECURSE XSEL_CPP_TEST_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
+list(FILTER XSEL_CPP_TEST_SOURCES EXCLUDE REGEX
+  ".*/tests/fuzz/.*\\.cpp$")
 if(NOT XSEL_USE_QUICKJS)
   list(FILTER XSEL_CPP_TEST_SOURCES EXCLUDE REGEX
     ".*/tests/steps/(test_browser_shims|test_js_debug|test_quickjs_session|test_steps_quickjs)\\.cpp$")
@@ -53,4 +55,8 @@ if(UV_EXECUTABLE AND Python_EXECUTABLE)
             pytest ${CMAKE_CURRENT_SOURCE_DIR}/test_cli.py -v)
   set_tests_properties(cli_pytest PROPERTIES
     ENVIRONMENT "XSEL_BIN=$<TARGET_FILE:xsel2>;XSEL_SOURCE_DIR=${PROJECT_SOURCE_DIR}")
+endif()
+
+if(XSEL_BUILD_FUZZERS)
+  add_subdirectory(fuzz)
 endif()
