@@ -131,6 +131,10 @@ TEST_CASE("Expanded TDD: phone_backend and steps edge cases", "[phone][tdd][edge
   REQUIRE(vals.size() == 2);
   CHECK(vals[0] == "+14155552671");
   CHECK(vals[1] == "invalid");
+
+  // Unknown/empty region codes hit find_country_by_region nullptr path
+  CHECK_FALSE(xsel::phone::format_phone("415-555-2671", "ZZ", Style::E164).has_value());
+  CHECK_FALSE(xsel::phone::format_phone("415-555-2671", "", Style::E164).has_value());
 }
 
 #endif // XSEL_USE_PHONE

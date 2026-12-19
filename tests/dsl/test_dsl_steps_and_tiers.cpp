@@ -756,3 +756,107 @@ TEST_CASE("step_registry hardening: concurrent external step registration and lo
       scraper::dsl::apply_dsl_method(sb, "ext_hardening_step", empty_args),
       std::runtime_error);
 }
+
+TEST_CASE("step_registry list_dsl_methods and list_dsl_aliases include core and external entries",
+          "[dsl][registry]") {
+  auto noop_handler = [](scraper::ScraperBuilder &,
+                         const scraper::dsl::DslArgList &,
+                         std::string_view) {};
+  scraper::dsl::register_external_dsl_step("zz_cov_temp_step", noop_handler);
+  const auto methods = scraper::dsl::list_dsl_methods();
+  const auto aliases = scraper::dsl::list_dsl_aliases();
+  scraper::dsl::register_external_dsl_step("zz_cov_temp_step", nullptr);
+
+  REQUIRE_FALSE(methods.empty());
+  CHECK(std::find(methods.begin(), methods.end(), "trim") != methods.end());
+  CHECK(std::find(methods.begin(), methods.end(), "zz_cov_temp_step") !=
+        methods.end());
+  CHECK(std::is_sorted(methods.begin(), methods.end()));
+  CHECK(std::adjacent_find(methods.begin(), methods.end()) == methods.end());
+
+  REQUIRE_FALSE(aliases.empty());
+  CHECK(std::is_sorted(aliases.begin(), aliases.end(),
+                       [](const auto &a, const auto &b) {
+                         return a.first < b.first;
+                       }));
+}
+
+TEST_CASE("step_registry_ext covers URL, DOM, encoding, crypto, JSON, and JS DSL methods end-to-end",
+          "[dsl][registry][ext][branch]") {
+  const std::string dsl = R"DSL(
+    ext := Scraper()
+      .select("div#app") {
+        find("a.u", Value.Attribute, "href")
+          | url_decode(false)
+          | url_encode(false)
+          -> "u_rt"
+        | find("a.u", Value.Attribute, "href")
+          | set_query_param("p", "2")
+          | merge_query_params({"z": "9", "a": "1"})
+          | normalize_url(true, true, true)
+          -> "u_norm"
+        | select("p.rich") {
+            html(false) -> "inner"
+          | outer_html() -> "outer"
+          | tag_name() -> "tag"
+          | classes() -> "cls"
+          | attrs(true) -> "data_attrs"
+          | html(false) | strip_tags() -> "plain"
+        }
+        | find("span.raw") | base64_encode(false) | base64_decode(false) -> "b64"
+        | find("span.raw") | hex_encode() | hex_decode(true) -> "hex"
+        | find("span.raw") | hash("fnv1a64") -> "h64"
+        | find("span.raw") | hmac_sha256("secret") -> "hmac"
+        | find("span.raw") | truncate(3, "..") -> "trunc"
+        | find("span.raw") | strip_control_chars(true) -> "ctrl"
+        | find("span.raw") | extract_many(["[a-z]+", "\\d+"], true) -> "many"
+        | find_all("li") | sort(true, true) -> "sorted_nums"
+        | find("a.u", Value.Attribute, "href") | query_params({"a": "qa"}, "def")
+        | find("a.u", Value.Attribute, "href") | query_params(["a"], "def")
+        | skip_if_exists("span.never")
+        | find("span.raw") | skip_if_empty() -> "kept"
+        | eval_js("1 + 2", "js_val")
+        | js_debug("dbg")
+        | js_shim_state("shim")
+        | json_pointer("/js_val", "ptr_val")
+        | json_merge_patch('{"mp": 1}')
+        | json_patch('[{"op":"add","path":"/jp","value":2}]')
+        | unflatten_keys(".")
+      };
+  )DSL";
+
+  scraper::dsl::DslParser parser;
+  auto scrapers = parser.parse(dsl);
+  REQUIRE(scrapers.contains("ext"));
+
+  const std::string html = R"HTML(
+    <div id="app">
+      <a class="u" href="https://example.com/path?a=hello%20world#frag">link</a>
+      <p class="rich highlight" data-id="7"><b>Hi</b> there</p>
+      <span class="raw">abc123</span>
+      <ul><li>10</li><li>2</li><li>1</li></ul>
+    </div>
+  )HTML";
+
+  const auto out = scrapers["ext"].scrape_from_string(html);
+  CHECK(out["tag"].as<std::string>() == "p");
+  CHECK(out["b64"].as<std::string>() == "abc123");
+  CHECK(out["hex"].as<std::string>() == "abc123");
+  CHECK(out["trunc"].as<std::string>() == "abc..");
+  CHECK(out["ctrl"].as<std::string>() == "abc123");
+  CHECK(out["kept"].as<std::string>() == "abc123");
+  CHECK(out["h64"].as<std::string>().size() == 16);
+  CHECK(out["hmac"].as<std::string>().size() == 64);
+  CHECK(out["u_norm"].as<std::string>().find("p=2") != std::string::npos);
+  CHECK(out["u_norm"].as<std::string>().find("#frag") == std::string::npos);
+  CHECK(out["ptr_val"].as<int>() == 3);
+  CHECK(out["mp"].as<int>() == 1);
+  CHECK(out["jp"].as<int>() == 2);
+  CHECK(out["qa"].as<std::string>() == "hello world");
+  CHECK(out["a"].as<std::string>() == "hello world");
+  CHECK(out["plain"].as<std::string>() == "Hi there");
+  REQUIRE(out["sorted_nums"].is_array());
+  CHECK(out["sorted_nums"][0].as<std::string>() == "1");
+  CHECK(out["sorted_nums"][1].as<std::string>() == "2");
+  CHECK(out["sorted_nums"][2].as<std::string>() == "10");
+}

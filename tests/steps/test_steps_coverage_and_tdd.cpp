@@ -544,3 +544,53 @@ TEST_CASE("Steps security & edge fixes: recursion bounds, integer overflow, and 
     CHECK(vals == std::vector<std::string>{"hello"});
   }
 }
+
+TEST_CASE("Control flow and DOM traversal error paths and extraction modes",
+          "[steps][control_flow]") {
+  Document doc;
+  REQUIRE(doc.parseMemory(
+      "<div><p class='a'>one</p><span class='b'>hi<b>nested</b></span><p class='c'>two</p></div>"));
+  auto root = *doc.Find("div")[0];
+  auto mid = *doc.Find(".b")[0];
+
+  // Invalid CSS selectors throw cleanly
+  {
+    CHECK_THROWS_AS(
+        scraper::ConditionalStep::make_exists("[[[bad", false, {}),
+        std::runtime_error);
+    CHECK_THROWS_AS(
+        scraper::ConditionalStep::make_exists("[[[bad", true, {}),
+        std::runtime_error);
+    CHECK_THROWS_AS(scraper::GuardStep::make_skip_if_exists("[[[bad"),
+                    std::runtime_error);
+    CHECK_THROWS_AS(scraper::GuardStep::make_abort_if_exists("[[[bad"),
+                    std::runtime_error);
+    CHECK_THROWS_AS(scraper::ClosestStep("[[[bad"), std::runtime_error);
+    CHECK_THROWS_AS(scraper::SiblingsStep("[[[bad", "all"), std::runtime_error);
+    CHECK_THROWS_AS(scraper::SiblingsStep("p", "sideways"),
+                    std::invalid_argument);
+  }
+
+  // SubExtractStep, GuardStep, ClosestStep, ParentStep, SiblingsStep 3-arg apply()
+  {
+    std::vector<std::string> vals;
+    jsoncons::json dict = jsoncons::json::object();
+    auto sub_ext = std::make_shared<scraper::Extractor>();
+    scraper::SubExtractStep(sub_ext).apply(root, vals, dict);
+    scraper::GuardStep::make_skip_if_empty()->apply(root, vals, dict);
+    scraper::ClosestStep("div", "", /*own_text=*/false, /*html=*/true)
+        .apply(mid, vals, dict);
+    CHECK_FALSE(vals.empty());
+    vals.clear();
+    scraper::ParentStep("", /*own_text=*/false, /*html=*/true)
+        .apply(mid, vals, dict);
+    CHECK_FALSE(vals.empty());
+    vals.clear();
+    scraper::ClosestStep("span.b", "", /*own_text=*/true, /*html=*/false)
+        .apply(mid, vals, dict);
+    CHECK(vals == std::vector<std::string>{"hi"});
+    vals.clear();
+    scraper::SiblingsStep("p", "all").apply(mid, vals, dict);
+    CHECK(vals.size() == 2);
+  }
+}

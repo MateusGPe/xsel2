@@ -1,6 +1,12 @@
 // @playground group="Extended Steps" title="DOM Traversal, Parsing, URLs, Crypto & JSON"
 
 extended_steps_and_transforms = Scraper()
+  .eidos_fit(key="eidos_items", mode="list", save_model_key="eidos_rules")
+  .eidos_distill(key="eidos_summary", format="html", top_k=2)
+  .eidos_extract(
+    '{"baseline":{"centroid_simhash":"13c6344f331e00f1","train_doc_count":1,"train_record_count_max":3,"train_record_count_min":3,"train_record_count_total":3},"container":{"anchor_path":[{"required_classes":[],"required_id":"","sibling_index_fallback":0,"tag_name":"body"},{"required_classes":["catalog"],"required_id":"","sibling_index_fallback":0,"tag_name":"main"},{"required_classes":["specs"],"required_id":"","sibling_index_fallback":5,"tag_name":"ul"}],"landmark":{"down_tags":["ul"],"lca_up_steps":1,"tag_name":"h1","text":"Extended Steps Showcase"},"static_attrs":[],"static_classes":["specs"],"tag_name":"ul"},"enable_landmark_anchoring":true,"enable_weighted_stm":true,"enable_wrapper_contraction":true,"ignore_hashed_classes":true,"is_doc_root_fallback":false,"metadata":{"version_hash":"24bd8decbb233096"},"min_slot_entropy":0.05000000074505806,"record_schema":{"children":[],"class_slot_id":-1,"dynamic_attrs":[],"has_dynamic_classes":false,"is_optional":false,"is_repeating":false,"is_virtual_record":false,"static_attrs":[],"static_classes":[],"static_text":"","tag_name":"li","text_slot_id":0},"region_name":"ul.specs","simhash_max_hamming":12,"similarity_threshold":0.6499999761581421,"slots":[{"coverage":1.0,"inferred_type":0,"name":"item","required":false,"shannon_entropy":1.0,"slot_id":0}],"stride":1,"version":1}',
+    key="eidos_extracted"
+  )
   .$("main.catalog") {
     headings(key="toc", min_level=1, max_level=2)
     | lists(key="specs_lists", nested=true)

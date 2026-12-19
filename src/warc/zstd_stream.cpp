@@ -202,7 +202,7 @@ bool ZstdDecompressor::decompress_chunk(const char *in, size_t in_len,
 }
 
 bool ZstdDecompressor::stream_ended() const noexcept {
-  return impl_ && impl_->ended;
+  return !impl_ || impl_->ended;
 }
 
 } // namespace xsel::warc

@@ -101,3 +101,50 @@ TEST_CASE("dom_mut hardening: rejects ancestor cycles, self-append, and invalid 
     CHECK(dom_mut::append_child(c->getRaw(), empty_txt));
   }
 }
+
+TEST_CASE("dom_mut error and boundary branches: nulls, non-elements, text node content, and remove_child",
+          "[dom_mut][branch]") {
+  Document doc;
+  REQUIRE(doc.parseMemory("<div id='r'><p id='p'>old</p></div>"));
+  auto root = doc.FindFirst("#r");
+  auto p = doc.FindFirst("#p");
+  REQUIRE(root.has_value());
+  REQUIRE(p.has_value());
+
+  // Text node creation & set_text_content directly on XML_TEXT_NODE
+  auto txt = dom_mut::create_text_node(doc.getNativeDoc(), "abc");
+  REQUIRE(txt != nullptr);
+  CHECK(dom_mut::set_text_content(doc.getNativeDoc(), txt, "xyz"));
+  CHECK(dom_mut::set_text_content(doc.getNativeDoc(), txt, ""));
+
+  // Null/empty/non-element guards
+  CHECK_FALSE(dom_mut::set_attribute(nullptr, "a", "b"));
+  CHECK_FALSE(dom_mut::set_attribute(root->getRaw(), "", "b"));
+  CHECK_FALSE(dom_mut::set_attribute(txt, "a", "b"));
+  CHECK_FALSE(dom_mut::remove_attribute(nullptr, "a"));
+  CHECK_FALSE(dom_mut::remove_attribute(root->getRaw(), ""));
+  CHECK_FALSE(dom_mut::remove_attribute(txt, "a"));
+  CHECK_FALSE(dom_mut::set_text_content(nullptr, root->getRaw(), "x"));
+  CHECK_FALSE(dom_mut::set_text_content(doc.getNativeDoc(), nullptr, "x"));
+  CHECK(dom_mut::set_text_content(doc.getNativeDoc(), p->getRaw(), ""));
+  CHECK(p->Text().value_or("").empty());
+  CHECK_FALSE(dom_mut::set_inner_html(nullptr, root->getRaw(), "<b>x</b>"));
+  CHECK_FALSE(dom_mut::set_inner_html(doc.getNativeDoc(), txt, "<b>x</b>"));
+  CHECK(dom_mut::set_inner_html(doc.getNativeDoc(), p->getRaw(), ""));
+  CHECK(dom_mut::create_element(nullptr, "div") == nullptr);
+  CHECK(dom_mut::create_element(doc.getNativeDoc(), "") == nullptr);
+  CHECK(dom_mut::create_text_node(nullptr, "x") == nullptr);
+  CHECK_FALSE(dom_mut::append_child(nullptr, txt));
+  CHECK_FALSE(dom_mut::append_child(root->getRaw(), nullptr));
+  CHECK_FALSE(dom_mut::remove_child(nullptr, p->getRaw()));
+  CHECK_FALSE(dom_mut::remove_child(root->getRaw(), nullptr));
+  CHECK_FALSE(dom_mut::remove_child(p->getRaw(), root->getRaw()));
+  CHECK(dom_mut::remove_child(root->getRaw(), p->getRaw()));
+  CHECK_FALSE(dom_mut::remove_node(nullptr));
+  CHECK_FALSE(dom_mut::remove_node(txt)); // detached node has no parent
+#if defined(LXQ_BACKEND_LEXBOR)
+  lxb_dom_node_destroy_deep(txt);
+#else
+  xmlFreeNode(txt);
+#endif
+}

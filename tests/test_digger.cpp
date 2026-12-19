@@ -473,3 +473,144 @@ TEST_CASE("Expanded TDD: digger regex decoys, nested template literals, surrogat
     CHECK(out["b"].as<int>() == 2);
   }
 }
+
+TEST_CASE("digger scalar_parser, diagnostics, overflow, and tokenizer edge branches",
+          "[digger][branch]") {
+  // normalize_whitespace with whitespace-only string
+  CHECK(digger::detail::normalize_whitespace("   \t\r\n  ").empty());
+  CHECK(digger::detail::normalize_whitespace("  a\t\n  b  ") == "a b");
+
+  // parse_number_literal empty & >64-byte leading-dot floats (heap buffer path)
+  CHECK(digger::detail::parse_number_literal("").as<std::string>().empty());
+  const std::string long_pos_dot = "." + std::string(70, '5');
+  const auto jp = digger::detail::parse_number_literal(long_pos_dot);
+  REQUIRE(jp.is_double());
+  CHECK(jp.as<double>() == Catch::Approx(0.5555555555555556));
+
+  const std::string long_neg_dot = "-." + std::string(70, '2');
+  const auto jn = digger::detail::parse_number_literal(long_neg_dot);
+  REQUIRE(jn.is_double());
+  CHECK(jn.as<double>() == Catch::Approx(-0.2222222222222222));
+
+  // Invalid leading-dot float falls back to string
+  CHECK(digger::detail::parse_number_literal(".abc").is_string());
+
+  // Unquoted scalar at top level with missing key & extra unclosed frames
+  {
+    digger::ParseDiagnostics diag;
+    jsoncons::json out = jsoncons::json::null();
+    digger::parse_object_into("{ a: { b: 1", out,
+                              digger::ParseOptions{false, 0}, &diag);
+    CHECK(diag.unclosed_frames >= 1);
+    REQUIRE(out.is_object());
+    CHECK(out["a"]["b"].as<int>() == 1);
+  }
+
+  // Missing pending_key inside nested object triggers depth overflow recovery
+  {
+    digger::ParseDiagnostics diag;
+    jsoncons::json out = jsoncons::json::null();
+    digger::parse_object_into("{ a: { { ignored: 1 }, keep: 2 } }", out,
+                              digger::ParseOptions{false, 0}, &diag);
+    CHECK(diag.depth_overflows >= 1);
+  }
+
+  // Deeply nested structures exceeding MAX_PARSE_DEPTH
+  {
+    std::string deep;
+    for (size_t i = 0; i < digger::MAX_PARSE_DEPTH + 10; ++i) {
+      deep += "[";
+    }
+    deep += "42";
+    for (size_t i = 0; i < digger::MAX_PARSE_DEPTH + 10; ++i) {
+      deep += "]";
+    }
+    digger::ParseDiagnostics diag;
+    jsoncons::json out = jsoncons::json::null();
+    digger::parse_object_into(deep, out, digger::ParseOptions{false, 0}, &diag);
+    CHECK(diag.depth_overflows >= 1);
+  }
+
+  // Recursive JSON.parse exceeding MAX_PARSE_DEPTH in simplify mode
+  {
+    std::string nested = R"({"ok":1})";
+    for (size_t i = 0; i < digger::MAX_PARSE_DEPTH + 4; ++i) {
+      std::string escaped;
+      for (char c : nested) {
+        if (c == '\\' || c == '"') {
+          escaped.push_back('\\');
+        }
+        escaped.push_back(c);
+      }
+      nested = "JSON.parse(\"" + escaped + "\")";
+      if (nested.size() > 16384) {
+        break;
+      }
+    }
+    digger::ParseDiagnostics diag;
+    jsoncons::json out = jsoncons::json::null();
+    digger::parse_object_into(nested, out, digger::ParseOptions{true, 0}, &diag);
+    CHECK(diag.bytes_scanned == nested.size());
+  }
+
+  // String escape edge cases: trailing backslash, invalid \uXXXX, invalid \u{...},
+  // overflow \u{99999999}, lone high surrogate, invalid \xZZ
+  {
+    digger::TokenParser parser;
+    auto toks = parser.parse(R"("\xZZ" "\uZZZZ" "\u{ZZ}" "\u{99999999}" "\uD800" "\u{41")");
+    REQUIRE(toks.size() == 6);
+    CHECK(toks[0].text == "xZZ");
+    CHECK(toks[1].text == "uZZZZ");
+    CHECK(toks[2].text == "u{ZZ}");
+    CHECK(toks[3].text == "\xEF\xBF\xBD"); // replacement char for out-of-range
+    CHECK(toks[4].text == "\xEF\xBF\xBD"); // replacement char for lone surrogate
+    CHECK(toks[5].text == "u{41");         // unterminated brace escape
+  }
+
+  // Unterminated string ending with backslash
+  {
+    digger::TokenParser parser;
+    auto toks = parser.parse("\"abc\\");
+    REQUIRE(toks.size() == 1);
+    CHECK(toks[0].text == "abc\\");
+  }
+
+  // Token limit hit during simplify=true
+  {
+    digger::ParseDiagnostics diag;
+    jsoncons::json out = jsoncons::json::null();
+    digger::parse_object_into("{ a: 1, b: 2, c: 3, d: 4 }", out,
+                              digger::ParseOptions{true, 5}, &diag);
+    CHECK(diag.token_limit_exceeded);
+    CHECK(out.is_null());
+  }
+
+  // Mismatched brackets in simplify mode
+  {
+    digger::TokenParser::token_vector st;
+    digger::SimplifyState state;
+    digger::tokenize_and_simplify("([1}])", st, 0, &state);
+    CHECK_FALSE(st.empty());
+  }
+
+  // Unterminated block comment
+  {
+    digger::TokenParser parser;
+    auto toks = parser.parse("a /* unterminated");
+    REQUIRE(toks.size() == 1);
+    CHECK(toks[0].text == "a");
+  }
+
+  // parse_object wrapper + array with nested object + orphan scalar after '='
+  {
+    auto arr = digger::parse_object("[{ x: 1 }, { y: 2 }]");
+    REQUIRE(arr.is_array());
+    REQUIRE(arr.size() == 2);
+    CHECK(arr[0]["x"].as<int>() == 1);
+    CHECK(arr[1]["y"].as<int>() == 2);
+
+    auto orphan = digger::parse_object("{ = 42 }");
+    REQUIRE(orphan.is_object());
+    CHECK(orphan["_value"].as<int>() == 42);
+  }
+}

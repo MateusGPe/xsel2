@@ -121,3 +121,44 @@ TEST_CASE("Metadata steps hardening: FormatMetadataStep academic profile",
   REQUIRE(out["paper"]["authors"].is_array());
   CHECK(out["paper"]["authors"].size() == 2);
 }
+
+TEST_CASE("CoinsStep edge branches: book, dissertation, patent, fallbacks, authors, and DOI",
+          "[steps][coins][branch]") {
+  const std::string html = R"(
+    <div>
+      <span class="Z3988" title="rft_val_fmt=info:ofi/fmt:kev:mtx:book&rft.btitle=Book+Title&rft.aulast=Doe&rft.spage=10&rft.epage=25&rft_id=info:doi/10.1000/abc&rft_id=urn:isbn:123"></span>
+      <span class="Z3988" title="rft_val_fmt=info:ofi/fmt:kev:mtx:dissertation&rft.title=Thesis&rft.au=Alice&rft.spage=5"></span>
+      <span class="Z3988" title="rft_val_fmt=info:ofi/fmt:kev:mtx:patent&rft.atitle=Invention&rft.btitle=PatBook&rft.aulast=Smith&rft.aufirst=Bob"></span>
+      <span class="Z3988" title="rft_val_fmt=info:ofi/fmt:kev:mtx:journal&rft.atitle=Art&rft.stitle=JShort&rft.au=One&rft.au=Two"></span>
+      <span class="Z3988" title="   "></span>
+    </div>
+  )";
+
+  scraper::ScraperBuilder sb;
+  sb.Select("div").Coins("items", {}, "common").Select("div").Coins("raw", {}, "spec");
+  const auto out = sb.scrape_from_string(html);
+
+  REQUIRE(out["items"].is_array());
+  REQUIRE(out["items"].size() == 4);
+  CHECK(out["items"][0]["type"].as<std::string>() == "book");
+  CHECK(out["items"][0]["title"].as<std::string>() == "Book Title");
+  CHECK(out["items"][0]["pages"].as<std::string>() == "10-25");
+  CHECK(out["items"][0]["doi"].as<std::string>() == "10.1000/abc");
+  CHECK(out["items"][0]["authors"][0].as<std::string>() == "Doe");
+
+  CHECK(out["items"][1]["type"].as<std::string>() == "dissertation");
+  CHECK(out["items"][1]["title"].as<std::string>() == "Thesis");
+  CHECK(out["items"][1]["pages"].as<std::string>() == "5");
+  CHECK(out["items"][1]["authors"][0].as<std::string>() == "Alice");
+
+  CHECK(out["items"][2]["type"].as<std::string>() == "patent");
+  CHECK(out["items"][2]["container_title"].as<std::string>() == "PatBook");
+  CHECK(out["items"][2]["authors"][0].as<std::string>() == "Smith, Bob");
+
+  CHECK(out["items"][3]["type"].as<std::string>() == "article");
+  CHECK(out["items"][3]["container_title"].as<std::string>() == "JShort");
+  CHECK(out["items"][3]["authors"].size() == 2);
+
+  REQUIRE(out["raw"].is_array());
+  CHECK(out["raw"].size() == 4);
+}

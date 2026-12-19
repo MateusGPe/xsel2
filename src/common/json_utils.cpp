@@ -330,30 +330,11 @@ std::string next_unique_key(const jsoncons::json &obj, std::string_view base) {
     candidate.append(buf, ptr);
     return candidate;
   };
-  for (size_t idx = 0; idx < 8; ++idx) {
+  for (size_t idx = 0;; ++idx) {
     if (!obj.contains(make_candidate(idx))) {
       return candidate;
     }
   }
-  size_t lo = 8;
-  size_t hi = 16;
-  while (obj.contains(make_candidate(hi))) {
-    lo = hi + 1;
-    if (hi > std::numeric_limits<size_t>::max() / 2) {
-      break;
-    }
-    hi *= 2;
-  }
-  while (lo < hi) {
-    const size_t mid = lo + (hi - lo) / 2;
-    if (obj.contains(make_candidate(mid))) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
-  }
-  make_candidate(lo);
-  return candidate;
 }
 
 std::string json_to_string(const jsoncons::json &val) {

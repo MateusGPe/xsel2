@@ -194,3 +194,65 @@ TEST_CASE("WarcReader hardening: rejects malformed WARC version and header lines
     CHECK_FALSE(err.empty());
   }
 }
+
+TEST_CASE("WarcReader error branches: null source, limits, bad length, EOF, and non-HTTP response",
+          "[warc][reader][branch]") {
+  // Null ByteSource and null ByteSourceSequence throw
+  CHECK_THROWS_AS(xsel::warc::WarcReader(std::unique_ptr<xsel::warc::ByteSource>{}),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(
+      xsel::warc::WarcReader(std::unique_ptr<xsel::warc::ByteSourceSequence>{}),
+      std::invalid_argument);
+
+  auto run_expect_err = [](std::string_view raw, xsel::warc::WarcLimits lim = {}) {
+    xsel::warc::WarcReader r(
+        std::make_unique<xsel::warc::MemoryByteSource>(std::string(raw)), lim);
+    xsel::warc::WarcRecord rec;
+    std::string err;
+    CHECK_FALSE(r.next(rec, err));
+    CHECK_FALSE(err.empty());
+    return err;
+  };
+
+  // Missing WARC/ prefix
+  run_expect_err("HTTP/1.1 200 OK\r\n\r\n");
+  // Blank lines before malformed line
+  run_expect_err("\r\n\r\nNOTWARC\r\n");
+  // Header block exceeding max_header_bytes
+  {
+    xsel::warc::WarcLimits lim;
+    lim.max_header_bytes = 32;
+    run_expect_err("WARC/1.0\r\nX-Long-Header: 12345678901234567890\r\n\r\n", lim);
+  }
+  // Invalid Content-Length
+  run_expect_err("WARC/1.0\r\nContent-Length: nope\r\n\r\n");
+  // Missing Content-Length
+  run_expect_err("WARC/1.0\r\nWARC-Type: resource\r\n\r\n");
+  // Content-Length exceeds max_record_bytes
+  {
+    xsel::warc::WarcLimits lim;
+    lim.max_record_bytes = 10;
+    run_expect_err("WARC/1.0\r\nContent-Length: 100\r\n\r\n", lim);
+  }
+  // Unexpected EOF inside payload
+  run_expect_err("WARC/1.0\r\nContent-Length: 10\r\n\r\nabc");
+
+  // Non-HTTP response record parses warc content-type directly and preserves raw body
+  {
+    const std::string raw =
+        "WARC/1.0\r\n"
+        "WARC-Type: response\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "Content-Length: 5\r\n"
+        "\r\nhello";
+    xsel::warc::WarcReader r(
+        std::make_unique<xsel::warc::MemoryByteSource>(raw));
+    xsel::warc::WarcRecord rec;
+    std::string err;
+    REQUIRE(r.next(rec, err));
+    CHECK(rec.http_content_type == "text/plain");
+    CHECK(rec.http_charset == "utf-8");
+    CHECK(rec.body == "hello");
+    CHECK_FALSE(r.wacz_metadata().has_value());
+  }
+}

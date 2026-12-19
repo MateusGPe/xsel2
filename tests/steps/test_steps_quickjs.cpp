@@ -183,3 +183,78 @@ TEST_CASE("Scraper & DSL: js_mock, js_spy, and js_debug", "[quickjs][dsl]") {
     REQUIRE(dsl_out["state"]["local_storage"]["token"].as<std::string>() == "tok123");
   }
 }
+
+TEST_CASE("js_steps edge branches: MIME filtering, src skip, values mode, ignore_errors, and keyless output",
+          "[steps][js][branch]") {
+  const char *html = R"(
+    <html><body>
+      <script src="https://cdn.example.com/ext.js">window.extRan = true;</script>
+      <script type="application/ld+json">{"@type":"Thing"}</script>
+      <script type="application/javascript; charset=utf-8">window.a = 1;</script>
+      <script type="module">window.b = 2;</script>
+      <script type="text/ecmascript">window.c = 3;</script>
+      <script>   </script>
+      <script>throw new Error("boom");</script>
+    </body></html>
+  )";
+
+  // ignore_errors = true catches error and executes remaining valid scripts
+  {
+    scraper::ScraperBuilder sb;
+    sb.ExecScripts("script", /*ignore_errors=*/true)
+        .EvalJs("[window.a, window.b, window.c, !!window.extRan]");
+    const auto out = sb.scrape_from_string(html);
+    (void)out;
+    CHECK(sb.metrics().js_scripts_executed >= 3);
+    CHECK(sb.metrics().js_eval_errors >= 1);
+  }
+
+  // ignore_errors = false rethrows script error
+  {
+    scraper::ScraperBuilder sb;
+    sb.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+    sb.ExecScripts("script", /*ignore_errors=*/false);
+    CHECK_THROWS(sb.scrape_from_string(html));
+  }
+
+  // ExecScriptsStep with empty selector executes code from `values`
+  {
+    scraper::ScraperBuilder sb;
+    sb.Select("p").Text().ExecScripts("", false).EvalJs("window.fromVal", "res");
+    const auto out = sb.scrape_from_string("<p>window.fromVal = 42;</p>");
+    CHECK(out["res"].as<int>() == 42);
+  }
+
+  // EvalJsStep without key replaces values (array + scalar + undefined no-op)
+  {
+    scraper::ScraperBuilder sb;
+    sb.EvalJs("['x', 'y']").Set("arr").EvalJs("undefined").Set("after_undef");
+    const auto out = sb.scrape_from_string("<div></div>");
+    REQUIRE(out["arr"].is_array());
+    CHECK(out["arr"].size() == 2);
+    CHECK(out["arr"][0].as<std::string>() == "x");
+    CHECK(out["arr"][1].as<std::string>() == "y");
+  }
+
+  // JsDebugStep and JsShimStateStep without key write JSON string to values
+  {
+    scraper::ScraperBuilder sb;
+    sb.JsSpy("Math.max").JsDebug().Set("dbg_str").JsShimState().Set("shim_str");
+    const auto out = sb.scrape_from_string("<div></div>");
+    CHECK(out["dbg_str"].as<std::string>().find('{') != std::string::npos);
+    CHECK(out["shim_str"].as<std::string>().find('{') != std::string::npos);
+  }
+
+  // EvalJsStep syntax/runtime error increments js_eval_errors and throws
+  {
+    scraper::ScraperBuilder sb;
+    sb.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+    sb.EvalJs("throw new Error('eval_boom')");
+    CHECK_THROWS(sb.scrape_from_string("<div></div>"));
+    CHECK(sb.metrics().js_eval_errors >= 1);
+  }
+
+  // Invalid CSS selector in ExecScriptsStep throws
+  CHECK_THROWS_AS(scraper::ExecScriptsStep("script[[[invalid", false),
+                  std::runtime_error);
+}

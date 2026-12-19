@@ -240,11 +240,85 @@ TEST_CASE("DSL step registry rejects bad arities, types, and unknown enums",
       R"(s = Scraper().regex_replace("a");)",
       R"(s = Scraper().rename_keys(["a", "b", "c"]);)",
       R"(s = Scraper().unknown_step();)",
+      // Additional registry_ext & registry_core validation paths
+      R"(s = Scraper().merge_query_params("not-an-object");)",
+      R"(s = Scraper().set_query_param("k");)",
+      R"(s = Scraper().truncate();)",
+      R"(s = Scraper().truncate(-1);)",
+      R"(s = Scraper().hmac_sha256();)",
+      R"(s = Scraper().extract_many();)",
+      R"(s = Scraper().coalesce_keys("not-an-object");)",
+      R"(s = Scraper().json_pointer();)",
+      R"(s = Scraper().json_merge_patch();)",
+      R"(s = Scraper().json_patch();)",
+      R"(s = Scraper().group_by("arr");)",
+      R"(s = Scraper().query_params();)",
+      R"(s = Scraper().skip_if_exists();)",
+      R"(s = Scraper().abort_if_exists();)",
+      R"(s = Scraper().eval_js();)",
+      R"(s = Scraper().js_mock("x");)",
+      R"(s = Scraper().js_mock_fn("x");)",
+      R"(s = Scraper().js_mock_fetch("/api", 200, "ok", "bad-headers");)",
+      R"(s = Scraper().js_spy();)",
+      R"(s = Scraper().decrypt_aes128();)",
+      R"(s = Scraper().eidos_extract();)",
+      R"(s = Scraper().eidos_fit(labeled_seeds="bad");)",
   };
   for (const char *src : bad_sources) {
     INFO("source: " << src);
     CHECK_THROWS_AS(parser.parse(src), std::runtime_error);
   }
+}
+
+TEST_CASE("DslValue conversions, stringification, and error branches",
+          "[dsl][value][branch]") {
+  using scraper::dsl::DslValue;
+
+  CHECK(DslValue(std::monostate{}).to_string() == "null");
+  CHECK(DslValue(std::string("hi")).to_string() == "hi");
+  CHECK(DslValue(42).to_string() == "42");
+  CHECK(DslValue(3.5).to_string() == "3.5");
+  CHECK(DslValue(true).to_string() == "true");
+  CHECK(DslValue(false).to_string() == "false");
+  CHECK(DslValue(std::string("ident"), true).to_string() == "ident");
+  CHECK(DslValue(DslValue::ObjectType{}).to_string() == "<object>");
+  CHECK(DslValue(std::vector<DslValue>{}).to_string() == "<list>");
+
+  CHECK_THROWS_AS(scraper::dsl::parse_strict_int("", "ctx"), std::runtime_error);
+  CHECK_THROWS_AS(scraper::dsl::parse_strict_int("12x", "ctx"), std::runtime_error);
+  CHECK(scraper::dsl::parse_strict_int("-7", "ctx") == -7);
+
+  CHECK(scraper::dsl::as_str(DslValue(3.5)) == "3.5");
+  CHECK(scraper::dsl::as_str(DslValue(false)) == "false");
+  CHECK(scraper::dsl::as_str(DslValue(std::monostate{})) == "null");
+  CHECK_THROWS_AS(scraper::dsl::as_str(DslValue(DslValue::ObjectType{})),
+                  std::runtime_error);
+
+  CHECK(scraper::dsl::as_enum_str(DslValue(std::string("asc"))) == "asc");
+  CHECK(scraper::dsl::as_enum_str(DslValue(std::string("desc"), true)) == "desc");
+  CHECK_THROWS_AS(scraper::dsl::as_enum_str(DslValue(1)), std::runtime_error);
+
+  CHECK(scraper::dsl::as_bool(DslValue(1)) == true);
+  CHECK(scraper::dsl::as_bool(DslValue(0)) == false);
+  CHECK(scraper::dsl::as_bool(DslValue(std::string("true"))) == true);
+  CHECK(scraper::dsl::as_bool(DslValue(std::string("false"))) == false);
+  CHECK_THROWS_AS(scraper::dsl::as_bool(DslValue(std::string("yes"))),
+                  std::runtime_error);
+  CHECK_THROWS_AS(scraper::dsl::as_bool(DslValue(std::monostate{})), std::runtime_error);
+
+  CHECK(scraper::dsl::as_int(DslValue(12.0)) == 12);
+  CHECK(scraper::dsl::as_int(DslValue(std::string("99"))) == 99);
+  CHECK_THROWS_AS(scraper::dsl::as_int(DslValue(1e30)), std::runtime_error);
+  CHECK_THROWS_AS(scraper::dsl::as_int(DslValue(true)), std::runtime_error);
+  CHECK_THROWS_AS(
+      scraper::dsl::as_non_negative_size(DslValue(-1), "fn"),
+      std::runtime_error);
+  CHECK_THROWS_AS(
+      scraper::dsl::dsl_value_to_json(DslValue(std::string("u"), true)),
+      std::runtime_error);
+  CHECK(scraper::dsl::dsl_value_to_json(DslValue(3.5)).as<double>() == 3.5);
+  CHECK(scraper::dsl::dsl_value_to_json(DslValue(true)).as<bool>() == true);
+  CHECK(scraper::dsl::dsl_value_to_json(DslValue(std::monostate{})).is_null());
 }
 
 TEST_CASE("DslParser rejects undefined variables and keeps variables per parser",

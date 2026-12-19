@@ -246,3 +246,87 @@ TEST_CASE("WarcWriter hardening: write_record strips CRLF from WARC metadata fie
   CHECK_FALSE(rec.warc_headers.contains("evil"));
   CHECK_FALSE(rec.warc_headers.contains("x-evil"));
 }
+
+TEST_CASE("WarcWriter edge branches: reason codes, MIME inference, stream/error paths, and recursive pack",
+          "[warc][writer][branch]") {
+  // Null sink throws
+  CHECK_THROWS_AS(xsel::warc::WarcWriter(nullptr, nullptr, {}),
+                  std::invalid_argument);
+
+  // to_stream + default reason codes + empty fields defaulted + write-after-close
+  {
+    std::ostringstream oss;
+    auto writer = xsel::warc::WarcWriter::to_stream(oss);
+    for (int st : {200, 201, 204, 301, 302, 304, 400, 403, 404, 500, 418}) {
+      writer->write_response("https://a.test/" + std::to_string(st), st, "", {},
+                             "b");
+    }
+    xsel::warc::WarcRecord empty_rec;
+    empty_rec.warc_type = "";
+    empty_rec.warc_content_type = "";
+    empty_rec.body = "raw";
+    writer->write_record(empty_rec);
+    writer->flush();
+    writer->close();
+    CHECK_THROWS_AS(writer->write_record(empty_rec), std::runtime_error);
+    CHECK(oss.str().find("201 Created") != std::string::npos);
+    CHECK(oss.str().find("204 No Content") != std::string::npos);
+    CHECK(oss.str().find("301 Moved Permanently") != std::string::npos);
+    CHECK(oss.str().find("302 Found") != std::string::npos);
+    CHECK(oss.str().find("304 Not Modified") != std::string::npos);
+    CHECK(oss.str().find("400 Bad Request") != std::string::npos);
+    CHECK(oss.str().find("403 Forbidden") != std::string::npos);
+    CHECK(oss.str().find("404 Not Found") != std::string::npos);
+    CHECK(oss.str().find("500 Internal Server Error") != std::string::npos);
+    CHECK(oss.str().find("418 OK") != std::string::npos);
+  }
+
+  // infer_mime_type across all extensions + recursive pack + empty base_url + missing path error
+  {
+    const auto tmp_dir =
+        std::filesystem::temp_directory_path() / "xsel2_test_pack_mimes";
+    std::filesystem::remove_all(tmp_dir);
+    std::filesystem::create_directories(tmp_dir / "nested");
+    const std::vector<std::string> files = {
+        "a.htm", "b.xhtml", "c.xml", "d.json", "e.js",  "f.css",
+        "g.md",  "h.svg",   "i.png", "j.jpg",  "k.bin", "nested/l.mjs"};
+    for (const auto &f : files) {
+      std::ofstream(tmp_dir / f) << "content:" << f;
+    }
+
+    std::string archive;
+    xsel::warc::WarcWriter writer(
+        std::make_unique<xsel::warc::MemoryByteSink>(archive), nullptr, {});
+    xsel::warc::pack_paths_to_warc(writer, {tmp_dir.string()}, "",
+                                   /*recursive=*/true);
+    CHECK_THROWS_AS(xsel::warc::pack_paths_to_warc(
+                        writer, {(tmp_dir / "missing.txt").string()}, "https://x"),
+                    std::runtime_error);
+    writer.close();
+
+    CHECK(archive.find("application/xhtml+xml") != std::string::npos);
+    CHECK(archive.find("application/xml") != std::string::npos);
+    CHECK(archive.find("application/json") != std::string::npos);
+    CHECK(archive.find("application/javascript") != std::string::npos);
+    CHECK(archive.find("text/css") != std::string::npos);
+    CHECK(archive.find("text/plain") != std::string::npos);
+    CHECK(archive.find("image/svg+xml") != std::string::npos);
+    CHECK(archive.find("image/png") != std::string::npos);
+    CHECK(archive.find("image/jpeg") != std::string::npos);
+    CHECK(archive.find("application/octet-stream") != std::string::npos);
+    std::filesystem::remove_all(tmp_dir);
+  }
+
+  // pack_ndjson_to_warc skips blank lines
+  {
+    std::string archive;
+    xsel::warc::WarcWriterOptions opts;
+    opts.write_warcinfo = false;
+    xsel::warc::WarcWriter writer(
+        std::make_unique<xsel::warc::MemoryByteSink>(archive), nullptr, opts);
+    std::istringstream iss("\n   \n{\"url\":\"https://x/\",\"body\":\"hi\"}\n");
+    xsel::warc::pack_ndjson_to_warc(writer, iss);
+    writer.close();
+    CHECK(archive.find("https://x/") != std::string::npos);
+  }
+}

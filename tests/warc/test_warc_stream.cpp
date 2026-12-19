@@ -2,6 +2,7 @@
 
 #include "warc/byte_source.hpp"
 #include "warc/buffered_stream.hpp"
+#include "warc/byte_sink.hpp"
 #include "warc/warc_reader.hpp"
 #include "warc/zlib_stream.hpp"
 
@@ -158,4 +159,144 @@ TEST_CASE("Warc stream hardening: WarcReader decompression bomb, BufferedStream 
   xsel::warc::IstreamByteSource bad_src(bad_ss);
   char buf[16];
   CHECK_THROWS_AS(bad_src.read(buf, sizeof(buf)), std::runtime_error);
+}
+
+TEST_CASE("OstreamByteSink and FileByteSink handle writes, flushes, close, and errors",
+          "[warc][sink]") {
+  // OstreamByteSink normal + empty write + flush + close
+  {
+    std::ostringstream oss;
+    xsel::warc::OstreamByteSink sink(oss);
+    sink.write("", 0);
+    sink.write("abc", 3);
+    sink.flush();
+    sink.close();
+    CHECK(oss.str() == "abc");
+  }
+  // OstreamByteSink failure on bad stream
+  {
+    std::ostringstream bad_oss;
+    bad_oss.setstate(std::ios::badbit);
+    xsel::warc::OstreamByteSink sink(bad_oss);
+    CHECK_THROWS_AS(sink.write("x", 1), std::runtime_error);
+    CHECK_THROWS_AS(sink.flush(), std::runtime_error);
+  }
+  // FileByteSink open failure, empty write, normal write, flush, write-after-close
+  {
+    CHECK_THROWS_AS(
+        xsel::warc::FileByteSink("/nonexistent_dir_xsel2_cov/out.warc"),
+        std::runtime_error);
+    const std::string path = "/tmp/xsel2_bytesink_cov_test.warc";
+    {
+      xsel::warc::FileByteSink sink(path);
+      sink.write("", 0);
+      sink.write("hello", 5);
+      sink.flush();
+      sink.close();
+      CHECK_THROWS_AS(sink.write("more", 4), std::runtime_error);
+      // second close is safe no-op
+      sink.close();
+    }
+    std::remove(path.c_str());
+  }
+}
+
+TEST_CASE("ZlibDecompressor, BufferedStream, ByteSource, and stream_codec branch coverage",
+          "[warc][zlib][stream][branch]") {
+  // AutoGzipZlib handles both gzip and zlib, plus empty input and trailing bytes after Deflate
+  const std::string payload = "auto mode payload 123";
+  CHECK(xsel::warc::decompress_buffer(
+            gzip_compress(payload),
+            xsel::warc::ZlibDecompressor::Mode::AutoGzipZlib) == payload);
+  CHECK(xsel::warc::decompress_buffer(
+            gzip_compress(payload, MAX_WBITS),
+            xsel::warc::ZlibDecompressor::Mode::AutoGzipZlib) == payload);
+  CHECK(xsel::warc::decompress_buffer(
+            "", xsel::warc::ZlibDecompressor::Mode::Gzip)
+            .empty());
+  CHECK_THROWS_AS(
+      xsel::warc::decompress_buffer(
+          gzip_compress(payload).substr(0, 12),
+          xsel::warc::ZlibDecompressor::Mode::Gzip),
+      std::runtime_error);
+
+  // Moved-from ZlibDecompressor throws on decompress_chunk and reports stream_ended()==true
+  {
+    xsel::warc::ZlibDecompressor a(xsel::warc::ZlibDecompressor::Mode::Gzip);
+    xsel::warc::ZlibDecompressor b(std::move(a));
+    CHECK(a.stream_ended());
+    std::string out;
+    CHECK_THROWS_AS(a.decompress_chunk("abc", 3, out), std::runtime_error);
+    CHECK_FALSE(b.decompress_chunk("", 0, out));
+  }
+
+  // Trailing bytes after Deflate stream end stop cleanly without resetting
+  {
+    xsel::warc::ZlibDecompressor dec(xsel::warc::ZlibDecompressor::Mode::Deflate);
+    const std::string with_trailing = gzip_compress("hi", MAX_WBITS) + "EXTRA";
+    std::string out;
+    CHECK(dec.decompress_chunk(with_trailing.data(), with_trailing.size(), out));
+    CHECK(out == "hi");
+    // Feeding more after end simply returns true
+    CHECK(dec.decompress_chunk("MORE", 4, out));
+    CHECK(out == "hi");
+  }
+
+  // GzipCompressor invalid compression level throws
+  {
+    xsel::warc::GzipCompressor bad_comp(999);
+    std::string out;
+    CHECK_THROWS_AS(bad_comp.compress_record("abc", out), std::runtime_error);
+  }
+
+  // BufferedStream null source throws; short plain input; eof(); truncated gzip throws
+  CHECK_THROWS_AS(xsel::warc::BufferedStream(nullptr), std::invalid_argument);
+  {
+    xsel::warc::BufferedStream bs(
+        std::make_unique<xsel::warc::MemoryByteSource>("ab"));
+    CHECK_FALSE(bs.eof());
+    std::string line;
+    REQUIRE(bs.read_line(line, 10));
+    CHECK(line == "ab");
+    CHECK(bs.eof());
+  }
+  {
+    const std::string trunc_gz = gzip_compress("hello world").substr(0, 10);
+    xsel::warc::BufferedStream bs(
+        std::make_unique<xsel::warc::MemoryByteSource>(trunc_gz));
+    std::string out;
+    CHECK_THROWS_AS(bs.read_exact(out, 100), std::runtime_error);
+  }
+  {
+    // max_buffered_bytes exceeded
+    xsel::warc::BufferedStream bs(
+        std::make_unique<xsel::warc::MemoryByteSource>(
+            gzip_compress(std::string(200, 'A'))),
+        64);
+    std::string line;
+    CHECK_THROWS_AS(bs.read_line(line, 1024), std::runtime_error);
+  }
+  {
+    // skip_exact past EOF returns false
+    xsel::warc::BufferedStream bs(
+        std::make_unique<xsel::warc::MemoryByteSource>("123"));
+    CHECK_FALSE(bs.skip_exact(10));
+    std::string exact;
+    CHECK_FALSE(bs.read_exact(exact, 10));
+  }
+
+  // ByteSource read(..., 0) returns 0 and FileByteSource rejects directories
+  {
+    xsel::warc::MemoryByteSource ms("abc");
+    char b[4]{};
+    CHECK(ms.read(b, 0) == 0);
+    std::istringstream iss("abc");
+    xsel::warc::IstreamByteSource is(iss);
+    CHECK(is.read(b, 0) == 0);
+    const auto dir =
+        std::filesystem::temp_directory_path() / "xsel_warc_dir_check";
+    std::filesystem::create_directories(dir);
+    CHECK_THROWS_AS(xsel::warc::FileByteSource(dir.string()), std::runtime_error);
+    std::filesystem::remove_all(dir);
+  }
 }

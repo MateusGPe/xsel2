@@ -32,7 +32,6 @@ read_file_bytes(const std::filesystem::path &path) {
   }
 
   ifs.clear();
-  ifs.seekg(0, std::ios::beg);
   char buf[65536];
   while (ifs.read(buf, sizeof(buf)) || ifs.gcount() > 0) {
     data.append(buf, static_cast<size_t>(ifs.gcount()));

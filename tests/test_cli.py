@@ -877,4 +877,160 @@ def test_cli_hardening_outdir_empty_pack_conflict_and_html_dash_h(tmp_path):
     assert json.loads(res_h2.stdout)["matches"]["text"] == "-h"
 
 
+def test_cli_flag_validation_matrix_and_js_options(tmp_path):
+    # Unknown flag
+    res = run_cli(["--totally-unknown-flag"])
+    assert res.returncode == 1
+    assert "Unknown flag" in res.stderr
+
+    # Mutually exclusive modes
+    res = run_cli(["-s", "h1", "-e", "Scraper().select('h1')"])
+    assert res.returncode == 1
+    assert "mutually exclusive" in res.stderr
+
+    # Missing mode
+    res = run_cli(["--html", "<h1>x</h1>"])
+    assert res.returncode == 1
+    assert "required" in res.stderr
+
+    # --html + --batch / --html + --warc / --batch + --warc conflicts
+    res = run_cli(["-s", "h1", "--html", "<h1>x</h1>", "--batch", "a.html"])
+    assert res.returncode == 1
+    res = run_cli(["-s", "h1", "--html", "<h1>x</h1>", "--warc", "a.warc"])
+    assert res.returncode == 1
+    res = run_cli(["-s", "h1", "--batch", "a.html", "--warc", "a.warc"])
+    assert res.returncode == 1
+
+    # Empty --batch / --warc lists
+    res = run_cli(["-s", "h1", "--batch"])
+    assert res.returncode == 1
+    res = run_cli(["-s", "h1", "--warc"])
+    assert res.returncode == 1
+
+    # Batch output flag without --batch/--warc
+    res = run_cli(["-s", "h1", "--html", "<h1>x</h1>", "--ndjson"])
+    assert res.returncode == 1
+
+    # Invalid --js-mock format
+    res = run_cli(["-s", "h1", "--html", "<h1>x</h1>", "--js-mock", "noequals"])
+    assert res.returncode == 1
+    assert "--js-mock" in res.stderr
+
+    # --pack-warc without inputs/ndjson
+    res = run_cli(["--pack-warc", str(tmp_path / "out.warc")])
+    assert res.returncode == 1
+
+    # JS config/debug/trace/state/mock/strict flags
+    trace_file = tmp_path / "trace.json"
+    state_file = tmp_path / "state.json"
+    metrics_file = tmp_path / "metrics.json"
+    res = run_cli([
+        "-e", 's = Scraper().eval_js("window.customVal", "v");',
+        "--html", "<div></div>",
+        "--js-mock", "window.customVal=42",
+        "--js-mock", "window.rawStr=hello",
+        "--js-url", "https://example.com/page",
+        "--js-timeout-ms", "1000",
+        "--js-memory-mb", "32",
+        "--js-shim-config", "{}",
+        "--js-trace-file", str(trace_file),
+        "--js-state-file", str(state_file),
+        "--metrics-file", str(metrics_file),
+        "--max-digger-tokens", "5000",
+        "--strict-js",
+        "--strict-eidos",
+    ])
+    assert res.returncode == 0, res.stderr
+    assert json.loads(res.stdout)["v"] == 42
+    assert trace_file.is_file()
+    assert state_file.is_file()
+    assert metrics_file.is_file()
+
+
+def test_cli_pack_warc_and_warc_filter_output_modes(tmp_path):
+    # Create an NDJSON manifest and pack it into a .warc.gz
+    ndjson_file = tmp_path / "pages.ndjson"
+    ndjson_file.write_text(
+        json.dumps({
+            "url": "https://example.com/a",
+            "status": 200,
+            "headers": {"Content-Type": "text/html"},
+            "body": "<h1>Alpha</h1>",
+        }) + "\n" +
+        json.dumps({
+            "url": "https://other.test/b",
+            "status": 404,
+            "headers": {"Content-Type": "text/html"},
+            "body": "<h1>Beta</h1>",
+        }) + "\n",
+        encoding="utf-8",
+    )
+    warc_path = tmp_path / "site.warc.gz"
+    res_pack = run_cli([
+        "--pack-warc", str(warc_path),
+        "--pack-ndjson", str(ndjson_file),
+        "--pack-base-url", "https://example.com/",
+        "--pack-gzip",
+    ])
+    assert res_pack.returncode == 0, res_pack.stderr
+    assert warc_path.is_file()
+
+    # Missing --pack-ndjson file errors explicitly
+    res_bad_pack = run_cli([
+        "--pack-warc", str(tmp_path / "bad.warc"),
+        "--pack-ndjson", str(tmp_path / "missing.ndjson"),
+    ])
+    assert res_bad_pack.returncode == 1
+
+    # Filter by status, host, content-type, type, url prefix, max-records, and emit --json-array / --json-object / --out-dir
+    for fmt_args in (["--json-array"], ["--json-object"], ["--ndjson"]):
+        res = run_cli([
+            "-s", "h1",
+            "--warc", str(warc_path),
+            "--warc-type", "response",
+            "--warc-status", "200",
+            "--warc-content-type", "text/html",
+            "--warc-url", "https://example.com/",
+            "--warc-host", "example.com",
+            "--warc-max-records", "10",
+            "--warc-max-record-bytes", "1048576",
+            *fmt_args,
+        ])
+        assert res.returncode == 0, res.stderr
+        if fmt_args == ["--json-array"]:
+            data = json.loads(res.stdout)
+            assert len(data) == 1
+            assert data[0]["result"]["matches"]["text"] == "Alpha"
+        elif fmt_args == ["--json-object"]:
+            data = json.loads(res.stdout)
+            assert "https://example.com/a" in data
+        else:
+            lines = [l for l in res.stdout.splitlines() if l.strip()]
+            assert len(lines) == 1
+
+    # --out-dir mode + multi-threaded WARC run
+    out_dir = tmp_path / "warc_out"
+    res_od = run_cli([
+        "-s", "h1",
+        "--warc", str(warc_path),
+        "--warc-status", "200",
+        "--out-dir", str(out_dir),
+        "-j", "2",
+    ])
+    assert res_od.returncode == 0, res_od.stderr
+    assert (out_dir / "record_0.json").is_file()
+
+    # Corrupt WARC with --strict-warc returns non-zero
+    corrupt_warc = tmp_path / "corrupt.warc"
+    corrupt_warc.write_text("NOT_A_WARC_HEADER\r\n\r\n", encoding="utf-8")
+    res_strict = run_cli([
+        "-s", "h1",
+        "--warc", str(corrupt_warc),
+        "--strict-warc",
+        "--ndjson",
+    ])
+    assert res_strict.returncode != 0
+
+
+
 

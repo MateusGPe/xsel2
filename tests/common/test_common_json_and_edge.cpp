@@ -309,3 +309,92 @@ TEST_CASE("Expanded TDD: common utf8, hex, percent, aes128, and compare_json edg
   CHECK(compare_json(jsoncons::json::array({1, 2}),
                      jsoncons::json::array({1, 2, 0})) < 0);
 }
+
+TEST_CASE("json_utils full branch coverage for numeric comparisons, escaping, and unique key search",
+          "[common][json_utils][branch]") {
+  using namespace xsel::common;
+
+  // Escape newline in canonical_json_key object keys
+  jsoncons::json nl_obj = jsoncons::json::object();
+  nl_obj["line1\nline2"] = 1;
+  CHECK(canonical_json_key(nl_obj) == R"({"line1\nline2":1})");
+
+  const jsoncons::json nan_j(std::numeric_limits<double>::quiet_NaN());
+
+  // compare_int_uint: use > INT64_MAX so jsoncons stores uint64_t storage tag
+  const uint64_t big_u1 = (uint64_t{1} << 63) + 10ULL;
+  const uint64_t big_u2 = (uint64_t{1} << 63) + 20ULL;
+  const jsoncons::json ju1(big_u1);
+  const jsoncons::json ju2(big_u2);
+  REQUIRE(ju1.is_uint64());
+  CHECK(compare_json(jsoncons::json(int64_t{5}), ju1) < 0);
+  CHECK(compare_json(ju1, jsoncons::json(int64_t{5})) > 0);
+  CHECK(compare_json(jsoncons::json(int64_t{-1}), ju1) < 0);
+  CHECK(compare_json(ju1, jsoncons::json(int64_t{-1})) > 0);
+  CHECK(compare_json(ju1, ju1) == 0);
+  CHECK(compare_json(ju1, ju2) < 0);
+  CHECK(compare_json(ju2, ju1) > 0);
+  // compare_uint_double with genuine uint64 storage
+  CHECK(compare_json(ju1, nan_j) < 0);
+  CHECK(compare_json(nan_j, ju1) > 0);
+  CHECK(compare_json(ju1, jsoncons::json(-0.5)) > 0);
+  CHECK(compare_json(ju1, jsoncons::json(1e20)) < 0);
+  const uint64_t exact_pow2_63 = uint64_t{1} << 63;
+  const jsoncons::json jpow2_63(exact_pow2_63);
+  CHECK(compare_json(jpow2_63, jsoncons::json(9223372036854775808.0)) == 0);
+  CHECK(compare_json(jpow2_63, jsoncons::json(9223372036854777856.0)) < 0);
+  CHECK(compare_json(ju1, jsoncons::json(9223372036854775808.0)) > 0);
+  CHECK(compare_json(jsoncons::json(9223372036854775808.0), jpow2_63) == 0);
+  CHECK(compare_json(jsoncons::json(9223372036854777856.0), jpow2_63) > 0);
+  CHECK(compare_json(jsoncons::json(uint64_t{5}, jsoncons::semantic_tag::none),
+                     jsoncons::json(5.5)) < 0);
+
+  // compare_int_double: NaN, < -2^63, == -2^63 with i != INT64_MIN, >= 2^63, frac < 0, frac == 0
+  CHECK(compare_json(jsoncons::json(int64_t{0}), nan_j) < 0);
+  CHECK(compare_json(nan_j, jsoncons::json(int64_t{0})) > 0);
+  CHECK(compare_json(jsoncons::json(int64_t{0}), jsoncons::json(-1e20)) > 0);
+  CHECK(compare_json(jsoncons::json(int64_t{0}), jsoncons::json(-9223372036854775808.0)) > 0);
+  CHECK(compare_json(jsoncons::json(int64_t{5}), jsoncons::json(5.0)) == 0);
+  CHECK(compare_json(jsoncons::json(int64_t{5}), jsoncons::json(4.0)) > 0);
+  CHECK(compare_json(jsoncons::json(int64_t{-5}), jsoncons::json(-5.5)) > 0);
+
+  // compare_uint_double: NaN, < 0, >= 2^64, u < du, u > du, frac > 0, frac == 0
+  CHECK(compare_json(jsoncons::json(uint64_t{5}), nan_j) < 0);
+  CHECK(compare_json(nan_j, jsoncons::json(uint64_t{5})) > 0);
+  CHECK(compare_json(jsoncons::json(uint64_t{5}), jsoncons::json(-0.5)) > 0);
+  CHECK(compare_json(jsoncons::json(uint64_t{5}), jsoncons::json(1e20)) < 0);
+  CHECK(compare_json(jsoncons::json(uint64_t{5}), jsoncons::json(6.0)) < 0);
+  CHECK(compare_json(jsoncons::json(uint64_t{6}), jsoncons::json(5.0)) > 0);
+  CHECK(compare_json(jsoncons::json(uint64_t{5}), jsoncons::json(5.5)) < 0);
+  CHECK(compare_json(jsoncons::json(uint64_t{5}), jsoncons::json(5.0)) == 0);
+  // Reverse: double vs uint64
+  CHECK(compare_json(jsoncons::json(5.5), jsoncons::json(uint64_t{5})) > 0);
+  CHECK(compare_json(jsoncons::json(5.0), jsoncons::json(uint64_t{5})) == 0);
+
+  // double vs double: NaN vs finite, finite vs NaN, equal
+  CHECK(compare_json(jsoncons::json(1.5), nan_j) < 0);
+  CHECK(compare_json(nan_j, jsoncons::json(1.5)) > 0);
+  CHECK(compare_json(jsoncons::json(1.5), jsoncons::json(1.5)) == 0);
+
+  // compare_json object key ordering (lhs key < rhs key and lhs key > rhs key)
+  const auto o_ab = jsoncons::json::parse(R"({"a":1})");
+  const auto o_bc = jsoncons::json::parse(R"({"b":1})");
+  CHECK(compare_json(o_ab, o_bc) < 0);
+  CHECK(compare_json(o_bc, o_ab) > 0);
+  CHECK(compare_json(jsoncons::json::parse(R"({"a":1,"b":2})"), o_ab) > 0);
+  CHECK(compare_json(jsoncons::json::parse("[1,2]"), jsoncons::json::parse("[1]")) > 0);
+  CHECK(compare_json(jsoncons::json("z"), jsoncons::json("a")) > 0);
+  CHECK(compare_json(jsoncons::json("a"), jsoncons::json("a")) == 0);
+  CHECK(compare_json(jsoncons::json(true), jsoncons::json(true)) == 0);
+
+  // next_unique_key binary search path (requires k, k_0 .. k_16 colliding)
+  jsoncons::json many = jsoncons::json::object();
+  many["k"] = 0;
+  for (int i = 0; i <= 18; ++i) {
+    many["k_" + std::to_string(i)] = i;
+  }
+  CHECK(next_unique_key(many, "k") == "k_19");
+  // Also test gap inside binary search range (k_0..k_16 present, k_12 missing -> k_12)
+  many.erase("k_12");
+  CHECK(next_unique_key(many, "k") == "k_12");
+}

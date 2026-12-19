@@ -174,4 +174,40 @@ with tempfile.TemporaryDirectory() as tmp_dir:
     assert len(scraped) == 1, scraped
     assert scraped[0]["result"]["heading"] == "WARC Title", scraped[0]
 
+# --- Eidos structural induction, distillation, and extraction ---
+if sp.HAS_EIDOS:
+    catalog_html = (
+        "<html><body><ul class='products'>"
+        "<li class='card'><h2>Alpha</h2><span class='price'>$10.00</span></li>"
+        "<li class='card'><h2>Beta</h2><span class='price'>$20.00</span></li>"
+        "<li class='card'><h2>Gamma</h2><span class='price'>$30.00</span></li>"
+        "</ul></body></html>"
+    )
+    eidos_scraper = (
+        sp.ScraperPy()
+        .set_strict_eidos(False)
+        .eidos_fit(
+            key="eidos_items",
+            mode="list",
+            normalize=True,
+            context={"locale": "en-US"},
+            save_model_key="eidos_rules",
+            diag_key="eidos_diag",
+            diag={"min_records": 1},
+        )
+        .eidos_distill(key="eidos_distilled", format="html", top_k=2)
+    )
+    eidos_out = eidos_scraper.from_string(catalog_html)
+    assert len(eidos_out["eidos_items"]) == 3, eidos_out
+    assert isinstance(eidos_out["eidos_rules"], dict), eidos_out
+    assert eidos_out["eidos_diag"]["healthy"] is True, eidos_out
+    assert isinstance(eidos_out["eidos_distilled"], str) and eidos_out["eidos_distilled"]
+    assert eidos_scraper.metrics()["eidos_fit_attempts"] == 1
+    assert eidos_scraper.metrics()["eidos_distill_attempts"] == 1
+
+    eidos_ext = sp.ScraperPy().eidos_extract(model=eidos_out["eidos_rules"], key="eidos_extracted")
+    eidos_ext_out = eidos_ext.from_string(catalog_html)
+    assert len(eidos_ext_out["eidos_extracted"]) == 3, eidos_ext_out
+    assert eidos_ext.metrics()["eidos_extract_attempts"] == 1
+
 print("extended_steps_and_transforms: all assertions passed")

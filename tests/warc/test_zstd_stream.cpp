@@ -161,3 +161,80 @@ TEST_CASE("WarcReader transparently reads .warc.zst via BufferedStream",
   REQUIRE_FALSE(reader.next(rec, err));
   REQUIRE(err.empty());
 }
+
+TEST_CASE("ZstdDecompressor edge branches: moved-from, skippable frames, streaming header, and corrupt data",
+          "[warc][zstd][branch]") {
+  // Moved-from ZstdDecompressor throws and stream_ended() is true
+  {
+    xsel::warc::ZstdDecompressor a;
+    xsel::warc::ZstdDecompressor b(std::move(a));
+    CHECK(a.stream_ended());
+    std::string out;
+    CHECK_THROWS_AS(a.decompress_chunk("x", 1, out), std::runtime_error);
+    CHECK(b.decompress_chunk("", 0, out));
+  }
+
+  // Zero-length skippable frame
+  {
+    const std::string frame =
+        make_skippable_frame(0x184D2A50U, "") + zstd_compress_frame("after-empty");
+    xsel::warc::ZstdDecompressor dec;
+    std::string out;
+    CHECK(dec.decompress_chunk(frame.data(), frame.size(), out));
+    CHECK(out == "after-empty");
+  }
+
+  // Skippable frame with non-dict payload (<4 bytes and >=4 bytes) fed 1 byte at a time
+  {
+    const std::string stream =
+        make_skippable_frame(0x184D2A51U, "hi") +
+        make_skippable_frame(0x184D2A52U, "not-a-zstd-dict") +
+        zstd_compress_frame("payload-ok");
+    xsel::warc::ZstdDecompressor dec;
+    std::string out;
+    for (char c : stream) {
+      dec.decompress_chunk(&c, 1, out);
+    }
+    CHECK(dec.stream_ended());
+    CHECK(out == "payload-ok");
+  }
+
+  // Oversized skippable frame (> 64 MiB) rejected immediately (both direct and buffered header paths)
+  {
+    std::string huge_hdr(8, '\0');
+    const uint32_t magic = 0x184D2A50U;
+    const uint32_t huge_len = 65U * 1024U * 1024U;
+    std::memcpy(huge_hdr.data(), &magic, 4);
+    std::memcpy(huge_hdr.data() + 4, &huge_len, 4);
+
+    xsel::warc::ZstdDecompressor dec1;
+    std::string out1;
+    CHECK_THROWS_AS(dec1.decompress_chunk(huge_hdr.data(), huge_hdr.size(), out1),
+                    std::runtime_error);
+
+    xsel::warc::ZstdDecompressor dec2;
+    std::string out2;
+    dec2.decompress_chunk(huge_hdr.data(), 3, out2);
+    CHECK_THROWS_AS(dec2.decompress_chunk(huge_hdr.data() + 3, 5, out2),
+                    std::runtime_error);
+  }
+
+  // Corrupt zstd frame throws
+  {
+    const std::string corrupt(
+        "\x28\xB5\x2F\xFD\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF",
+        18);
+    xsel::warc::ZstdDecompressor dec;
+    std::string out;
+    CHECK_THROWS_AS(dec.decompress_chunk(corrupt.data(), corrupt.size(), out),
+                    std::runtime_error);
+  }
+
+  // stream_codec magic detection: short prefix, plain, gzip, zstd, skippable
+  CHECK(xsel::warc::make_decompressor_for_magic("a") == nullptr);
+  CHECK(xsel::warc::make_decompressor_for_magic("abc") == nullptr);
+  CHECK(xsel::warc::make_decompressor_for_magic("HTTP/1.1") == nullptr);
+  CHECK(xsel::warc::make_decompressor_for_magic("\x1f\x8b\x08\x00") != nullptr);
+  CHECK(xsel::warc::make_decompressor_for_magic("\x28\xB5\x2F\xFD") != nullptr);
+  CHECK(xsel::warc::make_decompressor_for_magic("\x50\x2A\x4D\x18") != nullptr);
+}

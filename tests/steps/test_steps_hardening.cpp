@@ -163,6 +163,70 @@ TEST_CASE("Steps hardening: RegexCountStep nested key, Lists/Headings clear, Ext
   CHECK(sb_gb.metrics().dict_key_misses >= 1);
 }
 
+TEST_CASE("price_bytes_steps and FormatDateStep edge branches",
+          "[steps][price][bytes][branch]") {
+  // FormatDateStep rejects unknown timezone
+  CHECK_THROWS_AS(
+      scraper::FormatDateStep("%Y-%m-%d", "Mars/Olympus_Mons", "", "d"),
+      std::invalid_argument);
+  // ParseBytesStep rejects unknown output unit
+  CHECK_THROWS_AS(scraper::ParseBytesStep("parsec", "sz"),
+                  std::invalid_argument);
+
+  // ParsePriceStep: prefix mode, key mode, and inline values mode + ISO/symbol/EU/US/negative/invalid
+  {
+    scraper::ScraperBuilder sb;
+    sb.Select("body")
+        .FindAll("span.p")
+        .ParsePrice("", "p_", "USD")
+        .Select("body")
+        .FindAll("span.k")
+        .ParsePrice("items", "", "EUR");
+    const auto out = sb.scrape_from_string(
+        R"(<span class="p">EUR 1.234,56</span><span class="p">-12.50</span><span class="p">free</span>)"
+        R"(<span class="k">R$ 0,500</span><span class="k">1,234.56</span><span class="k">¥ 500</span>)");
+    REQUIRE(out["p_amount"].is_array());
+    CHECK(out["p_amount"][0].as<double>() == Catch::Approx(1234.56));
+    CHECK(out["p_currency"][0].as<std::string>() == "EUR");
+    CHECK(out["p_amount"][1].as<double>() == Catch::Approx(-12.5));
+    CHECK(out["p_currency"][1].as<std::string>() == "USD");
+
+    REQUIRE(out["items"].is_array());
+    REQUIRE(out["items"].size() == 3);
+    CHECK(out["items"][0]["currency"].as<std::string>() == "BRL");
+    CHECK(out["items"][0]["amount"].as<double>() == Catch::Approx(0.5));
+    CHECK(out["items"][1]["amount"].as<double>() == Catch::Approx(1234.56));
+    CHECK(out["items"][2]["currency"].as<std::string>() == "JPY");
+  }
+
+  // ParsePriceStep inline values mode (no key, no prefix)
+  {
+    scraper::ScraperBuilder sb;
+    sb.Select("span").Text().ParsePrice("", "", "USD").Set("raw_json");
+    const auto out = sb.scrape_from_string("<span>£ 19.99</span>");
+    CHECK(out["raw_json"].as<std::string>().find("GBP") != std::string::npos);
+  }
+
+  // ParseBytesStep: bytes (int64), KiB (double), invalid/empty/negative/plus skipped or parsed
+  {
+    scraper::ScraperBuilder sb;
+    sb.Select("ul")
+        .FindAll("li")
+        .ParseBytes("B", "b")
+        .Select("ul")
+        .FindAll("li")
+        .ParseBytes("KiB", "kib");
+    const auto out = sb.scrape_from_string(
+        "<ul><li></li><li>bad</li><li>10 KB</li><li>+2 KiB</li><li>512 B</li></ul>");
+    REQUIRE(out["b"].is_array());
+    CHECK(out["b"][0].as<int64_t>() == 10000);
+    CHECK(out["b"][1].as<int64_t>() == 2048);
+    CHECK(out["b"][2].as<int64_t>() == 512);
+    REQUIRE(out["kib"].is_array());
+    CHECK(out["kib"][1].as<double>() == Catch::Approx(2.0));
+  }
+}
+
 #ifndef XSEL_USE_QUICKJS
 TEST_CASE("Steps hardening: ExecScriptsStep ignore_errors works when QuickJS is disabled",
           "[steps][js][hardening]") {
