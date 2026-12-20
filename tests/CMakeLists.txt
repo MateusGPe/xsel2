@@ -37,10 +37,19 @@ if(UV_EXECUTABLE AND Python_EXECUTABLE)
   else()
     set(_xsel_py_path "$<TARGET_FILE_DIR:_scraperpy>:${PROJECT_SOURCE_DIR}")
   endif()
-  add_test(
-    NAME python_pytest
-    COMMAND ${UV_EXECUTABLE} run --no-project --with pytest --python ${Python_EXECUTABLE}
-            pytest ${CMAKE_CURRENT_SOURCE_DIR}/python -v)
+  xsel_get_sanitizer_python_preload(_xsel_san_preload)
+  if(_xsel_san_preload)
+    add_test(
+      NAME python_pytest
+      COMMAND ${UV_EXECUTABLE} run --no-project --with pytest --python ${Python_EXECUTABLE}
+              sh -c "LD_PRELOAD=${_xsel_san_preload} exec python -m pytest \"$@\"" _
+              ${CMAKE_CURRENT_SOURCE_DIR}/python -v)
+  else()
+    add_test(
+      NAME python_pytest
+      COMMAND ${UV_EXECUTABLE} run --no-project --with pytest --python ${Python_EXECUTABLE}
+              pytest ${CMAKE_CURRENT_SOURCE_DIR}/python -v)
+  endif()
   set(_xsel_py_env "PYTHONPATH=${_xsel_py_path}")
   xsel_get_asan_python_env(_xsel_asan_py_env)
   if(_xsel_asan_py_env)

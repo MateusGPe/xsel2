@@ -35,7 +35,8 @@ namespace detail {
 }
 
 [[nodiscard]] inline bool has_control_or_space(std::string_view s) noexcept {
-  for (unsigned char c : s) {
+  for (char raw_c : s) {
+    const auto c = static_cast<unsigned char>(raw_c);
     if (c <= 0x20 || c == 0x7F) {
       return true;
     }
@@ -53,7 +54,8 @@ inline void pop_last_segment(std::string &out) {
 }
 
 [[nodiscard]] inline bool is_valid_port(std::string_view port) noexcept {
-  for (unsigned char c : port) {
+  for (char raw_c : port) {
+    const auto c = static_cast<unsigned char>(raw_c);
     if (c < '0' || c > '9') {
       return false;
     }

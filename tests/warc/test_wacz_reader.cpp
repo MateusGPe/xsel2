@@ -52,11 +52,13 @@ std::string build_sample_wacz() {
   const std::string datapackage =
       R"({"profile":"data-package","title":"Sample WACZ","desc":"Test bundle","created":"2026-01-01T00:00:00Z","software":"xsel2-test","resources":[{"name":"data.warc","path":"archive/01.warc"},{"name":"data2.warc.gz","path":"archive/02.warc.gz"},{"name":"data3.warc.zst","path":"archive/03.warc.zst"}]})";
   REQUIRE(mz_zip_writer_add_mem(&zip, "datapackage.json", datapackage.data(),
-                                datapackage.size(), MZ_DEFAULT_COMPRESSION));
+                                datapackage.size(),
+                                static_cast<mz_uint>(MZ_DEFAULT_COMPRESSION)));
 
   const std::string cdx = "com,example)/ 20260101000000 {}\n";
   REQUIRE(mz_zip_writer_add_mem(&zip, "indexes/index.cdx", cdx.data(),
-                                cdx.size(), MZ_DEFAULT_COMPRESSION));
+                                cdx.size(),
+                                static_cast<mz_uint>(MZ_DEFAULT_COMPRESSION)));
 
   const std::string w1 =
       make_warc_bytes("https://example.com/1", "<h1>One</h1>", false);

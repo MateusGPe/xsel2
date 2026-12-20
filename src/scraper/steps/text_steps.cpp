@@ -343,8 +343,8 @@ namespace {
 
 uint64_t fnv1a_64(std::string_view data) noexcept {
   uint64_t h = 14695981039346656037ULL;
-  for (unsigned char c : data) {
-    h ^= static_cast<uint64_t>(c);
+  for (char raw_c : data) {
+    h ^= static_cast<uint64_t>(static_cast<unsigned char>(raw_c));
     h *= 1099511628211ULL;
   }
   return h;

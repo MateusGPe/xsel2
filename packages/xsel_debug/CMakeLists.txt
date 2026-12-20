@@ -60,10 +60,19 @@ if(NOT DEFINED SCRAPERPY_VERSION_INFO AND NOT EMSCRIPTEN)
         if(_xsel_dbg_asan_env)
           list(APPEND _xsel_dbg_py_env ${_xsel_dbg_asan_env})
         endif()
-        add_test(
-          NAME py_debug_pytest
-          COMMAND ${UV_EXECUTABLE} run --no-project --with pytest --python ${Python_EXECUTABLE}
-                  pytest ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_py_debug.py -v)
+        xsel_get_sanitizer_python_preload(_xsel_dbg_san_preload)
+        if(_xsel_dbg_san_preload)
+          add_test(
+            NAME py_debug_pytest
+            COMMAND ${UV_EXECUTABLE} run --no-project --with pytest --python ${Python_EXECUTABLE}
+                    sh -c "LD_PRELOAD=${_xsel_dbg_san_preload} exec python -m pytest \"$@\"" _
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_py_debug.py -v)
+        else()
+          add_test(
+            NAME py_debug_pytest
+            COMMAND ${UV_EXECUTABLE} run --no-project --with pytest --python ${Python_EXECUTABLE}
+                    pytest ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_py_debug.py -v)
+        endif()
         set_tests_properties(py_debug_pytest PROPERTIES
           ENVIRONMENT "${_xsel_dbg_py_env}")
       endif()

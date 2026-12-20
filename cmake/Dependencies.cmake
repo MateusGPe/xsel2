@@ -40,6 +40,23 @@ CPMAddPackage(
   OPTIONS
     "JSONCONS_BUILD_TESTS OFF")
 
+# Work around infinite loop in jsoncons v1.10.0 JMESPath compiler:
+# expr_state::function_expression has `default: break;` without advancing p_
+# or setting an error code, hanging on unexpected bytes like `sort_by(@, &pri\xe8ce)`.
+if(jsoncons_ADDED AND EXISTS "${jsoncons_SOURCE_DIR}/include/jsoncons_ext/jmespath/jmespath.hpp")
+  file(READ "${jsoncons_SOURCE_DIR}/include/jsoncons_ext/jmespath/jmespath.hpp" _xsel_jmespath_hpp)
+  set(_xsel_jmespath_bug
+"                            case ')':\n                            {\n                                push_token(token<Json>(end_function_arg), resources, output_stack, ec);\n                                if (JSONCONS_UNLIKELY(ec)) {return jmespath_expression{};}\n                                state_stack.pop_back(); \n                                ++p_;\n                                ++column_;\n                                break;\n                            }\n                            default:\n                                break;")
+  set(_xsel_jmespath_fix
+"                            case ')':\n                            {\n                                push_token(token<Json>(end_function_arg), resources, output_stack, ec);\n                                if (JSONCONS_UNLIKELY(ec)) {return jmespath_expression{};}\n                                state_stack.pop_back(); \n                                ++p_;\n                                ++column_;\n                                break;\n                            }\n                            default:\n                                ec = jmespath_errc::syntax_error;\n                                return jmespath_expression{};")
+  string(FIND "${_xsel_jmespath_hpp}" "${_xsel_jmespath_bug}" _xsel_jmespath_pos)
+  if(NOT _xsel_jmespath_pos EQUAL -1)
+    string(REPLACE "${_xsel_jmespath_bug}" "${_xsel_jmespath_fix}" _xsel_jmespath_hpp "${_xsel_jmespath_hpp}")
+    file(WRITE "${jsoncons_SOURCE_DIR}/include/jsoncons_ext/jmespath/jmespath.hpp" "${_xsel_jmespath_hpp}")
+    message(STATUS "Patched jsoncons jmespath.hpp to avoid infinite loop in expr_state::function_expression")
+  endif()
+endif()
+
 if(NOT EMSCRIPTEN)
   find_package(pybind11 CONFIG QUIET)
   if(NOT pybind11_FOUND)
