@@ -37,10 +37,15 @@ function(_xsel_add_fuzz_target name src corpus_subdir)
 endfunction()
 
 _xsel_add_fuzz_target(xsel_fuzz_dsl_parser fuzz_dsl_parser.cpp dsl_parser)
+_xsel_add_fuzz_target(xsel_fuzz_spec_json fuzz_spec_json.cpp spec_json)
 _xsel_add_fuzz_target(xsel_fuzz_scraper_pipeline fuzz_scraper_pipeline.cpp scraper_pipeline)
 _xsel_add_fuzz_target(xsel_fuzz_json_query fuzz_json_query.cpp json_query)
 _xsel_add_fuzz_target(xsel_fuzz_digger fuzz_digger.cpp digger)
 _xsel_add_fuzz_target(xsel_fuzz_text_utils fuzz_text_utils.cpp text_utils)
+
+if(XSEL_USE_YAML)
+  _xsel_add_fuzz_target(xsel_fuzz_spec_yaml fuzz_spec_yaml.cpp spec_yaml)
+endif()
 
 if(XSEL_USE_WARC)
   _xsel_add_fuzz_target(xsel_fuzz_warc_http fuzz_warc_http.cpp warc_http xsel_warc)

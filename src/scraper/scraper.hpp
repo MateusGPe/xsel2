@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scraper/extractor.hpp"
+#include "scraper/spec/spec_types.hpp"
 #include "scraper/steps/block_steps.hpp"
 #include "scraper/steps/dict_steps.hpp"
 #include "scraper/steps/dom_steps.hpp"
@@ -210,11 +211,16 @@ public:
   void set_in_block(bool v) noexcept { in_block_ = v; }
   [[nodiscard]] bool in_block() const noexcept { return in_block_; }
 
+  [[nodiscard]] const ScraperSpec &spec() const noexcept { return spec_; }
+  [[nodiscard]] ScraperSpec &mutable_spec() noexcept { return spec_; }
+  void set_spec(ScraperSpec spec) { spec_ = std::move(spec); }
+
 protected:
   void add_step(std::shared_ptr<Step> step);
   void add_dict_step(std::shared_ptr<Step> step);
   std::vector<std::shared_ptr<Extractor>> extractors_;
   std::vector<std::shared_ptr<Step>> finalize_steps_;
+  ScraperSpec spec_;
   ErrorPolicy error_policy_ = ErrorPolicy::LogAndContinue;
   std::vector<std::string> errors_;
   bool in_block_ = false;

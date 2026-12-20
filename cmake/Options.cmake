@@ -61,6 +61,7 @@ option(XSEL_USE_QUICKJS "Enable embedded QuickJS runtime for DOM-aware JS execut
 option(XSEL_USE_AES "Enable decrypt_aes128 step using header-only AES-128-CBC" ON)
 option(XSEL_USE_EIDOS "Enable Eidos deterministic template induction, extraction, and distillation steps" ON)
 option(XSEL_USE_PHONE "Enable format_phone and extract_phones steps" ON)
+option(XSEL_USE_YAML "Enable YAML scraper serialization via fkYAML" ON)
 option(XSEL_USE_LIBPHONENUMBER "Use Google libphonenumber instead of built-in light phone engine" OFF)
 
 set(XSEL_FETCH_LIBPHONENUMBER "AUTO" CACHE STRING

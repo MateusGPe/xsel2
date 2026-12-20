@@ -1,6 +1,8 @@
 #include "cli/cli_common.hpp"
 #include "cli/cli_options.hpp"
 #include "cli/cli_runners.hpp"
+#include "scraper/spec/spec_loader.hpp"
+#include "scraper/spec/yaml_codec.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -84,6 +86,27 @@ int main(int argc, char *argv[]) {
 #endif
     }
     xsel::cli::ScraperTemplate tpl = xsel::cli::build_template(opts);
+
+    if (opts.dump_json || opts.dump_yaml) {
+      if (opts.dump_json && opts.dump_yaml) {
+        throw std::runtime_error(
+            "--dump-json and --dump-yaml are mutually exclusive.");
+      }
+      if (!opts.scraper_name.empty()) {
+        const auto &b = tpl.dsl_scrapers.at(opts.scraper_name);
+        std::cout << (opts.dump_yaml
+                          ? scraper::spec::dump_scraper_yaml(b)
+                          : scraper::spec::dump_scraper_json(b, !opts.compact))
+                  << '\n';
+      } else {
+        std::cout << (opts.dump_yaml
+                          ? scraper::spec::dump_scrapers_yaml(tpl.dsl_scrapers)
+                          : scraper::spec::dump_scrapers_json(tpl.dsl_scrapers,
+                                                              !opts.compact))
+                  << '\n';
+      }
+      return 0;
+    }
 
     if (opts.has_batch) {
       return xsel::cli::run_batch(opts, tpl);

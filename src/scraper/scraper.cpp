@@ -24,7 +24,8 @@ clone_extractors(const std::vector<std::shared_ptr<Extractor>> &src) {
 
 Scraper::Scraper(const Scraper &other)
     : extractors_(clone_extractors(other.extractors_)),
-      finalize_steps_(other.finalize_steps_), error_policy_(other.error_policy_),
+      finalize_steps_(other.finalize_steps_), spec_(other.spec_),
+      error_policy_(other.error_policy_),
       errors_(other.errors_), in_block_(other.in_block_),
       last_metrics_(other.last_metrics_), strict_js_(other.strict_js_),
       max_scan_bytes_(other.max_scan_bytes_),
@@ -38,6 +39,7 @@ Scraper &Scraper::operator=(const Scraper &other) {
   if (this != &other) {
     extractors_ = clone_extractors(other.extractors_);
     finalize_steps_ = other.finalize_steps_;
+    spec_ = other.spec_;
     error_policy_ = other.error_policy_;
     errors_ = other.errors_;
     in_block_ = other.in_block_;

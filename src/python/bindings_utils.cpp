@@ -3,6 +3,8 @@
 #include "digger/digger.hpp"
 #include "query/json_query.hpp"
 #include "scraper/dsl_parser.hpp"
+#include "scraper/spec/spec_loader.hpp"
+#include "scraper/spec/yaml_codec.hpp"
 #include <pybind11/stl.h>
 
 namespace xsel::python {
@@ -16,6 +18,7 @@ py::dict scrapers_to_py_dict(
     ScraperPy py_scraper;
     py_scraper.set_extractors(builder.get_extractors());
     py_scraper.set_finalize_steps(builder.get_finalize_steps());
+    py_scraper.set_spec(builder.spec());
     out[py::str(name)] = py::cast(std::move(py_scraper));
   }
   return out;
@@ -168,12 +171,35 @@ void register_utility_bindings(py::module_ &m) {
         absl::flat_hash_map<std::string, scraper::ScraperBuilder> parsed;
         {
           py::gil_scoped_release release;
-          scraper::dsl::DslParser parser;
-          parsed = parser.parse_file(filepath);
+          parsed = scraper::spec::load_scrapers_file(filepath);
         }
         return scrapers_to_py_dict(parsed);
       },
       py::arg("filepath"));
+
+  m.def(
+      "parse_json_string",
+      [](const std::string &json_content) {
+        absl::flat_hash_map<std::string, scraper::ScraperBuilder> parsed;
+        {
+          py::gil_scoped_release release;
+          parsed = scraper::spec::parse_scrapers_json(json_content);
+        }
+        return scrapers_to_py_dict(parsed);
+      },
+      py::arg("json_content"));
+
+  m.def(
+      "parse_yaml_string",
+      [](const std::string &yaml_content) {
+        absl::flat_hash_map<std::string, scraper::ScraperBuilder> parsed;
+        {
+          py::gil_scoped_release release;
+          parsed = scraper::spec::parse_scrapers_yaml(yaml_content);
+        }
+        return scrapers_to_py_dict(parsed);
+      },
+      py::arg("yaml_content"));
 
   m.def(
       "scrape_many",

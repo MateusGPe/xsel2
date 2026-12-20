@@ -1,4 +1,6 @@
 #include "python/bindings_internal.hpp"
+#include "scraper/spec/spec_loader.hpp"
+#include "scraper/spec/yaml_codec.hpp"
 #include <absl/strings/match.h>
 #include <iostream>
 #include <pybind11/stl.h>
@@ -1478,6 +1480,68 @@ void register_scraper_bindings(py::module_ &m) {
           py::arg("deduplicate") = true,
           py::return_value_policy::reference_internal)
 #endif
+      .def_static(
+          "from_json",
+          [](const py::object &json_or_dict) {
+            scraper::ScraperBuilder b;
+            if (py::isinstance<py::str>(json_or_dict)) {
+              const std::string s = json_or_dict.cast<std::string>();
+              py::gil_scoped_release release;
+              b = scraper::spec::parse_scraper_json(s);
+            } else {
+              const jsoncons::json doc =
+                  xsel::python::python_to_json(json_or_dict);
+              py::gil_scoped_release release;
+              if (doc.is_object() && doc.contains("scrapers")) {
+                auto all = scraper::spec::parse_scrapers_json_node(doc);
+                if (all.size() != 1) {
+                  throw std::runtime_error(
+                      "JSON bundle contains multiple scrapers; use "
+                      "parse_json_string()");
+                }
+                b = std::move(all.begin()->second);
+              } else {
+                b = scraper::spec::parse_scraper_json_node(doc);
+              }
+            }
+            ScraperPy py_scraper;
+            py_scraper.set_extractors(b.get_extractors());
+            py_scraper.set_finalize_steps(b.get_finalize_steps());
+            py_scraper.set_spec(b.spec());
+            return py_scraper;
+          },
+          py::arg("spec"))
+      .def_static(
+          "from_yaml",
+          [](const std::string &yaml_str) {
+            scraper::ScraperBuilder b;
+            {
+              py::gil_scoped_release release;
+              b = scraper::spec::parse_scraper_yaml(yaml_str);
+            }
+            ScraperPy py_scraper;
+            py_scraper.set_extractors(b.get_extractors());
+            py_scraper.set_finalize_steps(b.get_finalize_steps());
+            py_scraper.set_spec(b.spec());
+            return py_scraper;
+          },
+          py::arg("yaml_str"))
+      .def(
+          "to_json",
+          [](const ScraperPy &self, int indent) {
+            return scraper::spec::dump_scraper_json(self, indent > 0,
+                                                    indent > 0 ? indent : 0);
+          },
+          py::arg("indent") = 2)
+      .def("to_dict",
+           [](const ScraperPy &self) {
+             return xsel::python::json_to_python(
+                 scraper::spec::spec_to_json(self.spec()));
+           })
+      .def("to_yaml",
+           [](const ScraperPy &self) {
+             return scraper::spec::dump_scraper_yaml(self);
+           })
       ;
 
 }

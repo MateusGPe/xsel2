@@ -23,12 +23,14 @@ void print_usage() {
       << "  xsel2 --pack-warc <out.warc|out.warc.gz|-> (--pack-inputs <paths...> | --pack-ndjson <file|->)\n"
       << "        [--pack-base-url <url>] [--pack-gzip]\n\n"
       << "Options:\n"
-      << "  -d, --dsl <file>       Path to a .dsl file\n"
+      << "  -d, --dsl <file>       Path to a .dsl, .json, .yaml, or .yml scraper file\n"
       << "  -e, --eval <dsl>       Inline DSL string\n"
-      << "  -n, --name <scraper>   Scraper name in the DSL (runs all if omitted)\n"
+      << "  -n, --name <scraper>   Scraper name in the DSL/spec (runs all if omitted)\n"
       << "  -s, --selector <css>   Quick single-selector extraction\n"
       << "      --html <input>     HTML file, inline string, or '-' for stdin (defaults to stdin)\n"
       << "  -c, --compact          Emit compact single-line JSON\n"
+      << "      --dump-json        Print the loaded scraper(s) as JSON spec and exit\n"
+      << "      --dump-yaml        Print the loaded scraper(s) as YAML spec and exit\n"
       << "      --batch <files...> Process one or more HTML/XML files\n"
       << "      --warc <files...>  Process .warc / .warc.gz / .warc.zst / .wacz files (or '-' for stdin)\n"
       << "      --pack-warc <out>  Create/pack a .warc or .warc.gz file (or '-' for stdout)\n"
@@ -166,6 +168,10 @@ CliOptions parse_args(const std::vector<std::string_view> &args) {
       opts.has_html = true;
     } else if (arg == "-c" || arg == "--compact") {
       opts.compact = true;
+    } else if (arg == "--dump-json") {
+      opts.dump_json = true;
+    } else if (arg == "--dump-yaml") {
+      opts.dump_yaml = true;
     } else if (arg == "--batch") {
       opts.has_batch = true;
       while (i + 1 < args.size() && !args[i + 1].starts_with('-')) {

@@ -9,6 +9,7 @@ Document = _core.Document
 ErrorPolicy = _core.ErrorPolicy
 HAS_QUICKJS = _core.HAS_QUICKJS
 HAS_EIDOS = _core.HAS_EIDOS
+HAS_YAML = _core.HAS_YAML
 InsertMode = _core.InsertMode
 InsertOptions = _core.InsertOptions
 ScraperPy = _core.ScraperPy
@@ -20,6 +21,8 @@ json_schema_validate = _core.json_schema_validate
 jsonpath_query = _core.jsonpath_query
 load_scrapers = _core.load_scrapers
 parse_dsl_string = _core.parse_dsl_string
+parse_json_string = _core.parse_json_string
+parse_yaml_string = _core.parse_yaml_string
 parse_js = _core.parse_js
 scrape_many = _core.scrape_many
 
@@ -54,6 +57,7 @@ __all__ = [
     "HAS_DEBUG_TRACE",
     "HAS_EIDOS",
     "HAS_QUICKJS",
+    "HAS_YAML",
     "InsertMode",
     "InsertOptions",
     "ScraperPy",
@@ -68,6 +72,8 @@ __all__ = [
     "jsonpath_query",
     "load_scrapers",
     "parse_dsl_string",
+    "parse_json_string",
+    "parse_yaml_string",
     "parse_js",
     "scrape_many",
     "scrape_warc",

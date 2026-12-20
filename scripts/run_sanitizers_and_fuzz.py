@@ -20,6 +20,8 @@ DEFAULT_MODES = "asan,ubsan-strict,tsan,fuzz"
 VALID_MODES = ("asan", "ubsan", "ubsan-strict", "tsan", "msan", "fuzz")
 FUZZ_TARGETS = (
     ("xsel_fuzz_dsl_parser", "dsl_parser"),
+    ("xsel_fuzz_spec_json", "spec_json"),
+    ("xsel_fuzz_spec_yaml", "spec_yaml"),
     ("xsel_fuzz_scraper_pipeline", "scraper_pipeline"),
     ("xsel_fuzz_json_query", "json_query"),
     ("xsel_fuzz_digger", "digger"),

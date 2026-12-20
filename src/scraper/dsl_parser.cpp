@@ -2,6 +2,7 @@
 #include "common/file_utils.hpp"
 #include "common/number_parse.hpp"
 #include "scraper/dsl/step_registry.hpp"
+#include "scraper/spec/spec_loader.hpp"
 #include <charconv>
 #include <cmath>
 #include <filesystem>
@@ -286,7 +287,10 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       item_label = "set";
       advance_token();
       DslValue key = parse_arg(depth + 1);
-      builder.Set(as_str(key));
+      const std::string key_str = as_str(key);
+      builder.Set(key_str);
+      builder.mutable_spec().record_step(
+          SpecStep{"set", jsoncons::json(key_str), {}});
       notify_observer();
       first_in_block = false;
       continue;
@@ -295,7 +299,10 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       item_label = "default";
       advance_token();
       DslValue def_val = parse_arg(depth + 1);
-      builder.Default(as_str(def_val));
+      const std::string def_str = as_str(def_val);
+      builder.Default(def_str);
+      builder.mutable_spec().record_step(
+          SpecStep{"default", jsoncons::json(def_str), {}});
       notify_observer();
       first_in_block = false;
       continue;
@@ -304,10 +311,16 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       item_label = "as";
       advance_token();
       if (current_.type == Token::Type::LPAREN) {
-        apply_method(builder, "as", parse_arg_list(depth + 1));
+        DslArgList as_args = parse_arg_list(depth + 1);
+        apply_method(builder, "as", as_args);
+        builder.mutable_spec().record_step(
+            SpecStep{"set", spec::dsl_arg_list_to_json(as_args), {}});
       } else {
         DslValue key = parse_arg(depth + 1);
-        builder.Set(as_str(key));
+        const std::string key_str = as_str(key);
+        builder.Set(key_str);
+        builder.mutable_spec().record_step(
+            SpecStep{"set", jsoncons::json(key_str), {}});
       }
       notify_observer();
       first_in_block = false;
@@ -338,11 +351,14 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       expect(Token::Type::RPAREN, "Expected ')' after group");
       continue;
     }
-    auto parse_brace_steps = [&](int sub_depth, std::string_view label) {
+    auto parse_brace_steps = [&](int sub_depth, std::string_view label,
+                                 std::vector<SpecStep> *out_spec_steps =
+                                     nullptr) {
       expect(Token::Type::LBRACE,
              "Expected '{' after " + std::string(label));
       ScraperBuilder sub;
       sub.Select("");
+      sub.mutable_spec().record_extractor("", "");
       sub.set_in_block(true);
       parse_chain(sub, sub_depth, true, true);
       expect(Token::Type::RBRACE,
@@ -352,6 +368,9 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
         throw std::runtime_error(
             "'finalize' or multi-extractor 'include' is not allowed inside a " +
             std::string(label) + " block");
+      }
+      if (out_spec_steps != nullptr && !sub.spec().extractors.empty()) {
+        *out_spec_steps = sub.spec().extractors.front().steps;
       }
       return sub.get_extractors().front()->steps();
     };
@@ -370,16 +389,31 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
         } else {
           sel = as_str(parse_arg(depth + 1));
         }
-        auto steps = parse_brace_steps(depth + 1, "nested select");
+        std::vector<SpecStep> block_spec;
+        auto steps = parse_brace_steps(depth + 1, "nested select", &block_spec);
         builder.Each(sel, key, std::move(steps));
+        jsoncons::json args_obj = jsoncons::json::object();
+        args_obj.insert_or_assign("selector", sel);
+        if (!key.empty()) {
+          args_obj.insert_or_assign("key", key);
+        }
+        builder.mutable_spec().record_step(
+            SpecStep{"each", std::move(args_obj), std::move(block_spec)});
         notify_observer();
         continue;
       }
       if (current_.type == Token::Type::LPAREN) {
-        apply_method(builder, "select", parse_arg_list(depth + 1));
+        DslArgList sel_args = parse_arg_list(depth + 1);
+        const std::string sel =
+            as_str(require_arg(sel_args, 0, "selector", "select"));
+        const std::string key = opt_str(sel_args, 1, "key", "");
+        apply_method(builder, "select", sel_args);
+        builder.mutable_spec().record_extractor(sel, key);
       } else {
         DslValue sel = parse_arg(depth + 1);
-        builder.Select(as_str(sel));
+        const std::string sel_str = as_str(sel);
+        builder.Select(sel_str);
+        builder.mutable_spec().record_extractor(sel_str, "");
       }
       notify_observer();
       if (current_.type == Token::Type::LBRACE) {
@@ -396,15 +430,26 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       item_label = "attr";
       advance_token();
       if (current_.type == Token::Type::LPAREN) {
-        apply_method(builder, "attr", parse_arg_list(depth + 1));
+        DslArgList at_args = parse_arg_list(depth + 1);
+        apply_method(builder, "attr", at_args);
+        builder.mutable_spec().record_step(
+            SpecStep{"attr", spec::dsl_arg_list_to_json(at_args), {}});
       } else {
         DslValue attr_name = parse_arg(depth + 1);
         if (attr_name.is_list()) {
           builder.AttrFallback(as_str_list(attr_name));
+          builder.mutable_spec().record_step(
+              SpecStep{"attr", dsl_value_to_json(attr_name), {}});
         } else if (attr_name.is_identifier()) {
-          builder.Attr(attr_name.get_identifier());
+          const std::string name_str = attr_name.get_identifier();
+          builder.Attr(name_str);
+          builder.mutable_spec().record_step(
+              SpecStep{"attr", jsoncons::json(name_str), {}});
         } else {
-          builder.Attr(as_str(attr_name));
+          const std::string name_str = as_str(attr_name);
+          builder.Attr(name_str);
+          builder.mutable_spec().record_step(
+              SpecStep{"attr", jsoncons::json(name_str), {}});
         }
       }
       notify_observer();
@@ -417,8 +462,12 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       expect(Token::Type::RBRACKET, "Expected ']' after index");
       if (idx >= 0) {
         builder.Nth(static_cast<size_t>(idx));
+        builder.mutable_spec().record_step(
+            SpecStep{"nth", jsoncons::json(idx), {}});
       } else if (idx == -1) {
         builder.Last(1);
+        builder.mutable_spec().record_step(
+            SpecStep{"last", jsoncons::json(1), {}});
       } else {
         throw std::runtime_error(
             "Negative index other than -1 is not supported in DSL chain");
@@ -440,7 +489,10 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
 
     if (method == "tee" || method == "branch") {
       validate_args_consumed(args, method);
-      builder.Tee(parse_brace_steps(depth + 1, "tee/branch"));
+      std::vector<SpecStep> block_spec;
+      builder.Tee(parse_brace_steps(depth + 1, "tee/branch", &block_spec));
+      builder.mutable_spec().record_step(
+          SpecStep{"tee", jsoncons::json::null(), std::move(block_spec)});
       notify_observer();
       continue;
     }
@@ -450,7 +502,15 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
           as_str(require_arg(args, 0, "selector", method));
       const std::string key = opt_str(args, 1, "key", "");
       validate_args_consumed(args, method);
-      builder.Each(sel, key, parse_brace_steps(depth + 1, "each"));
+      std::vector<SpecStep> block_spec;
+      builder.Each(sel, key, parse_brace_steps(depth + 1, "each", &block_spec));
+      jsoncons::json args_obj = jsoncons::json::object();
+      args_obj.insert_or_assign("selector", sel);
+      if (!key.empty()) {
+        args_obj.insert_or_assign("key", key);
+      }
+      builder.mutable_spec().record_step(
+          SpecStep{"each", std::move(args_obj), std::move(block_spec)});
       notify_observer();
       continue;
     }
@@ -459,8 +519,14 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
       const std::string sel =
           as_str(require_arg(args, 0, "selector", method));
       validate_args_consumed(args, method);
-      builder.WhenExists(sel, parse_brace_steps(depth + 1, method),
+      std::vector<SpecStep> block_spec;
+      builder.WhenExists(sel,
+                         parse_brace_steps(depth + 1, method, &block_spec),
                          method == "unless_exists");
+      jsoncons::json args_obj = jsoncons::json::object();
+      args_obj.insert_or_assign("selector", sel);
+      builder.mutable_spec().record_step(
+          SpecStep{method, std::move(args_obj), std::move(block_spec)});
       notify_observer();
       continue;
     }
@@ -475,15 +541,31 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
         flags = as_str(*fv);
       }
       validate_args_consumed(args, method);
-      builder.WhenMatch(pat, parse_brace_steps(depth + 1, "when_match"),
+      std::vector<SpecStep> block_spec;
+      builder.WhenMatch(pat,
+                        parse_brace_steps(depth + 1, "when_match", &block_spec),
                         negate, flags);
+      jsoncons::json args_obj = jsoncons::json::object();
+      args_obj.insert_or_assign("pattern", pat);
+      if (negate) {
+        args_obj.insert_or_assign("negate", true);
+      }
+      if (flags.has_value()) {
+        args_obj.insert_or_assign("flags", *flags);
+      }
+      builder.mutable_spec().record_step(
+          SpecStep{"when_match", std::move(args_obj), std::move(block_spec)});
       notify_observer();
       continue;
     }
 
     if (method == "finalize") {
       validate_args_consumed(args, method);
-      builder.Finalize(parse_brace_steps(depth + 1, "finalize"));
+      std::vector<SpecStep> block_spec;
+      builder.Finalize(parse_brace_steps(depth + 1, "finalize", &block_spec));
+      for (auto &st : block_spec) {
+        builder.mutable_spec().record_finalize_step(std::move(st));
+      }
       notify_observer();
       continue;
     }
@@ -493,7 +575,16 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
           as_str(require_arg(args, 0, "selector", method));
       const std::string key = opt_str(args, 1, "key", "");
       validate_args_consumed(args, method);
-      builder.Each(sel, key, parse_brace_steps(depth + 1, "nested select"));
+      std::vector<SpecStep> block_spec;
+      builder.Each(sel, key,
+                   parse_brace_steps(depth + 1, "nested select", &block_spec));
+      jsoncons::json args_obj = jsoncons::json::object();
+      args_obj.insert_or_assign("selector", sel);
+      if (!key.empty()) {
+        args_obj.insert_or_assign("key", key);
+      }
+      builder.mutable_spec().record_step(
+          SpecStep{"each", std::move(args_obj), std::move(block_spec)});
       notify_observer();
       continue;
     }
@@ -524,12 +615,26 @@ void DslParser::parse_chain(ScraperBuilder &builder, int depth, bool in_block,
                                  scraper_name + "'");
       }
       builder.Include(it->second);
+      builder.mutable_spec().append_spec(it->second.spec());
       notify_observer();
       check_builder_budget(builder);
       continue;
     }
 
+    const size_t before_fin = builder.get_finalize_steps().size();
     apply_method(builder, method, args);
+    if (method == "select") {
+      const std::string sel =
+          as_str(require_arg(args, 0, "selector", method));
+      const std::string key = opt_str(args, 1, "key", "");
+      builder.mutable_spec().record_extractor(sel, key);
+    } else if (builder.get_finalize_steps().size() > before_fin) {
+      builder.mutable_spec().record_finalize_step(
+          SpecStep{method, spec::dsl_arg_list_to_json(args), {}});
+    } else {
+      builder.mutable_spec().record_step(
+          SpecStep{method, spec::dsl_arg_list_to_json(args), {}});
+    }
     notify_observer();
     check_builder_budget(builder);
 

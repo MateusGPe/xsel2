@@ -18,6 +18,11 @@ PYBIND11_MODULE(_scraperpy, m) {
 #else
   m.attr("HAS_EIDOS") = false;
 #endif
+#ifdef XSEL_USE_YAML
+  m.attr("HAS_YAML") = true;
+#else
+  m.attr("HAS_YAML") = false;
+#endif
 #ifdef LXQ_BACKEND_LEXBOR
   m.attr("DOM_BACKEND") = "lexbor";
 #else

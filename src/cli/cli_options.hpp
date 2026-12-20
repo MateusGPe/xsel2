@@ -22,6 +22,8 @@ struct CliOptions {
   std::string html_input;
   bool has_html = false;
   bool compact = false;
+  bool dump_json = false;
+  bool dump_yaml = false;
 
   std::vector<std::string> batch_files;
   bool has_batch = false;

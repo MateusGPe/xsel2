@@ -34,6 +34,8 @@ add_library(scraper STATIC
   scraper/dsl/step_registry_core.cpp
   scraper/dsl/step_registry_ext.cpp
   scraper/dsl_parser.cpp
+  scraper/spec/spec_loader.cpp
+  scraper/spec/yaml_codec.cpp
   scraper/steps/text_steps.cpp
   scraper/steps/regex_steps.cpp
   scraper/steps/dom_steps.cpp
@@ -68,6 +70,10 @@ target_include_directories(scraper PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 xsel_configure_target(scraper SCOPE PUBLIC)
 if(XSEL_USE_XPATH3)
   target_compile_definitions(scraper PUBLIC XSEL_USE_XPATH3)
+endif()
+if(XSEL_USE_YAML)
+  target_compile_definitions(scraper PUBLIC XSEL_USE_YAML)
+  target_link_libraries(scraper PUBLIC fkYAML::fkYAML)
 endif()
 if(XSEL_USE_AES)
   target_compile_definitions(scraper PUBLIC XSEL_USE_AES)

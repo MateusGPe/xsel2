@@ -2,6 +2,7 @@
 #include "cli/cli_common.hpp"
 #include "common/file_utils.hpp"
 #include "scraper/dsl_parser.hpp"
+#include "scraper/spec/yaml_codec.hpp"
 #ifdef XSEL_USE_WARC
 #include "warc/byte_source.hpp"
 #include "warc/warc_pipeline.hpp"
@@ -261,8 +262,9 @@ ScraperTemplate build_template(const CliOptions &opts) {
   }
 
   scraper::dsl::DslParser parser;
-  tpl.dsl_scrapers = opts.has_eval ? parser.parse(opts.dsl_eval)
-                                   : parser.parse_file(opts.dsl_path);
+  tpl.dsl_scrapers = opts.has_eval
+                         ? parser.parse(opts.dsl_eval)
+                         : scraper::spec::load_scrapers_file(opts.dsl_path);
   if (tpl.dsl_scrapers.empty()) {
     throw std::runtime_error(opts.has_eval ? "No scrapers found in DSL."
                                            : "No scrapers found in DSL file.");

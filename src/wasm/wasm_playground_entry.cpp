@@ -1,6 +1,8 @@
 #include "cli/cli_common.hpp"
 #include "scraper/dsl_parser.hpp"
 #include "scraper/scraper.hpp"
+#include "scraper/spec/spec_loader.hpp"
+#include "scraper/spec/yaml_codec.hpp"
 #include "wasm/wasm_common.hpp"
 #ifdef XSEL_ENABLE_DEBUG_TRACE
 #include "xsel_debug/debug_steps.hpp"
@@ -409,9 +411,67 @@ std::string run_dsl_trace(const std::string &html, const std::string &dsl,
   }
 }
 
+std::string parse_spec_json_run(const std::string &html,
+                                const std::string &spec_json,
+                                const std::string &scraper_name, bool compact) {
+  const auto start = std::chrono::steady_clock::now();
+  try {
+    auto scrapers = scraper::spec::parse_scrapers_json(spec_json);
+    const jsoncons::json out =
+        xsel::cli::run_dsl_scrapers(scrapers, scraper_name, html);
+    return make_envelope(true, xsel::cli::format_json(out, compact), "",
+                         elapsed_since(start));
+  } catch (const std::exception &e) {
+    return make_envelope(false, "", e.what(), elapsed_since(start));
+  }
+}
+
+std::string parse_spec_yaml_run(const std::string &html,
+                                const std::string &spec_yaml,
+                                const std::string &scraper_name, bool compact) {
+  const auto start = std::chrono::steady_clock::now();
+  try {
+    auto scrapers = scraper::spec::parse_scrapers_yaml(spec_yaml);
+    const jsoncons::json out =
+        xsel::cli::run_dsl_scrapers(scrapers, scraper_name, html);
+    return make_envelope(true, xsel::cli::format_json(out, compact), "",
+                         elapsed_since(start));
+  } catch (const std::exception &e) {
+    return make_envelope(false, "", e.what(), elapsed_since(start));
+  }
+}
+
+std::string dsl_to_json(const std::string &dsl, bool pretty) {
+  const auto start = std::chrono::steady_clock::now();
+  try {
+    scraper::dsl::DslParser parser;
+    auto scrapers = parser.parse(dsl);
+    return make_envelope(true, scraper::spec::dump_scrapers_json(scrapers, pretty),
+                         "", elapsed_since(start));
+  } catch (const std::exception &e) {
+    return make_envelope(false, "", e.what(), elapsed_since(start));
+  }
+}
+
+std::string dsl_to_yaml(const std::string &dsl) {
+  const auto start = std::chrono::steady_clock::now();
+  try {
+    scraper::dsl::DslParser parser;
+    auto scrapers = parser.parse(dsl);
+    return make_envelope(true, scraper::spec::dump_scrapers_yaml(scrapers), "",
+                         elapsed_since(start));
+  } catch (const std::exception &e) {
+    return make_envelope(false, "", e.what(), elapsed_since(start));
+  }
+}
+
 EMSCRIPTEN_BINDINGS(xsel2_wasm_module) {
   emscripten::function("run_dsl", &run_dsl);
   emscripten::function("run_dsl_trace", &run_dsl_trace);
   emscripten::function("run_selector", &run_selector);
   emscripten::function("run_cli", &run_cli);
+  emscripten::function("parse_spec_json", &parse_spec_json_run);
+  emscripten::function("parse_spec_yaml", &parse_spec_yaml_run);
+  emscripten::function("dsl_to_json", &dsl_to_json);
+  emscripten::function("dsl_to_yaml", &dsl_to_yaml);
 }

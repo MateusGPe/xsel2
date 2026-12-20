@@ -51,6 +51,7 @@ sdist.include = [
     "pyproject.toml",
     "src/**",
     "packages/xsel_debug/**",
+    "schemas/**",
     "scraperpy/**",
     "scraperpy-stubs/**",
 ]

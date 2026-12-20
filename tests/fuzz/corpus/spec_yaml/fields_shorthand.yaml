@@ -1,0 +1,13 @@
+version: 1
+fields:
+  title: h1.title
+  currency:
+    sel: .price
+    attr: data-currency
+  price:
+    select: .price
+    steps:
+      - text
+      - regex_extract:
+          pattern: '([0-9]+\.[0-9]+)'
+          group_index: 1

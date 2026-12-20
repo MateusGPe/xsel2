@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=../schemas/xsel2-scraper.schema.json
+version: 1
+
+vars:
+  title_sel: h1.product-title
+
+scrapers:
+  product:
+    extractors:
+      - select: ${title_sel}
+        steps:
+          - text
+          - squish
+          - set: title
+      - select: .price
+        steps:
+          - text
+          - regex_extract: ["([0-9]+\\.[0-9]+)", 1]
+          - set: price
+      - select: .price
+        steps:
+          - attr: data-currency
+          - set: currency
+      - select: .badge
+        steps:
+          - text
+          - trim
+          - set: badges
+      - select: ul.specs li
+        steps:
+          - text
+          - trim
+          - set: specs
+      - select: a.docs-link
+        steps:
+          - attr: href
+          - prepend: "https://example.com"
+          - set: manual_url
+      - select: script
+        steps:
+          - text
+          - js_block: "window.__PRODUCT_STATE__ ="
+          - parse_js: ["state", true]
+
+  summary:
+    extractors:
+      - select: ${title_sel}
+        steps:
+          - text
+          - squish
+          - set: title
+      - select: script
+        steps:
+          - text
+          - js_block: "window.__PRODUCT_STATE__ ="
+          - parse_js: ["state", true]
+    finalize:
+      - jmespath: "{title: title, sku: state.sku, rating: state.rating}"

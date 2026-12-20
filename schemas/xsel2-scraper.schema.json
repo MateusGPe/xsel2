@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mateusgpe.github.io/xsel2/schemas/xsel2-scraper.schema.json",
+  "title": "xsel2 Scraper Specification",
+  "description": "Declarative JSON/YAML schema for xsel2 / scraperpy pipelines. Supports a single scraper at root or a multi-scraper bundle with shared vars.",
+  "oneOf": [
+    { "$ref": "#/$defs/bundle" },
+    { "$ref": "#/$defs/scraper" }
+  ],
+  "$defs": {
+    "bundle": {
+      "type": "object",
+      "required": ["scrapers"],
+      "properties": {
+        "$schema": { "type": "string" },
+        "version": { "type": "integer", "const": 1, "default": 1 },
+        "vars": {
+          "type": "object",
+          "description": "Reusable variables referenced via ${name} in strings or {\"$var\": \"name\"} for typed values.",
+          "additionalProperties": true
+        },
+        "scrapers": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "$ref": "#/$defs/scraper" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "scraper": {
+      "type": "object",
+      "properties": {
+        "$schema": { "type": "string" },
+        "version": { "type": "integer", "const": 1, "default": 1 },
+        "vars": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "fields": { "$ref": "#/$defs/fieldsMap" },
+        "extractors": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/extractor" }
+        },
+        "steps": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/step" }
+        },
+        "finalize": {
+          "type": "array",
+          "description": "Dict/JSON transform steps executed once after all extractors finish.",
+          "items": { "$ref": "#/$defs/step" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "extractor": {
+      "type": "object",
+      "properties": {
+        "select": {
+          "type": "string",
+          "description": "CSS selector (empty string targets document root)."
+        },
+        "key": {
+          "type": "string",
+          "description": "Optional dot-path destination key for this extractor."
+        },
+        "fields": { "$ref": "#/$defs/fieldsMap" },
+        "steps": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/step" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fieldsMap": {
+      "type": "object",
+      "description": "Ergonomic mapping from output key to CSS selector string, extract_fields spec object, or pipeline field object with steps.",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "properties": {
+              "sel": { "type": "string" },
+              "selector": { "type": "string" },
+              "select": { "type": "string" },
+              "type": { "type": "string" },
+              "attr": {
+                "oneOf": [
+                  { "type": "string" },
+                  { "type": "array", "items": { "type": "string" } },
+                  { "type": "null" }
+                ]
+              },
+              "squish": { "type": "boolean" },
+              "trim": { "type": "boolean" },
+              "first": { "type": "boolean" },
+              "cast": { "type": "string" },
+              "as": { "type": "string" },
+              "to": { "type": "string" },
+              "default": {},
+              "steps": {
+                "type": "array",
+                "items": { "$ref": "#/$defs/step" }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "step": {
+      "oneOf": [
+        {
+          "type": "string",
+          "description": "Zero-argument step name (e.g. text, trim, squish, lower, upper, drop_empty, unique)."
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "properties": {
+            "tee": {
+              "oneOf": [
+                { "type": "array", "items": { "$ref": "#/$defs/step" } },
+                {
+                  "type": "object",
+                  "required": ["steps"],
+                  "properties": {
+                    "steps": { "type": "array", "items": { "$ref": "#/$defs/step" } }
+                  }
+                }
+              ]
+            },
+            "each": {
+              "type": "object",
+              "required": ["selector", "steps"],
+              "properties": {
+                "selector": { "type": "string" },
+                "key": { "type": "string" },
+                "steps": { "type": "array", "items": { "$ref": "#/$defs/step" } }
+              }
+            },
+            "when_exists": {
+              "type": "object",
+              "required": ["selector", "steps"],
+              "properties": {
+                "selector": { "type": "string" },
+                "steps": { "type": "array", "items": { "$ref": "#/$defs/step" } }
+              }
+            },
+            "unless_exists": {
+              "type": "object",
+              "required": ["selector", "steps"],
+              "properties": {
+                "selector": { "type": "string" },
+                "steps": { "type": "array", "items": { "$ref": "#/$defs/step" } }
+              }
+            },
+            "when_match": {
+              "type": "object",
+              "required": ["pattern", "steps"],
+              "properties": {
+                "pattern": { "type": "string" },
+                "negate": { "type": "boolean" },
+                "flags": { "type": "string" },
+                "steps": { "type": "array", "items": { "$ref": "#/$defs/step" } }
+              }
+            },
+            "finalize": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/step" }
+            }
+          },
+          "additionalProperties": true
+        }
+      ]
+    }
+  }
+}

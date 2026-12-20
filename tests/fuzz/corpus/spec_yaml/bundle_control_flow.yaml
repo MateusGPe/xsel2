@@ -1,0 +1,27 @@
+version: 1
+vars:
+  sel: article.card
+  keep:
+    - name
+scrapers:
+  main:
+    extractors:
+      - select: ${sel}
+        key: items
+        steps:
+          - find:
+              selector: h2
+              type: Text
+          - set: name
+          - when_exists:
+              selector: .tag
+              steps:
+                - find: [.tag, Text]
+                - set: tag
+          - tee:
+              - upper
+              - set: name_upper
+    finalize:
+      - jmespath: "{count: length(items), names: items[].name}"
+      - pick_keys:
+          $var: keep

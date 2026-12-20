@@ -1,0 +1,9 @@
+a: &loop
+  b: *loop
+extractors:
+  - select: h1
+    steps:
+      - text
+      - when_match:
+          pattern: "[invalid"
+          steps: [trim]

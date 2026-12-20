@@ -41,6 +41,19 @@ CPMAddPackage(
 
 include(${CMAKE_CURRENT_LIST_DIR}/PatchJsoncons.cmake)
 
+if(XSEL_USE_YAML)
+  CPMAddPackage(
+    NAME fkYAML
+    GITHUB_REPOSITORY fktn-k/fkYAML
+    GIT_TAG v0.4.4
+    GIT_SHALLOW TRUE
+    SYSTEM ON
+    OPTIONS
+      "FK_YAML_BUILD_TESTS OFF"
+      "FK_YAML_BUILD_EXAMPLES OFF"
+      "FK_YAML_INSTALL OFF")
+endif()
+
 if(NOT EMSCRIPTEN)
   find_package(pybind11 CONFIG QUIET)
   if(NOT pybind11_FOUND)
