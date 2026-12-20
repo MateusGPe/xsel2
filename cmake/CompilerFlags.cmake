@@ -54,9 +54,11 @@ function(_xsel_apply_sanitizer_flags target)
     # Keep extra checks (nullability/implicit-conversion/bounds) recoverable when
     # UBSAN_OPTIONS=halt_on_error=0 so a single run collects all findings.
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+      set(_xsel_ubsan_ignorelist "${CMAKE_SOURCE_DIR}/cmake/ubsan_strict_ignorelist.txt")
       target_compile_options(${target} PRIVATE
         -fsanitize=undefined,nullability,implicit-conversion,bounds
         -fno-sanitize-recover=undefined
+        -fsanitize-ignorelist=${_xsel_ubsan_ignorelist}
         ${_xsel_san_common_flags})
       target_link_options(${target} PRIVATE
         -fsanitize=undefined,nullability,implicit-conversion,bounds)

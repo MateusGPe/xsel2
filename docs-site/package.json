@@ -1,7 +1,7 @@
 {
   "name": "xsel2-docs",
   "type": "module",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "scripts": {
     "dev": "astro dev",
     "wasm": "node ../scripts/build_wasm.mjs",

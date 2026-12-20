@@ -44,6 +44,19 @@ if(jsoncons_ADDED AND EXISTS "${jsoncons_SOURCE_DIR}/include/jsoncons_ext/jmespa
     file(WRITE "${jsoncons_SOURCE_DIR}/include/jsoncons_ext/jmespath/jmespath.hpp" "${_xsel_jmespath_hpp}")
     message(STATUS "Patched jsoncons jmespath.hpp to avoid infinite loop in expr_state::multi_select_hash")
   endif()
+
+  # Work around implicit signed-to-unsigned conversion in MyHash when custom
+  # function names contain characters below 'a' (e.g. '_' or uppercase).
+  set(_xsel_jmespath_hash_bug
+"                    for (char_type c : s) {\n                        hash_value = (hash_value + (c - 'a' + 1) * p_pow) % m;\n                        p_pow = (p_pow * p) % m;\n                    }")
+  set(_xsel_jmespath_hash_fix
+"                    for (char_type c : s) {\n                        const std::uintmax_t uc = static_cast<std::make_unsigned_t<char_type>>(c);\n                        hash_value = (hash_value + uc * p_pow) % static_cast<std::uintmax_t>(m);\n                        p_pow = (p_pow * static_cast<std::uintmax_t>(p)) % static_cast<std::uintmax_t>(m);\n                    }")
+  string(FIND "${_xsel_jmespath_hpp}" "${_xsel_jmespath_hash_bug}" _xsel_jmespath_hash_pos)
+  if(NOT _xsel_jmespath_hash_pos EQUAL -1)
+    string(REPLACE "${_xsel_jmespath_hash_bug}" "${_xsel_jmespath_hash_fix}" _xsel_jmespath_hpp "${_xsel_jmespath_hpp}")
+    file(WRITE "${jsoncons_SOURCE_DIR}/include/jsoncons_ext/jmespath/jmespath.hpp" "${_xsel_jmespath_hpp}")
+    message(STATUS "Patched jsoncons jmespath.hpp MyHash to avoid implicit sign change")
+  endif()
 endif()
 
 # Work around signed integer overflow, division by zero, and INT64_MIN UB in
@@ -116,6 +129,19 @@ if(jsoncons_ADDED AND EXISTS "${jsoncons_SOURCE_DIR}/include/jsoncons_ext/jsonpa
     string(REPLACE "${_xsel_jp_mod_bug}" "${_xsel_jp_mod_fix}" _xsel_jp_eval_hpp "${_xsel_jp_eval_hpp}")
     set(_xsel_jp_eval_modified TRUE)
     message(STATUS "Patched jsoncons token_evaluator.hpp to guard modulus_operator against zero/overflow")
+  endif()
+
+  # Work around implicit signed-to-unsigned conversion in MyHash when custom
+  # function names contain characters below 'a' (e.g. '_' or uppercase).
+  set(_xsel_jp_hash_bug
+"                for (char_type c : s) {\n                    hash_value = (hash_value + (c - 'a' + 1) * p_pow) % m;\n                    p_pow = (p_pow * p) % m;\n                }")
+  set(_xsel_jp_hash_fix
+"                for (char_type c : s) {\n                    const std::uintmax_t uc = static_cast<std::make_unsigned_t<char_type>>(c);\n                    hash_value = (hash_value + uc * p_pow) % static_cast<std::uintmax_t>(m);\n                    p_pow = (p_pow * static_cast<std::uintmax_t>(p)) % static_cast<std::uintmax_t>(m);\n                }")
+  string(FIND "${_xsel_jp_eval_hpp}" "${_xsel_jp_hash_bug}" _xsel_jp_hash_pos)
+  if(NOT _xsel_jp_hash_pos EQUAL -1)
+    string(REPLACE "${_xsel_jp_hash_bug}" "${_xsel_jp_hash_fix}" _xsel_jp_eval_hpp "${_xsel_jp_eval_hpp}")
+    set(_xsel_jp_eval_modified TRUE)
+    message(STATUS "Patched jsoncons token_evaluator.hpp MyHash to avoid implicit sign change")
   endif()
 
   if(_xsel_jp_eval_modified)

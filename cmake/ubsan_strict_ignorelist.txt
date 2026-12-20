@@ -1,0 +1,13 @@
+# Third-party implicit-integer-sign-change false positives under Clang ubsan-strict.
+# First-party code in src/ remains fully checked by -fsanitize=implicit-conversion.
+
+# libstdc++ 15 std::basic_string_view::_S_compare(size_type, size_type)
+# casts unsigned subtraction (__n1 - __n2) directly to signed difference_type.
+fun:*basic_string_view*_S_compare*
+
+# Abseil StripLeading/TrailingAsciiWhitespace passes bool(*)(unsigned char) to
+# std::find_if_not over char const* / reverse_iterator<char const*>.
+fun:*_Iter_negateIPFbhEE*
+
+# jsoncons escape_string passes char to is_control_character(uint32_t).
+fun:*jsoncons*detail*escape_string*

@@ -39,8 +39,8 @@ namespace scraper::xml_helpers {
 }
 
 inline bool has_non_whitespace(std::string_view s) noexcept {
-  return std::any_of(s.begin(), s.end(), [](unsigned char c) {
-    return !std::isspace(c);
+  return std::any_of(s.begin(), s.end(), [](char c) {
+    return !std::isspace(static_cast<unsigned char>(c));
   });
 }
 
