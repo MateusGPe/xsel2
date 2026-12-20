@@ -102,9 +102,10 @@ See the [Pipeline Steps Overview](dsl/steps-reference.md) or jump directly to a 
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `LXML2_QUERY_BACKEND` | `LIBXML2` | DOM parser backend for `lxml2-query`: `LIBXML2` or `LEXBOR` |
+| `LXML2_QUERY_BACKEND` | `LIBXML2` | DOM parser backend for `lxml2-query`: `LIBXML2`, `LEXBOR`, or `BROWSER` |
 | `XSEL_FETCH_LIBXML2` | `AUTO` | `AUTO` (use system `libxml2` or fetch via CPM), `ON` (always fetch), `OFF` (require system) |
 | `XSEL_USE_QUICKJS` | `ON` | Enable embedded QuickJS runtime (`exec_scripts`, `eval_js`, `js_mock*`, `js_spy`, `js_debug`) |
+| `XSEL_USE_EIDOS` | `ON` | Enable Eidos deterministic template induction, extraction, and distillation steps |
 | `XSEL_USE_XPATH3` | `ON` | Enable `xpath3` / `XPath3` via `lxml2-query` XPath 3.1 engine |
 | `XSEL_USE_AES` | `ON` | Enable `decrypt_aes128` / `DecryptAes128` (header-only AES-128-CBC) |
 | `XSEL_USE_PHONE` | `ON` | Enable `format_phone` and `extract_phones` |
@@ -115,6 +116,13 @@ See the [Pipeline Steps Overview](dsl/steps-reference.md) or jump directly to a 
 | `XSEL_USE_WARC` | `ON` | Enable `.warc` / `.warc.gz` / `.warc.zst` / `.wacz` streaming and `WarcWriter` packing (requires `zlib`) |
 | `XSEL_ENABLE_DEBUG_TRACE` | `OFF` | Build `xsel_debug` (`xsel2-dbg`, `_scraperpy_debug`, and step trace instrumentation) |
 | `XSEL_SUPPRESS_THIRD_PARTY_WARNINGS` | `OFF` | Suppress compiler warnings when building third-party dependencies |
+| `XSEL_SANITIZER_MODE` | `off` | Sanitizer mode: `off`, `asan`, `ubsan`, `ubsan-strict`, `tsan`, `msan` (`cmake/ubsan_strict_ignorelist.txt` on Clang `ubsan-strict`) |
+| `XSEL_SANITIZE` | `OFF` | Legacy alias for `XSEL_SANITIZER_MODE=asan` |
+| `XSEL_MSAN_LIBCXX_PREFIX` | `""` | Optional MSan-instrumented `libc++`/`libc++abi` prefix (auto-detected at `.cache/libcxx-msan`) |
+| `ENABLE_FUZZING` | `OFF` | Enable Clang libFuzzer build with ASan+UBSan (forces `XSEL_BUILD_FUZZERS=ON` & `XSEL_FUZZ_WITH_LIBFUZZER=ON`) |
+| `XSEL_BUILD_FUZZERS` | `OFF` | Build the 7 fuzz targets in `tests/fuzz/` (with standalone `fuzz_replay_*` CTest runner when not using libFuzzer) |
+| `XSEL_FUZZ_WITH_LIBFUZZER` | `OFF` | Link fuzz targets against Clang libFuzzer instead of `fuzz_replay_main.cpp` |
+| `XSEL_COVERAGE` | `OFF` | Enable GCC/Clang `--coverage -O0 -g` instrumentation for `scripts/coverage_report.py` |
 
 ---
 

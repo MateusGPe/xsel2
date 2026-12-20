@@ -216,7 +216,7 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-Or run `./scripts/build_and_test.sh`. `CMakePresets.json` also provides `release`, `asan-ubsan`, `lexbor`, `lexbor-release`, `lite`, `lite-release`, `full`, `debug-trace`, and `wasm-browser-dom` presets. To build/install the `scraperpy` Python package via `scikit-build-core`, run `uv pip install .` (or `./scripts/pack_python.sh --clean --test`). See [Quickstart](https://github.com/MateusGPe/xsel2/blob/main/docs/quickstart.md) for install, helper scripts, and preset details.
+Or run `./scripts/build_and_test.sh`. `CMakePresets.json` also provides `release`, `asan-ubsan`, `lexbor`, `lexbor-release`, `lite`, `lite-release`, `full`, `debug-trace`, and `wasm-browser-dom` presets. For multi-mode sanitizers (`asan`, `ubsan`, `ubsan-strict`, `tsan`, `msan`), libFuzzer targets, and code coverage, use `./scripts/run_sanitizers_and_fuzz.sh --profile quick|ci|fuzz-smoke|fuzz-extreme|fuzz-deep|full` or `python3 scripts/coverage_report.py --build-dir build-cov` (see [Sanitizers, Fuzzing & Coverage](https://github.com/MateusGPe/xsel2/blob/main/docs/quickstart.md#sanitizers-fuzzing--coverage)). To build/install the `scraperpy` Python package via `scikit-build-core`, run `uv pip install .` (or `./scripts/pack_python.sh --clean --test`). See [Quickstart](https://github.com/MateusGPe/xsel2/blob/main/docs/quickstart.md) for install, helper scripts, and preset details.
 
 To run the repository Python examples against a local CMake build:
 
@@ -240,6 +240,6 @@ PYTHONPATH=build:. python3 examples/all_steps_showcase.py
 - `src/python/` — `pybind11` bindings (`_scraperpy`)
 - `packages/` — `xsel_debug` (`xsel2-dbg`, `_scraperpy_debug`) and MV3 browser extension (`browser-extension/`)
 - `scraperpy/` & `scraperpy-stubs/` — Python wrapper, `py.typed`, and `.pyi` type stubs
-- `scripts/` — Build, test, and Python wheel packaging helper scripts (`build.sh`, `test.sh`, `build_and_test.sh`, `pack_python.sh`)
+- `scripts/` — Build, test, sanitizer/fuzzing, coverage, and Python wheel packaging helper scripts (`build.sh`, `test.sh`, `build_and_test.sh`, `run_sanitizers_and_fuzz.sh`/`.py`, `coverage_report.py`, `pack_python.sh`)
 - `docs/` & `examples/` — User guides, API references, and runnable examples
-- `tests/` — Catch2 C++ unit test suite, CMake CLI tests, and `pytest` suites (`test_python.py`, `test_cli.py`)
+- `tests/` — Catch2 C++ unit test suite (including `test_adversarial.cpp` and `test_raii_multithread.cpp`), `tests/fuzz/` (7 dual-mode libFuzzer/replay targets, dicts, and seed corpora), CMake CLI tests, and `pytest` suites (`test_python.py`, `test_cli.py`)

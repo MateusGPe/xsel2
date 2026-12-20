@@ -98,9 +98,76 @@ Convenience scripts wrap CMake presets, CTest filtering, and Python wheel packag
 
 # Build the Browser DOM WebAssembly module for the MV3 Chrome/Edge extension
 ./scripts/build_wasm_browser_dom.sh
+
+# Run sanitizer suites and libFuzzer targets with JSON/Markdown reports
+./scripts/run_sanitizers_and_fuzz.sh --profile quick
+./scripts/run_sanitizers_and_fuzz.sh --profile ci
+
+# Generate a zero-dependency gcov line/branch coverage report for src/
+python3 scripts/coverage_report.py --build-dir build-cov
 ```
 
 > **Note:** The `scripts/build.sh`, `scripts/test.sh`, and `scripts/build_and_test.sh` wrappers accept `debug`, `release`, and `asan-ubsan`; invoke `cmake --preset <name>` directly for `lexbor`, `lexbor-release`, `lite`, `lite-release`, and `full`. When `uv` is found during CMake configuration, `ctest` also registers and runs `python_pytest` (`tests/test_python.py`) and `cli_pytest` (`tests/test_cli.py`) alongside the Catch2 C++ tests and `cli_integration_tests`.
+
+## Sanitizers, Fuzzing & Coverage
+
+`xsel2` includes multi-mode sanitizer builds, 7 dual-mode fuzzing targets (`tests/fuzz/`), curated seed corpora/dictionaries, and a `gcov` coverage reporter.
+
+### Automated Runner (`scripts/run_sanitizers_and_fuzz.sh` / `.py`)
+
+Run named audit profiles or custom mode lists with isolated runtime corpora and structured JSON/Markdown reports:
+
+```bash
+# Named profiles: quick, fuzz-smoke, fuzz-extreme, fuzz-deep, ci, full
+./scripts/run_sanitizers_and_fuzz.sh --profile quick          # Fast ASan CTest + fuzz_replay_*
+./scripts/run_sanitizers_and_fuzz.sh --profile ci             # asan, ubsan-strict, tsan, 15s fuzz
+./scripts/run_sanitizers_and_fuzz.sh --profile fuzz-extreme   # 30s/target, 8KB inputs
+
+# Custom modes, backend (default: lexbor), target filter, or strict halt-on-error
+./scripts/run_sanitizers_and_fuzz.sh --modes asan,ubsan-strict --backend libxml2
+./scripts/run_sanitizers_and_fuzz.sh --modes fuzz --targets dsl_parser,json_query --fuzz-time 30 --strict-runtime
+./scripts/run_sanitizers_and_fuzz.sh --modes tsan --no-build --filter "raii|multithread"
+```
+
+| Mode | Flags / Behavior |
+| --- | --- |
+| `asan` | `-fsanitize=address,undefined,pointer-compare,pointer-subtract` (defines `NDEBUG_SANITIZER` for CPM `absl` ABI compatibility) |
+| `ubsan` | `-fsanitize=undefined` |
+| `ubsan-strict` | Clang: `undefined,nullability,implicit-conversion,bounds` with `cmake/ubsan_strict_ignorelist.txt`; GCC: `undefined,bounds-strict` |
+| `tsan` | `-fsanitize=thread` (non-MSVC) |
+| `msan` | Clang `-fsanitize=memory -fsanitize-memory-track-origins=2` (optional `XSEL_MSAN_LIBCXX_PREFIX`, auto-detected at `.cache/libcxx-msan`) |
+| `fuzz` | Clang libFuzzer + ASan/UBSan (`-DENABLE_FUZZING=ON`) |
+
+### Fuzz Targets (`tests/fuzz/`)
+
+Each target runs in two modes: linked against Clang libFuzzer (`-DXSEL_FUZZ_WITH_LIBFUZZER=ON`) or built with `fuzz_replay_main.cpp` to replay `tests/fuzz/corpus/<target>/` under CTest (`fuzz_replay_<target>`):
+
+- `xsel_fuzz_dsl_parser` (`dsl_parser`)
+- `xsel_fuzz_scraper_pipeline` (`scraper_pipeline`)
+- `xsel_fuzz_json_query` (`json_query`)
+- `xsel_fuzz_digger` (`digger`)
+- `xsel_fuzz_text_utils` (`text_utils`)
+- `xsel_fuzz_warc_http` (`warc_http`, when `XSEL_USE_WARC=ON`)
+- `xsel_fuzz_quickjs_step` (`quickjs_step`, when `XSEL_USE_QUICKJS=ON`)
+
+Dictionary files live in `tests/fuzz/dicts/*.dict`, and adversarial/concurrency Catch2 suites live in `tests/test_adversarial.cpp` and `tests/test_raii_multithread.cpp`.
+
+### Manual CMake Configuration & Coverage Report
+
+```bash
+# Sanitizer + replay fuzzers via CMake directly
+cmake -B build-ubsan -DXSEL_SANITIZER_MODE=ubsan-strict -DXSEL_BUILD_FUZZERS=ON -DLXML2_QUERY_BACKEND=LEXBOR
+cmake --build build-ubsan -j
+ctest --test-dir build-ubsan --output-on-failure
+
+# Code coverage (GCC/Clang --coverage -O0 -g)
+cmake -B build-cov -DXSEL_COVERAGE=ON -DBUILD_TESTING=ON
+cmake --build build-cov -j
+ctest --test-dir build-cov --output-on-failure
+python3 scripts/coverage_report.py --build-dir build-cov --top 25
+```
+
+> **Note:** On non-Release GCC builds, `xsel2` automatically enables `-D_GLIBCXX_ASSERTIONS`. When running `pytest` under sanitizers, CTest automatically preloads the TSan/UBSan/ASan runtime into Python via `cmake/PythonTestEnv.cmake`.
 
 ## 5-Minute Walkthrough
 
