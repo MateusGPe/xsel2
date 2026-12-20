@@ -6,15 +6,56 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.8.2] - 2026-12-17
+## [0.8.3] - 2026-12-20
+
+`0.8.3` is a cumulative release over `v0.8.1` (superseding the untagged `0.8.2` / `0.8.2rc1` changes). It integrates [Eidos](https://mateusgpe.github.io/eidos/), migrates the WASM Browser DOM build to `lxml2-query`'s native `BROWSER` backend, adds release packaging scripts and sanitizer/fuzzing/coverage infrastructure, updates core dependencies, and fixes multiple edge-case and strict UBSan bugs.
 
 ### Added
 
 - **[Eidos](https://mateusgpe.github.io/eidos/) Integration (`XSEL_USE_EIDOS=ON`)**:
-  - Added CPM integration for `MateusGPe/eidos` (`XSEL_USE_EIDOS=ON` by default, forced `OFF` under `XSEL_USE_BROWSER_DOM`, and disabled in `lite` / `lite-release` presets and CI `lite` builds).
+  - Added CPM integration for `MateusGPe/eidos` (`v0.1.2`; `XSEL_USE_EIDOS=ON` by default, forced `OFF` under `XSEL_USE_BROWSER_DOM`, and disabled in `lite` / `lite-release` presets and CI `lite` builds).
   - Added `eidos_fit`, `eidos_extract`, and `eidos_distill` pipeline steps across C++ (`ScraperBuilder::EidosFit`, `EidosExtract`, `EidosDistill`), the `xsel2` DSL, `scraperpy` Python bindings + stubs (`HAS_EIDOS`), and CLI (`--strict-eidos`, `--eidos-context`).
   - Added 10 `eidos_*` counters to `ExtractionMetrics` (`eidos_fit_attempts`, `eidos_fit_failures`, `eidos_extract_attempts`, `eidos_distill_attempts`, `eidos_gate_failures`, `eidos_container_misses`, `eidos_simhash_drifts`, `eidos_slot_fill_failures`, `eidos_slot_type_drifts`, `eidos_cardinality_drops`) and `set_strict_eidos` / `--strict-eidos` Exam Gate routing through `ErrorPolicy`.
   - Added `docs/eidos.md` / `docs-site` Eidos guide and announcement banner linking to [mateusgpe.github.io/eidos](https://mateusgpe.github.io/eidos/).
+- **Release Packaging Scripts**: Added `scripts/pack_release.py` and `scripts/pack_wasm.sh` for packaging CLI, Python, WASM, and browser extension release artifacts.
+- **Sanitizers, Fuzzing & Coverage Suite**:
+  - Added eidos-style sanitizer build modes, code coverage configuration, fuzzing harness, and hardening tests (`tests/fuzz/`, `tests/test_adversarial.cpp`, `tests/test_raii_multithread.cpp`).
+  - Expanded `tests/fuzz/dicts/json_query.dict` with JSON Schema keywords, JMESPath function names (`ends_with`, `abs`, `to_number`), and UTF-8 BOM.
+  - Added headless Chrome TDD suite (`tests/browser_dom/test_browser_dom.mjs`) and Browser DOM benchmark (`scripts/benchmark_browser_dom.mjs`).
+  - Added `cmake/ubsan_strict_ignorelist.txt` for Clang strict UBSan builds and `xsel_get_sanitizer_python_preload` in `cmake/PythonTestEnv.cmake` to preload TSan/UBSan runtimes into Python only.
+- **Browser DOM Attach Options & Handle Reuse**:
+  - Exposed opt-in `BrowserAttachOptions` filters (`skipScriptStyle`, `skipSvg`, `skipWhitespaceText`) and `DomHandle` methods (`attachWithOptions`, `isStale`, `sync`, `syncIfStale`, `autoSync`) across C++ Embind and `packages/browser-extension/src/xsel2_sdk.js`.
+  - Added `DomHandle` overloads and `attachOptions` support for `runSelector`, `runPipeline`, and `runDslTrace`.
+- **Documentation**: Documented sanitizers, fuzzing, and code coverage features and options in `README.md`, `docs/`, and `docs-site/`.
+
+### Changed
+
+- **Browser DOM WASM Backend Migration**: Replaced the custom `src/browser_dom/` shim with `lxml2-query`'s `BROWSER` backend (`LXML2_QUERY_BACKEND=BROWSER`, `XSEL_USE_XPATH3=ON`), removing custom `document.evaluate` paths in `xpath_steps.cpp` and enabling C++ XPath 3.1/1.0, flat-buffer snapshot arena queries, auto-sync, and live state pseudo-classes.
+- **Browser DOM Performance & Extension Caching**:
+  - Used `Document::root()` in `Scraper::scrape_document()` so `autoSync` runs consistently across backends.
+  - Refactored `wasm_browser_dom_entry.cpp` with a shared `run_with_envelope()` helper and disabled `MutationObserver`/`autoSync` on ephemeral one-shot calls.
+  - Cached a lazy page-level `DomHandle` in `packages/browser-extension/src/content.js` with `rootSelector` scoping, `RESET_DOM`, and `pagehide` cleanup.
+- **Dependency Updates & Modular Patching**:
+  - Updated `lxml2_query` to `v0.3.1` and `eidos` to `v0.1.2`.
+  - Pinned `jsoncons` to commit `a0fa13347bbaae58665d02161fce9b00c25194a3` (after updating from `v1.0.0` → `v1.10.0`) and extracted its patch logic into `cmake/PatchJsoncons.cmake`.
+- **Version Bump**: Updated version to `0.8.3` across CMake, Python, `uv.lock`, `docs-site`, and banner assets.
+
+### Fixed
+
+- **Core & WARC Edge Cases**:
+  - `common/file_utils`: Reject directories with `std::runtime_error` before seeking, restrict the `seekg`/`tellg` pre-sizing fast path to regular files, and remove redundant `seekg(0, beg)` in the non-seekable fallback so FIFOs do not return empty.
+  - `common/json_utils`: Fixed `next_unique_key` to use a sequential scan so gaps (erased intermediate keys) always return the first unused suffix.
+  - `warc/zstd_stream`: Report `stream_ended()` as `true` for moved-from `ZstdDecompressor` instances.
+  - `scraper/steps/xml_helpers.hpp`: Cast `char` to `unsigned char` before `std::isspace` in `has_non_whitespace`.
+  - Fixed sign-conversion warnings in `src/common/uri_utils.hpp`, `src/scraper/steps/text_steps.cpp`, and `tests/warc/test_wacz_reader.cpp`.
+- **`jsoncons` Fuzzing & Strict UBSan Fixes** (`cmake/PatchJsoncons.cmake`):
+  - Fixed infinite loops in `jmespath.hpp` (`expr_state::function_expression` and `expr_state::multi_select_hash`) and empty-stack access / heap-buffer-overflow in `expr_state::rhs_expression` on unmatched `)`.
+  - Guarded `jsonpath/token_evaluator.hpp` unary `-`, `+`, `-`, `*`, `/`, and `%` against `INT64_MIN` UB, signed overflow, and division/modulo by zero.
+  - Handled scalar `unsigned __int128` `max()` in `more_type_traits.hpp` under strict ISO C++20 on Clang.
+  - Patched `jmespath`/`jsonpath` `MyHash` to avoid implicit sign-conversion UB.
+- **Build & Test Fixes**:
+  - Moved `dom_mut.cpp` under `if(XSEL_USE_QUICKJS)` in `src/CMakeLists.txt` and excluded `test_dom_mut.cpp` when `XSEL_USE_QUICKJS` is `OFF`.
+  - Guarded QuickJS-dependent assertions in `tests/dsl/test_dsl_steps_and_tiers.cpp` behind `XSEL_USE_QUICKJS` for `lite` builds.
 
 ## [0.8.1] - 2026-12-12
 
