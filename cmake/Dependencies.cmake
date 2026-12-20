@@ -34,7 +34,7 @@ endif()
 CPMAddPackage(
   NAME jsoncons
   GITHUB_REPOSITORY danielaparker/jsoncons
-  GIT_TAG v1.0.0
+  GIT_TAG v1.10.0
   GIT_SHALLOW TRUE
   SYSTEM ON
   OPTIONS
@@ -143,7 +143,7 @@ CPMAddPackage(
 CPMAddPackage(
   NAME lxml2_query
   GITHUB_REPOSITORY MateusGPe/lxml2-query
-  GIT_TAG dev
+  GIT_TAG v0.3.1
   GIT_SHALLOW TRUE
   SYSTEM ON
   OPTIONS
@@ -163,7 +163,7 @@ if(XSEL_USE_EIDOS AND NOT XSEL_USE_BROWSER_DOM)
   CPMAddPackage(
     NAME eidos
     GITHUB_REPOSITORY MateusGPe/eidos
-    GIT_TAG v0.1.1
+    GIT_TAG v0.1.2
     GIT_SHALLOW TRUE
     SYSTEM ON
     OPTIONS
