@@ -48,9 +48,9 @@ jobs:
             pkg = os.path.dirname(scraperpy.__file__);
             env['PYTHONPATH'] = pkg + os.pathsep + env.get('PYTHONPATH', '');
             sys.exit(subprocess.call([sys.executable, '-m', 'pytest',
-            '{project}/tests/python',
-            '{project}/packages/xsel_debug/tests/test_py_debug.py',
-            '-v'], env=env))"
+            sys.argv[1], sys.argv[2], '-v'], env=env))"
+            {project}/tests/python
+            {project}/packages/xsel_debug/tests/test_py_debug.py
 
       - name: Upload wheel artifacts
         uses: actions/upload-artifact@v4
