@@ -23,38 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install libphonenumber (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install libphonenumber
-          echo "CMAKE_PREFIX_PATH=$(brew --prefix)" >> "$GITHUB_ENV"
-
-      - name: Install libphonenumber (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install libphonenumber:x64-windows-static-md
-          $toolchain = ($env:VCPKG_INSTALLATION_ROOT -replace '\\', '/') + "/scripts/buildsystems/vcpkg.cmake"
-          "EXTRA_CIBW_CONFIG_SETTINGS=cmake.define.CMAKE_TOOLCHAIN_FILE=$toolchain cmake.define.VCPKG_TARGET_TRIPLET=x64-windows-static-md" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
-      - name: Set platform cibuildwheel config settings (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          echo "EXTRA_CIBW_CONFIG_SETTINGS=cmake.define.XSEL_FETCH_LIBPHONENUMBER=ON" >> "$GITHUB_ENV"
-
       - name: Build and test wheels with cibuildwheel (full + debug trace)
         uses: pypa/cibuildwheel@v4.3.5
         env:
           CIBW_BUILD_VERBOSITY: 1
           CMAKE_BUILD_PARALLEL_LEVEL: 2
           CIBW_ENVIRONMENT_PASS_LINUX: CMAKE_BUILD_PARALLEL_LEVEL
-          CIBW_ENVIRONMENT_PASS_MACOS: CMAKE_PREFIX_PATH
-          CIBW_BEFORE_ALL_LINUX: >-
-            if command -v dnf >/dev/null 2>&1; then
-            dnf install -y libicu-devel protobuf-devel;
-            else
-            yum install -y libicu-devel protobuf-devel;
-            fi
           CIBW_CONFIG_SETTINGS: >-
             cmake.define.LXML2_QUERY_BACKEND=LEXBOR
             cmake.define.XSEL_ENABLE_DEBUG_TRACE=ON
@@ -64,10 +38,9 @@ jobs:
             cmake.define.XSEL_USE_EIDOS=ON
             cmake.define.XSEL_USE_PHONE=ON
             cmake.define.XSEL_USE_WARC=ON
-            cmake.define.XSEL_USE_LIBPHONENUMBER=ON
+            cmake.define.XSEL_USE_LIBPHONENUMBER=OFF
             cmake.define.LXML2_QUERY_HTML5=OFF
             cmake.define.LXML2_QUERY_CSS_RE2=ON
-            ${{ env.EXTRA_CIBW_CONFIG_SETTINGS }}
           CIBW_TEST_REQUIRES: pytest
           CIBW_TEST_COMMAND: >-
             python -c "import os, subprocess, sys, scraperpy;
