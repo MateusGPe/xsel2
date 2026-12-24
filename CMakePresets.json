@@ -64,6 +64,18 @@
             }
         },
         {
+            "name": "lexbor-release-trace",
+            "displayName": "Lexbor - Debug Trace (Release)",
+            "description": "Optimized Release build using the Lexbor DOM backend with QuickJS and RE2 CSS",
+            "inherits": "lexbor-release",
+            "binaryDir": "${sourceDir}/build-lexbor-trace",
+            "cacheVariables": {
+                "XSEL_ENABLE_DEBUG_TRACE": "ON",
+                "XSEL_USE_AES": "ON",
+                "XSEL_USE_PHONE": "ON"
+            }
+        },
+        {
             "name": "lite",
             "displayName": "Lite (Debug)",
             "description": "Debug build with libxml2 backend and QuickJS/Eidos/HTML5/RE2-CSS disabled",
@@ -132,6 +144,16 @@
                 "LXML2_QUERY_BACKEND": "BROWSER",
                 "XSEL_USE_XPATH3": "ON",
                 "BUILD_TESTING": "OFF"
+            }
+        },
+        {
+            "name": "wasm-browser-dom-debug-trace",
+            "displayName": "WASM Browser DOM (Release + Debug Trace)",
+            "description": "Emscripten WebAssembly build using host browser DOM and JS engine with packages/xsel_debug enabled",
+            "inherits": "wasm-browser-dom",
+            "binaryDir": "${sourceDir}/build-wasm-browser-dom-debug-trace",
+            "cacheVariables": {
+                "XSEL_ENABLE_DEBUG_TRACE": "ON"
             }
         }
     ]
