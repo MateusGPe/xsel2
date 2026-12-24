@@ -40,7 +40,13 @@ namespace scraper {
   X(eidos_simhash_drifts)                                                      \
   X(eidos_slot_fill_failures)                                                  \
   X(eidos_slot_type_drifts)                                                    \
-  X(eidos_cardinality_drops)
+  X(eidos_cardinality_drops)                                                   \
+  X(eidos_cache_hits)                                                          \
+  X(eidos_cache_misses)                                                        \
+  X(eidos_refits)                                                              \
+  X(eidos_refit_failures)                                                      \
+  X(eidos_model_saves)                                                         \
+  X(eidos_model_loads)
 
 /**
  * Operational counters and byte-scan metrics collected during document

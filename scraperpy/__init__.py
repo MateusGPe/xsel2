@@ -9,6 +9,18 @@ Document = _core.Document
 ErrorPolicy = _core.ErrorPolicy
 HAS_QUICKJS = _core.HAS_QUICKJS
 HAS_EIDOS = _core.HAS_EIDOS
+if HAS_EIDOS:
+    eidos_emit_template = _core.eidos_emit_template
+    eidos_export_schema = _core.eidos_export_schema
+    eidos_export_xsel2_spec = _core.eidos_export_xsel2_spec
+    eidos_fit_documents = _core.eidos_fit_documents
+    eidos_inspect = _core.eidos_inspect
+else:
+    eidos_emit_template = None  # type: ignore[assignment,misc]
+    eidos_export_schema = None  # type: ignore[assignment,misc]
+    eidos_export_xsel2_spec = None  # type: ignore[assignment,misc]
+    eidos_fit_documents = None  # type: ignore[assignment,misc]
+    eidos_inspect = None  # type: ignore[assignment,misc]
 InsertMode = _core.InsertMode
 InsertOptions = _core.InsertOptions
 ScraperPy = _core.ScraperPy
@@ -62,6 +74,11 @@ __all__ = [
     "WarcRecord",
     "WarcWriter",
     "__version__",
+    "eidos_emit_template",
+    "eidos_export_schema",
+    "eidos_export_xsel2_spec",
+    "eidos_fit_documents",
+    "eidos_inspect",
     "jmespath_eval",
     "json_parse",
     "json_schema_validate",

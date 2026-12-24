@@ -126,6 +126,11 @@ void Scraper::perform_extraction(QueryResult &selection, jsoncons::json &data,
   if (local_opts.eidos_context_files == nullptr) {
     local_opts.eidos_context_files = &eidos_context_files_;
   }
+#if defined(XSEL_USE_EIDOS) && XSEL_USE_EIDOS
+  if (local_opts.eidos_model_cache == nullptr) {
+    local_opts.eidos_model_cache = eidos_model_cache_.get();
+  }
+#endif
   if (local_opts.max_scan_bytes == 0) {
     local_opts.max_scan_bytes = max_scan_bytes_;
   }

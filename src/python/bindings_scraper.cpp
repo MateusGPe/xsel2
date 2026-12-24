@@ -427,6 +427,38 @@ py_to_eidos_ablation(const py::object &abl_obj) {
     if (j.contains("context_propagation")) {
       spec.enable_context_propagation = j["context_propagation"].as<bool>();
     }
+    if (j.contains("apted")) {
+      spec.enable_apted_alignment = j["apted"].as<bool>();
+    }
+    if (j.contains("apted_max_nodes")) {
+      spec.apted_max_nodes = j["apted_max_nodes"].as<uint32_t>();
+    }
+    if (j.contains("disjunctive_schemas")) {
+      spec.enable_disjunctive_schemas = j["disjunctive_schemas"].as<bool>();
+    }
+    if (j.contains("unordered_siblings")) {
+      spec.enable_unordered_sibling_alignment =
+          j["unordered_siblings"].as<bool>();
+    }
+    if (j.contains("robust_locators")) {
+      spec.enable_robust_locators = j["robust_locators"].as<bool>();
+    }
+    if (j.contains("bipartite_slots")) {
+      spec.enable_bipartite_slot_matching = j["bipartite_slots"].as<bool>();
+    }
+    if (j.contains("sais")) {
+      spec.enable_sais_suffix_array = j["sais"].as<bool>();
+    }
+    if (j.contains("hdbscan")) {
+      spec.enable_hdbscan_clustering = j["hdbscan"].as<bool>();
+    }
+    if (j.contains("multipage_exalg_trinity")) {
+      spec.enable_multipage_exalg_trinity =
+          j["multipage_exalg_trinity"].as<bool>();
+    }
+    if (j.contains("cetd")) {
+      spec.enable_cetd_boilerplate_removal = j["cetd"].as<bool>();
+    }
   }
   return spec;
 }
@@ -1122,25 +1154,31 @@ void register_scraper_bindings(py::module_ &m) {
               const std::string &base_url, bool include_regions,
               const py::object &bind, bool strict, const std::string &diag_key,
               const py::object &diag, const py::object &css,
+              const std::string &model_path, bool bipartite_slots,
               const scraper::InsertOptions &opts) -> ScraperPy & {
              scraper::EidosExtractSpec spec;
-             spec.model = py::isinstance<py::dict>(model)
-                              ? python_to_json(model).to_string()
-                              : model.cast<std::string>();
+             if (!model.is_none()) {
+               spec.model = py::isinstance<py::dict>(model)
+                                ? python_to_json(model).to_string()
+                                : model.cast<std::string>();
+             }
+             spec.model_path = model_path;
              spec.key = key;
              spec.normalize = normalize;
              spec.base_url = base_url;
              spec.include_regions = include_regions;
+             spec.bipartite_slots = bipartite_slots;
              spec.bind = py_opt_json(bind);
              spec.diag = py_to_eidos_diag(strict, diag_key, diag);
              spec.css = py_to_eidos_css(css);
              return self.EidosExtract(std::move(spec), opts);
            },
-           py::arg("model"), py::arg("key") = "", py::arg("normalize") = false,
-           py::arg("base_url") = "", py::arg("include_regions") = false,
-           py::arg("bind") = py::none(), py::arg("strict") = false,
-           py::arg("diag_key") = "", py::arg("diag") = py::none(),
-           py::arg("css") = py::none(),
+           py::arg("model") = py::none(), py::arg("key") = "",
+           py::arg("normalize") = false, py::arg("base_url") = "",
+           py::arg("include_regions") = false, py::arg("bind") = py::none(),
+           py::arg("strict") = false, py::arg("diag_key") = "",
+           py::arg("diag") = py::none(), py::arg("css") = py::none(),
+           py::arg("model_path") = "", py::arg("bipartite_slots") = false,
            py::arg("opts") = scraper::InsertOptions{},
            py::return_value_policy::reference_internal)
       .def("eidos_fit",
@@ -1155,6 +1193,8 @@ void register_scraper_bindings(py::module_ &m) {
               bool context_merge, bool strict, const std::string &diag_key,
               const py::object &diag, const py::object &css,
               const py::object &ablation, const std::string &save_model_key,
+              const std::string &model_path,
+              const std::string &model_meta_path, bool bipartite_slots,
               const scraper::InsertOptions &opts) -> ScraperPy & {
              scraper::EidosFitSpec spec;
              spec.key = key;
@@ -1169,8 +1209,7 @@ void register_scraper_bindings(py::module_ &m) {
              spec.dedup_mirror_attrs = dedup_mirror_attrs;
              spec.wanted_seeds = seeds;
              if (!labeled_seeds.is_none()) {
-               for (const auto &item :
-                    labeled_seeds.cast<py::dict>()) {
+               for (const auto &item : labeled_seeds.cast<py::dict>()) {
                  spec.labeled_seeds[item.first.cast<std::string>()] =
                      item.second.cast<std::vector<std::string>>();
                }
@@ -1179,11 +1218,14 @@ void register_scraper_bindings(py::module_ &m) {
              spec.normalize = normalize;
              spec.base_url = base_url;
              spec.include_regions = include_regions;
+             spec.bipartite_slots = bipartite_slots;
              spec.context = py_to_eidos_context(context, context_merge);
              spec.diag = py_to_eidos_diag(strict, diag_key, diag);
              spec.css = py_to_eidos_css(css);
              spec.ablation = py_to_eidos_ablation(ablation);
              spec.save_model_key = save_model_key;
+             spec.model_path = model_path;
+             spec.model_meta_path = model_meta_path;
              return self.EidosFit(std::move(spec), opts);
            },
            py::arg("key") = "", py::arg("mode") = "auto",
@@ -1200,7 +1242,111 @@ void register_scraper_bindings(py::module_ &m) {
            py::arg("context_merge") = true, py::arg("strict") = false,
            py::arg("diag_key") = "", py::arg("diag") = py::none(),
            py::arg("css") = py::none(), py::arg("ablation") = py::none(),
-           py::arg("save_model_key") = "",
+           py::arg("save_model_key") = "", py::arg("model_path") = "",
+           py::arg("model_meta_path") = "", py::arg("bipartite_slots") = false,
+           py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+      .def("eidos_auto",
+           [](ScraperPy &self, const std::string &model_id,
+              const std::string &key, const std::string &mode, uint32_t top_k,
+              float similarity, uint8_t simhash_hamming, float min_entropy,
+              bool ignore_hashed_classes, bool keep_all_attrs,
+              bool iterative_full_page, bool dedup_mirror_attrs,
+              const std::vector<std::string> &seeds,
+              const py::object &labeled_seeds, const py::object &bind,
+              bool normalize, const std::string &base_url,
+              bool include_regions, bool bipartite_slots, bool refit_on_drift,
+              uint32_t max_refits, uint32_t warmup_docs,
+              const py::object &context, bool context_merge, bool strict,
+              const std::string &diag_key, const py::object &diag,
+              const py::object &css, const py::object &ablation,
+              const std::string &save_model_key, const std::string &model_path,
+              const std::string &model_meta_path,
+              const scraper::InsertOptions &opts) -> ScraperPy & {
+             scraper::EidosAutoSpec spec;
+             spec.model_id = model_id;
+             spec.key = key;
+             spec.mode = mode;
+             spec.top_k = top_k;
+             spec.similarity = similarity;
+             spec.simhash_hamming = simhash_hamming;
+             spec.min_entropy = min_entropy;
+             spec.ignore_hashed_classes = ignore_hashed_classes;
+             spec.keep_all_attrs = keep_all_attrs;
+             spec.iterative_full_page = iterative_full_page;
+             spec.dedup_mirror_attrs = dedup_mirror_attrs;
+             spec.wanted_seeds = seeds;
+             if (!labeled_seeds.is_none()) {
+               for (const auto &item : labeled_seeds.cast<py::dict>()) {
+                 spec.labeled_seeds[item.first.cast<std::string>()] =
+                     item.second.cast<std::vector<std::string>>();
+               }
+             }
+             spec.bind = py_opt_json(bind);
+             spec.normalize = normalize;
+             spec.base_url = base_url;
+             spec.include_regions = include_regions;
+             spec.bipartite_slots = bipartite_slots;
+             spec.refit_on_drift = refit_on_drift;
+             spec.max_refits = max_refits;
+             spec.warmup_docs = warmup_docs;
+             spec.context = py_to_eidos_context(context, context_merge);
+             spec.diag = py_to_eidos_diag(strict, diag_key, diag);
+             spec.css = py_to_eidos_css(css);
+             spec.ablation = py_to_eidos_ablation(ablation);
+             spec.save_model_key = save_model_key;
+             spec.model_path = model_path;
+             spec.model_meta_path = model_meta_path;
+             return self.EidosAuto(std::move(spec), opts);
+           },
+           py::arg("model_id") = "", py::arg("key") = "",
+           py::arg("mode") = "auto", py::arg("top_k") = 1,
+           py::arg("similarity") = 0.65f, py::arg("simhash_hamming") = 12,
+           py::arg("min_entropy") = 0.05f,
+           py::arg("ignore_hashed_classes") = true,
+           py::arg("keep_all_attrs") = false,
+           py::arg("iterative_full_page") = false,
+           py::arg("dedup_mirror_attrs") = true,
+           py::arg("seeds") = std::vector<std::string>{},
+           py::arg("labeled_seeds") = py::none(), py::arg("bind") = py::none(),
+           py::arg("normalize") = false, py::arg("base_url") = "",
+           py::arg("include_regions") = false,
+           py::arg("bipartite_slots") = false,
+           py::arg("refit_on_drift") = true, py::arg("max_refits") = 3,
+           py::arg("warmup_docs") = 1, py::arg("context") = py::none(),
+           py::arg("context_merge") = true, py::arg("strict") = false,
+           py::arg("diag_key") = "", py::arg("diag") = py::none(),
+           py::arg("css") = py::none(), py::arg("ablation") = py::none(),
+           py::arg("save_model_key") = "", py::arg("model_path") = "",
+           py::arg("model_meta_path") = "",
+           py::arg("opts") = scraper::InsertOptions{},
+           py::return_value_policy::reference_internal)
+      .def("eidos_inspect",
+           [](ScraperPy &self, const py::object &model,
+              const std::string &key, const std::string &model_id,
+              const std::string &model_path, bool normalize,
+              const std::string &base_url, bool bipartite_slots,
+              const py::object &css,
+              const scraper::InsertOptions &opts) -> ScraperPy & {
+             scraper::EidosInspectSpec spec;
+             if (!model.is_none()) {
+               spec.model = py::isinstance<py::dict>(model)
+                                ? python_to_json(model).to_string()
+                                : model.cast<std::string>();
+             }
+             spec.key = key;
+             spec.model_id = model_id;
+             spec.model_path = model_path;
+             spec.normalize = normalize;
+             spec.base_url = base_url;
+             spec.bipartite_slots = bipartite_slots;
+             spec.css = py_to_eidos_css(css);
+             return self.EidosInspect(std::move(spec), opts);
+           },
+           py::arg("model") = py::none(), py::arg("key") = "",
+           py::arg("model_id") = "", py::arg("model_path") = "",
+           py::arg("normalize") = false, py::arg("base_url") = "",
+           py::arg("bipartite_slots") = false, py::arg("css") = py::none(),
            py::arg("opts") = scraper::InsertOptions{},
            py::return_value_policy::reference_internal)
       .def("eidos_distill",
@@ -1208,7 +1354,7 @@ void register_scraper_bindings(py::module_ &m) {
               const std::string &format, uint32_t top_k,
               uint32_t max_instances, uint32_t max_text, size_t max_bytes,
               bool ignore_hashed_classes, const py::object &context,
-              bool context_merge, const py::object &css,
+              bool context_merge, const py::object &css, bool cetd,
               const scraper::InsertOptions &opts) -> ScraperPy & {
              scraper::EidosDistillSpec spec;
              spec.key = key;
@@ -1218,6 +1364,7 @@ void register_scraper_bindings(py::module_ &m) {
              spec.max_text = max_text;
              spec.max_bytes = max_bytes;
              spec.ignore_hashed_classes = ignore_hashed_classes;
+             spec.cetd = cetd;
              spec.context = py_to_eidos_context(context, context_merge);
              spec.css = py_to_eidos_css(css);
              return self.EidosDistill(std::move(spec), opts);
@@ -1227,7 +1374,7 @@ void register_scraper_bindings(py::module_ &m) {
            py::arg("max_text") = 120, py::arg("max_bytes") = 16384,
            py::arg("ignore_hashed_classes") = true,
            py::arg("context") = py::none(), py::arg("context_merge") = true,
-           py::arg("css") = py::none(),
+           py::arg("css") = py::none(), py::arg("cetd") = false,
            py::arg("opts") = scraper::InsertOptions{},
            py::return_value_policy::reference_internal)
 #endif
@@ -1479,6 +1626,96 @@ void register_scraper_bindings(py::module_ &m) {
           py::return_value_policy::reference_internal)
 #endif
       ;
+
+#if defined(XSEL_USE_EIDOS) && XSEL_USE_EIDOS
+  m.def(
+      "eidos_fit_documents",
+      [](const std::vector<std::string> &html_docs, const std::string &mode,
+         uint32_t top_k, float similarity, uint8_t simhash_hamming,
+         float min_entropy, bool ignore_hashed_classes, bool keep_all_attrs,
+         bool iterative_full_page, bool dedup_mirror_attrs,
+         const std::vector<std::string> &seeds, const py::object &labeled_seeds,
+         const py::object &bind, const py::object &context, bool context_merge,
+         const py::object &css, const py::object &ablation,
+         const std::string &model_path, const std::string &model_meta_path) {
+        scraper::EidosFitSpec spec;
+        spec.mode = mode;
+        spec.top_k = top_k;
+        spec.similarity = similarity;
+        spec.simhash_hamming = simhash_hamming;
+        spec.min_entropy = min_entropy;
+        spec.ignore_hashed_classes = ignore_hashed_classes;
+        spec.keep_all_attrs = keep_all_attrs;
+        spec.iterative_full_page = iterative_full_page;
+        spec.dedup_mirror_attrs = dedup_mirror_attrs;
+        spec.wanted_seeds = seeds;
+        if (!labeled_seeds.is_none()) {
+          for (const auto &item : labeled_seeds.cast<py::dict>()) {
+            spec.labeled_seeds[item.first.cast<std::string>()] =
+                item.second.cast<std::vector<std::string>>();
+          }
+        }
+        spec.bind = py_opt_json(bind);
+        spec.context = py_to_eidos_context(context, context_merge);
+        spec.css = py_to_eidos_css(css);
+        spec.ablation = py_to_eidos_ablation(ablation);
+        spec.model_path = model_path;
+        spec.model_meta_path = model_meta_path;
+        return scraper::eidos_api::fit_documents(html_docs, spec);
+      },
+      py::arg("html_docs"), py::arg("mode") = "auto", py::arg("top_k") = 1,
+      py::arg("similarity") = 0.65f, py::arg("simhash_hamming") = 12,
+      py::arg("min_entropy") = 0.05f, py::arg("ignore_hashed_classes") = true,
+      py::arg("keep_all_attrs") = false, py::arg("iterative_full_page") = false,
+      py::arg("dedup_mirror_attrs") = true,
+      py::arg("seeds") = std::vector<std::string>{},
+      py::arg("labeled_seeds") = py::none(), py::arg("bind") = py::none(),
+      py::arg("context") = py::none(), py::arg("context_merge") = true,
+      py::arg("css") = py::none(), py::arg("ablation") = py::none(),
+      py::arg("model_path") = "", py::arg("model_meta_path") = "");
+  m.def(
+      "eidos_export_xsel2_spec",
+      [](const py::object &model) {
+        const std::string mstr = py::isinstance<py::dict>(model)
+                                     ? python_to_json(model).to_string()
+                                     : model.cast<std::string>();
+        return scraper::eidos_api::export_xsel2_spec(mstr);
+      },
+      py::arg("model"));
+  m.def(
+      "eidos_export_schema",
+      [](const py::object &model, const std::string &format) {
+        const std::string mstr = py::isinstance<py::dict>(model)
+                                     ? python_to_json(model).to_string()
+                                     : model.cast<std::string>();
+        return scraper::eidos_api::export_schema(mstr, format);
+      },
+      py::arg("model"), py::arg("format") = "json_schema");
+  m.def(
+      "eidos_emit_template",
+      [](const py::object &model, const std::string &dialect) {
+        const std::string mstr = py::isinstance<py::dict>(model)
+                                     ? python_to_json(model).to_string()
+                                     : model.cast<std::string>();
+        return scraper::eidos_api::emit_template(mstr, dialect);
+      },
+      py::arg("model"), py::arg("dialect") = "jinja2");
+  m.def(
+      "eidos_inspect",
+      [](const py::object &model, const std::string &html, bool normalize,
+         const std::string &base_url, bool bipartite_slots,
+         const py::object &css) {
+        const std::string mstr = py::isinstance<py::dict>(model)
+                                     ? python_to_json(model).to_string()
+                                     : model.cast<std::string>();
+        return scraper::eidos_api::inspect_html(mstr, html, normalize, base_url,
+                                                bipartite_slots,
+                                                py_to_eidos_css(css));
+      },
+      py::arg("model"), py::arg("html"), py::arg("normalize") = false,
+      py::arg("base_url") = "", py::arg("bipartite_slots") = false,
+      py::arg("css") = py::none());
+#endif
 
 }
 

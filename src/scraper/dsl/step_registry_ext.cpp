@@ -192,6 +192,38 @@ static EidosAblationSpec parse_eidos_ablation(const DslArgList &args,
     if (j.contains("context_propagation")) {
       spec.enable_context_propagation = j["context_propagation"].as<bool>();
     }
+    if (j.contains("apted")) {
+      spec.enable_apted_alignment = j["apted"].as<bool>();
+    }
+    if (j.contains("apted_max_nodes")) {
+      spec.apted_max_nodes = j["apted_max_nodes"].as<uint32_t>();
+    }
+    if (j.contains("disjunctive_schemas")) {
+      spec.enable_disjunctive_schemas = j["disjunctive_schemas"].as<bool>();
+    }
+    if (j.contains("unordered_siblings")) {
+      spec.enable_unordered_sibling_alignment =
+          j["unordered_siblings"].as<bool>();
+    }
+    if (j.contains("robust_locators")) {
+      spec.enable_robust_locators = j["robust_locators"].as<bool>();
+    }
+    if (j.contains("bipartite_slots")) {
+      spec.enable_bipartite_slot_matching = j["bipartite_slots"].as<bool>();
+    }
+    if (j.contains("sais")) {
+      spec.enable_sais_suffix_array = j["sais"].as<bool>();
+    }
+    if (j.contains("hdbscan")) {
+      spec.enable_hdbscan_clustering = j["hdbscan"].as<bool>();
+    }
+    if (j.contains("multipage_exalg_trinity")) {
+      spec.enable_multipage_exalg_trinity =
+          j["multipage_exalg_trinity"].as<bool>();
+    }
+    if (j.contains("cetd")) {
+      spec.enable_cetd_boilerplate_removal = j["cetd"].as<bool>();
+    }
   }
   return spec;
 }
@@ -721,10 +753,15 @@ void register_ext_steps(MethodRegistryMap &reg) {
       {"eidos_extract",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
          EidosExtractSpec spec;
-         const DslValue &model_arg = require_arg(args, 0, "model", name);
-         spec.model = model_arg.is_object()
-                          ? dsl_value_to_json(model_arg).to_string()
-                          : as_str(model_arg);
+         spec.model_path = opt_str(args, 10, "model_path", "");
+         if (const DslValue *model_arg = find_arg(args, 0, "model");
+             model_arg && !model_arg->is_null()) {
+           spec.model = model_arg->is_object()
+                            ? dsl_value_to_json(*model_arg).to_string()
+                            : as_str(*model_arg);
+         } else if (spec.model_path.empty()) {
+           (void)require_arg(args, 0, "model", name);
+         }
          spec.key = opt_str(args, 1, "key", "");
          spec.normalize = opt_bool(args, 2, "normalize", false);
          spec.base_url = opt_str(args, 3, "base_url", "");
@@ -732,6 +769,7 @@ void register_ext_steps(MethodRegistryMap &reg) {
          spec.bind = opt_json_arg(args, 5, "bind");
          spec.diag = parse_eidos_diag(args, 6, 7, 8);
          spec.css = parse_eidos_css(args, 9);
+         spec.bipartite_slots = opt_bool(args, 11, "bipartite_slots", false);
          b.EidosExtract(std::move(spec));
        }},
       {"eidos_fit",
@@ -774,7 +812,77 @@ void register_ext_steps(MethodRegistryMap &reg) {
          spec.css = parse_eidos_css(args, 21);
          spec.ablation = parse_eidos_ablation(args, 22);
          spec.save_model_key = opt_str(args, 23, "save_model_key", "");
+         spec.model_path = opt_str(args, 24, "model_path", "");
+         spec.model_meta_path = opt_str(args, 25, "model_meta_path", "");
+         spec.bipartite_slots = opt_bool(args, 26, "bipartite_slots", false);
          b.EidosFit(std::move(spec));
+       }},
+      {"eidos_auto",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
+         EidosAutoSpec spec;
+         spec.model_id = opt_str(args, 0, "model_id", "");
+         spec.key = opt_str(args, 1, "key", "");
+         spec.mode = opt_str(args, 2, "mode", "auto");
+         spec.top_k = opt_u32_arg(args, 3, "top_k", name, 1);
+         spec.similarity = opt_float_arg(args, 4, "similarity", 0.65f);
+         spec.simhash_hamming = static_cast<uint8_t>(
+             opt_non_negative_size(args, 5, "simhash_hamming", name, 12));
+         spec.min_entropy = opt_float_arg(args, 6, "min_entropy", 0.05f);
+         spec.ignore_hashed_classes =
+             opt_bool(args, 7, "ignore_hashed_classes", true);
+         spec.keep_all_attrs = opt_bool(args, 8, "keep_all_attrs", false);
+         spec.iterative_full_page =
+             opt_bool(args, 9, "iterative_full_page", false);
+         spec.dedup_mirror_attrs =
+             opt_bool(args, 10, "dedup_mirror_attrs", true);
+         if (const DslValue *sv = find_arg(args, 11, "seeds");
+             sv && !sv->is_null()) {
+           spec.wanted_seeds = as_str_list(*sv);
+         }
+         if (const DslValue *lv = find_arg(args, 12, "labeled_seeds");
+             lv && !lv->is_null()) {
+           if (!lv->is_object()) {
+             throw std::runtime_error(
+                 "eidos_auto labeled_seeds must be an object");
+           }
+           for (const auto &[k, val] : lv->get_object()) {
+             spec.labeled_seeds[k] = as_str_list(val);
+           }
+         }
+         spec.bind = opt_json_arg(args, 13, "bind");
+         spec.normalize = opt_bool(args, 14, "normalize", false);
+         spec.base_url = opt_str(args, 15, "base_url", "");
+         spec.include_regions = opt_bool(args, 16, "include_regions", false);
+         spec.bipartite_slots = opt_bool(args, 17, "bipartite_slots", false);
+         spec.refit_on_drift = opt_bool(args, 18, "refit_on_drift", true);
+         spec.max_refits = opt_u32_arg(args, 19, "max_refits", name, 3);
+         spec.warmup_docs = opt_u32_arg(args, 20, "warmup_docs", name, 1);
+         spec.context = parse_eidos_context(args, 21, 22);
+         spec.diag = parse_eidos_diag(args, 23, 24, 25);
+         spec.css = parse_eidos_css(args, 26);
+         spec.ablation = parse_eidos_ablation(args, 27);
+         spec.save_model_key = opt_str(args, 28, "save_model_key", "");
+         spec.model_path = opt_str(args, 29, "model_path", "");
+         spec.model_meta_path = opt_str(args, 30, "model_meta_path", "");
+         b.EidosAuto(std::move(spec));
+       }},
+      {"eidos_inspect",
+       [](ScraperBuilder &b, const DslArgList &args, std::string_view) {
+         EidosInspectSpec spec;
+         if (const DslValue *model_arg = find_arg(args, 0, "model");
+             model_arg && !model_arg->is_null()) {
+           spec.model = model_arg->is_object()
+                            ? dsl_value_to_json(*model_arg).to_string()
+                            : as_str(*model_arg);
+         }
+         spec.key = opt_str(args, 1, "key", "");
+         spec.model_id = opt_str(args, 2, "model_id", "");
+         spec.model_path = opt_str(args, 3, "model_path", "");
+         spec.normalize = opt_bool(args, 4, "normalize", false);
+         spec.base_url = opt_str(args, 5, "base_url", "");
+         spec.bipartite_slots = opt_bool(args, 6, "bipartite_slots", false);
+         spec.css = parse_eidos_css(args, 7);
+         b.EidosInspect(std::move(spec));
        }},
       {"eidos_distill",
        [](ScraperBuilder &b, const DslArgList &args, std::string_view name) {
@@ -790,6 +898,7 @@ void register_ext_steps(MethodRegistryMap &reg) {
              opt_bool(args, 6, "ignore_hashed_classes", true);
          spec.context = parse_eidos_context(args, 7, 8);
          spec.css = parse_eidos_css(args, 9);
+         spec.cetd = opt_bool(args, 10, "cetd", false);
          b.EidosDistill(std::move(spec));
        }},
 #else
@@ -798,6 +907,14 @@ void register_ext_steps(MethodRegistryMap &reg) {
          throw std::runtime_error("xsel2 was built without XSEL_USE_EIDOS=ON");
        }},
       {"eidos_fit",
+       [](ScraperBuilder &, const DslArgList &, std::string_view) {
+         throw std::runtime_error("xsel2 was built without XSEL_USE_EIDOS=ON");
+       }},
+      {"eidos_auto",
+       [](ScraperBuilder &, const DslArgList &, std::string_view) {
+         throw std::runtime_error("xsel2 was built without XSEL_USE_EIDOS=ON");
+       }},
+      {"eidos_inspect",
        [](ScraperBuilder &, const DslArgList &, std::string_view) {
          throw std::runtime_error("xsel2 was built without XSEL_USE_EIDOS=ON");
        }},

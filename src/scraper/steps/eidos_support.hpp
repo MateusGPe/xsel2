@@ -9,7 +9,12 @@
 #if defined(EIDOS_HAS_CSS_SIGNATURES) && EIDOS_HAS_CSS_SIGNATURES
 #include <eidos_css.h>
 #endif
+#include <atomic>
+#include <chrono>
+#include <ctime>
+#include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -88,6 +93,96 @@ inline std::string load_json_or_file(std::string_view spec_str,
     return std::string(spec_str);
   }
   return read_file_or_throw(std::string(spec_str), label);
+}
+
+inline void atomic_write_file(const std::string &path,
+                              std::string_view content) {
+  namespace fs = std::filesystem;
+  static std::atomic<uint64_t> counter{0};
+  const fs::path target(path);
+  if (target.has_parent_path() && !target.parent_path().empty()) {
+    fs::create_directories(target.parent_path());
+  }
+  const fs::path tmp =
+      target.string() + ".tmp." + std::to_string(counter.fetch_add(1));
+  {
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+      throw std::runtime_error("Failed to open temp file for writing: '" +
+                               tmp.string() + "'");
+    }
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    out.flush();
+    if (!out.good()) {
+      out.close();
+      std::error_code ec;
+      fs::remove(tmp, ec);
+      throw std::runtime_error("Failed to write temp file: '" + tmp.string() +
+                               "'");
+    }
+  }
+  std::error_code ec;
+  fs::rename(tmp, target, ec);
+  if (ec) {
+    fs::remove(tmp, ec);
+    throw std::runtime_error("Failed to rename temp file '" + tmp.string() +
+                             "' to '" + target.string() + "'");
+  }
+}
+
+inline std::string utc_now_iso8601() {
+  const auto now = std::chrono::system_clock::now();
+  const std::time_t tt = std::chrono::system_clock::to_time_t(now);
+  std::tm utc_tm{};
+#if defined(_WIN32)
+  gmtime_s(&utc_tm, &tt);
+#else
+  gmtime_r(&tt, &utc_tm);
+#endif
+  std::ostringstream ss;
+  ss << std::put_time(&utc_tm, "%Y-%m-%dT%H:%M:%SZ");
+  return ss.str();
+}
+
+inline void write_model_meta_sidecar(const std::string &meta_path,
+                                     const std::string &fit_mode,
+                                     size_t doc_count,
+                                     const std::string &model_path = "") {
+  if (meta_path.empty()) {
+    return;
+  }
+  jsoncons::json meta = jsoncons::json::object();
+  meta.insert_or_assign("xsel2_meta_version", 1);
+  meta.insert_or_assign("fit_mode", fit_mode);
+  meta.insert_or_assign("doc_count", doc_count);
+  meta.insert_or_assign("created_at", utc_now_iso8601());
+  if (!model_path.empty()) {
+    meta.insert_or_assign("model_path", model_path);
+  }
+  atomic_write_file(meta_path, meta.to_string());
+}
+
+inline void apply_ablation_to_config(eidos_config_t &cfg,
+                                     const EidosAblationSpec &abl) {
+  cfg.enable_wrapper_contraction = abl.enable_wrapper_contraction;
+  cfg.enable_dbscan_clustering = abl.enable_dbscan_clustering;
+  cfg.enable_token_lcs = abl.enable_token_lcs;
+  cfg.enable_partial_tree_alignment = abl.enable_partial_tree_alignment;
+  cfg.enable_minhash_lsh = abl.enable_minhash_lsh;
+  cfg.enable_weighted_stm = abl.enable_weighted_stm;
+  cfg.enable_landmark_anchoring = abl.enable_landmark_anchoring;
+  cfg.enable_context_propagation = abl.enable_context_propagation;
+  cfg.enable_apted_alignment = abl.enable_apted_alignment;
+  cfg.apted_max_nodes = abl.apted_max_nodes;
+  cfg.enable_disjunctive_schemas = abl.enable_disjunctive_schemas;
+  cfg.enable_unordered_sibling_alignment =
+      abl.enable_unordered_sibling_alignment;
+  cfg.enable_robust_locators = abl.enable_robust_locators;
+  cfg.enable_bipartite_slot_matching = abl.enable_bipartite_slot_matching;
+  cfg.enable_sais_suffix_array = abl.enable_sais_suffix_array;
+  cfg.enable_hdbscan_clustering = abl.enable_hdbscan_clustering;
+  cfg.enable_multipage_exalg_trinity = abl.enable_multipage_exalg_trinity;
+  cfg.enable_cetd_boilerplate_removal = abl.enable_cetd_boilerplate_removal;
 }
 
 inline ContextPtr build_context(
@@ -210,11 +305,13 @@ inline eidos_diag_config_t to_eidos_diag_cfg(const EidosDiagSpec &diag) {
 inline eidos_extract_options_t
 to_eidos_extract_opts(bool normalize, const std::string &base_url,
                       const CompiledCss &css,
-                      const eidos_diag_config_t *diag_cfg) {
+                      const eidos_diag_config_t *diag_cfg,
+                      bool bipartite_slots = false) {
   eidos_extract_options_t opts = eidos_default_extract_options();
   opts.normalize_values = normalize;
   opts.base_url = base_url.empty() ? nullptr : base_url.c_str();
   opts.diag_cfg = diag_cfg;
+  opts.enable_bipartite_slot_matching = bipartite_slots;
   if (!css.ptrs.empty()) {
     opts.css_buffers = const_cast<const char **>(css.ptrs.data());
     opts.css_lens = css.lens.data();

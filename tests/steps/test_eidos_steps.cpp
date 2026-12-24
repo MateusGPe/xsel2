@@ -432,3 +432,323 @@ TEST_CASE("Eidos DSL diag, css, and ablation option parsing", "[eidos][dsl]") {
   REQUIRE_THROWS(parser.parse(R"(s = Scraper().eidos_fit(css=123))"));
   REQUIRE_THROWS(parser.parse(R"(s = Scraper().eidos_fit(ablation=123))"));
 }
+
+namespace {
+
+constexpr const char *kCatalogHtmlV2 = R"html(
+<!DOCTYPE html>
+<html>
+<body>
+  <section class="grid-v2">
+    <article class="item-v2">
+      <h3 class="name">Monitor 4K</h3>
+      <div class="cost">$399.00</div>
+      <span class="sku">SKU-900</span>
+    </article>
+    <article class="item-v2">
+      <h3 class="name">Webcam HD</h3>
+      <div class="cost">$89.00</div>
+      <span class="sku">SKU-901</span>
+    </article>
+    <article class="item-v2">
+      <h3 class="name">Mic USB</h3>
+      <div class="cost">$119.00</div>
+      <span class="sku">SKU-902</span>
+    </article>
+  </section>
+</body>
+</html>
+)html";
+
+} // namespace
+
+TEST_CASE("Eidos v0.1.2 ablation, extract, and distill flags",
+          "[eidos][steps][v012]") {
+  scraper::ScraperBuilder s;
+  scraper::EidosFitSpec fs;
+  fs.key = "items";
+  fs.mode = "list";
+  fs.save_model_key = "rules";
+  fs.ablation.enable_apted_alignment = true;
+  fs.ablation.apted_max_nodes = 256;
+  fs.ablation.enable_disjunctive_schemas = true;
+  fs.ablation.enable_unordered_sibling_alignment = true;
+  fs.ablation.enable_robust_locators = true;
+  fs.ablation.enable_bipartite_slot_matching = true;
+  fs.ablation.enable_sais_suffix_array = true;
+  fs.ablation.enable_hdbscan_clustering = true;
+  fs.ablation.enable_multipage_exalg_trinity = false;
+  fs.ablation.enable_cetd_boilerplate_removal = true;
+  s.EidosFit(std::move(fs));
+
+  const jsoncons::json out = s.scrape_from_string(kCatalogHtml);
+  REQUIRE(out.contains("items"));
+  REQUIRE(out["items"].size() == 3);
+  REQUIRE(out.contains("rules"));
+
+  scraper::ScraperBuilder ext;
+  scraper::EidosExtractSpec es;
+  es.model = out["rules"].to_string();
+  es.key = "extracted";
+  es.bipartite_slots = true;
+  ext.EidosExtract(std::move(es));
+  const jsoncons::json ext_out = ext.scrape_from_string(kCatalogHtml);
+  REQUIRE(ext_out["extracted"].size() == 3);
+
+  scraper::ScraperBuilder dist;
+  scraper::EidosDistillSpec ds;
+  ds.key = "distilled";
+  ds.format = "html";
+  ds.cetd = true;
+  dist.EidosDistill(std::move(ds));
+  const jsoncons::json dist_out = dist.scrape_from_string(kCatalogHtml);
+  REQUIRE(dist_out["distilled"].is_string());
+  REQUIRE(!dist_out["distilled"].as_string().empty());
+}
+
+TEST_CASE("Eidos model_path atomic persistence and envelope option",
+          "[eidos][steps][persist]") {
+  const auto tmp_dir =
+      std::filesystem::temp_directory_path() / "xsel2_eidos_persist_test";
+  std::filesystem::remove_all(tmp_dir);
+  const auto model_path = tmp_dir / "nested" / "catalog_model.json";
+  const auto sidecar_path = tmp_dir / "nested" / "catalog_model.meta.json";
+
+  // Fit saves pure Eidos rules JSON atomically + optional sidecar
+  scraper::ScraperBuilder fit_s;
+  scraper::EidosFitSpec fs;
+  fs.key = "items";
+  fs.mode = "list";
+  fs.model_path = model_path.string();
+  fs.model_meta_path = sidecar_path.string();
+  fit_s.EidosFit(std::move(fs));
+  const jsoncons::json fit_out = fit_s.scrape_from_string(kCatalogHtml);
+  REQUIRE(fit_out["items"].size() == 3);
+  REQUIRE(std::filesystem::exists(model_path));
+  REQUIRE(std::filesystem::exists(sidecar_path));
+  REQUIRE(fit_s.metrics().eidos_model_saves == 1);
+
+  // Verify saved file is pure Eidos rules JSON (loadable directly)
+  {
+    std::ifstream in(model_path);
+    const jsoncons::json saved = jsoncons::json::parse(in);
+    REQUIRE(saved.is_object());
+    REQUIRE_FALSE(saved.contains("xsel2_envelope_version"));
+  }
+  // Verify sidecar has metadata
+  {
+    std::ifstream in(sidecar_path);
+    const jsoncons::json meta = jsoncons::json::parse(in);
+    REQUIRE(meta.contains("fit_mode"));
+    REQUIRE(meta.contains("doc_count"));
+    REQUIRE(meta.contains("created_at"));
+    REQUIRE(meta["fit_mode"].as_string() == "list");
+    REQUIRE(meta["doc_count"].as<size_t>() == 1);
+  }
+
+  // Extract loads directly from model_path without inline model string
+  scraper::ScraperBuilder ext_s;
+  scraper::EidosExtractSpec es;
+  es.model_path = model_path.string();
+  es.key = "extracted";
+  ext_s.EidosExtract(std::move(es));
+  const jsoncons::json ext_out = ext_s.scrape_from_string(kCatalogHtml);
+  REQUIRE(ext_out["extracted"].size() == 3);
+  REQUIRE(ext_s.metrics().eidos_model_loads == 1);
+
+  std::filesystem::remove_all(tmp_dir);
+}
+
+TEST_CASE("EidosAuto in-memory cache, warmup, drift refit, and no poisoning",
+          "[eidos][steps][auto]") {
+  const auto tmp_dir =
+      std::filesystem::temp_directory_path() / "xsel2_eidos_auto_test";
+  std::filesystem::remove_all(tmp_dir);
+  const auto model_path = tmp_dir / "auto_model.json";
+
+  // Cold cache -> fit -> save -> warm cache hit -> drift refit -> no poisoning
+  {
+    scraper::ScraperBuilder s;
+    s.set_error_policy(scraper::ErrorPolicy::ThrowOnError);
+    s.set_strict_eidos(true);
+    scraper::EidosAutoSpec spec;
+    spec.model_id = "catalog";
+    spec.model_path = model_path.string();
+    spec.key = "items";
+    spec.mode = "list";
+    spec.refit_on_drift = true;
+    spec.max_refits = 2;
+    spec.diag.diag_key = "diag";
+    s.EidosAuto(std::move(spec));
+
+    // 1. Cold cache: fits on kCatalogHtml
+    const jsoncons::json r1 = s.scrape_from_string(kCatalogHtml);
+    REQUIRE(r1["items"].size() == 3);
+    REQUIRE(s.metrics().eidos_cache_misses == 1);
+    REQUIRE(s.metrics().eidos_cache_hits == 0);
+    REQUIRE(s.metrics().eidos_model_saves == 1);
+    REQUIRE(std::filesystem::exists(model_path));
+
+    // 2. Warm cache: reuses in-memory model
+    const jsoncons::json r2 = s.scrape_from_string(kCatalogHtml);
+    REQUIRE(r2["items"].size() == 3);
+    REQUIRE(s.metrics().eidos_cache_hits == 1);
+
+    // 3. Structural drift (kCatalogHtmlV2): strict_eidos should NOT throw
+    //    because refit_on_drift recovers with a healthy new model!
+    const jsoncons::json r3 = s.scrape_from_string(kCatalogHtmlV2);
+    REQUIRE(r3["items"].size() == 3);
+    REQUIRE(s.metrics().eidos_refits == 1);
+    REQUIRE(s.metrics().eidos_refit_failures == 0);
+
+    // 4. Subsequent v2 page is a clean cache hit (no extra refit)
+    const jsoncons::json r4 = s.scrape_from_string(kCatalogHtmlV2);
+    REQUIRE(r4["items"].size() == 3);
+    REQUIRE(s.metrics().eidos_cache_hits == 1);
+    REQUIRE(s.metrics().eidos_refits == 0);
+
+    // 5. Broken page with no repeating structure: refit fails, MUST NOT poison
+    //    cache; strict_eidos throws.
+    REQUIRE_THROWS(
+        s.scrape_from_string("<html><body><p>Error 500</p></body></html>"));
+    REQUIRE(s.metrics().eidos_refit_failures >= 1);
+
+    // 6. Next valid v2 page still extracts cleanly from the preserved v2 model
+    const jsoncons::json r6 = s.scrape_from_string(kCatalogHtmlV2);
+    REQUIRE(r6["items"].size() == 3);
+  }
+
+  // New scraper instance loads persisted model from model_path (warm start)
+  {
+    scraper::ScraperBuilder s2;
+    scraper::EidosAutoSpec spec2;
+    spec2.model_id = "catalog";
+    spec2.model_path = model_path.string();
+    spec2.key = "items";
+    spec2.mode = "list";
+    s2.EidosAuto(std::move(spec2));
+    const jsoncons::json loaded = s2.scrape_from_string(kCatalogHtmlV2);
+    REQUIRE(loaded["items"].size() == 3);
+    REQUIRE(s2.metrics().eidos_model_loads == 1);
+    REQUIRE(s2.metrics().eidos_fit_attempts == 0);
+  }
+
+  std::filesystem::remove_all(tmp_dir);
+}
+
+TEST_CASE("EidosAuto warmup_docs accumulates before freezing model",
+          "[eidos][steps][auto]") {
+  scraper::ScraperBuilder s;
+  scraper::EidosAutoSpec spec;
+  spec.model_id = "warmup_catalog";
+  spec.key = "items";
+  spec.mode = "list";
+  spec.warmup_docs = 2;
+  s.EidosAuto(std::move(spec));
+
+  const jsoncons::json r1 = s.scrape_from_string(kCatalogHtml);
+  REQUIRE(r1["items"].size() == 3);
+  const jsoncons::json r2 = s.scrape_from_string(kCatalogHtml);
+  REQUIRE(r2["items"].size() == 3);
+  const jsoncons::json r3 = s.scrape_from_string(kCatalogHtml);
+  REQUIRE(r3["items"].size() == 3);
+  REQUIRE(s.metrics().eidos_cache_hits >= 1);
+}
+
+TEST_CASE("Eidos standalone fit_documents, export, template, and inspect",
+          "[eidos][helpers]") {
+  scraper::EidosFitSpec fs;
+  fs.mode = "list";
+  const std::string rules = scraper::eidos_api::fit_documents(
+      {std::string(kCatalogHtml), std::string(kCatalogHtml)}, fs);
+  REQUIRE(!rules.empty());
+  const jsoncons::json rules_json = jsoncons::json::parse(rules);
+  REQUIRE(rules_json.is_object());
+
+  const std::string xsel_spec = scraper::eidos_api::export_xsel2_spec(rules);
+  REQUIRE(!xsel_spec.empty());
+
+  const std::string json_schema =
+      scraper::eidos_api::export_schema(rules, "json_schema");
+  REQUIRE(!json_schema.empty());
+  REQUIRE(jsoncons::json::parse(json_schema).is_object());
+
+  const std::string pydantic =
+      scraper::eidos_api::export_schema(rules, "pydantic");
+  REQUIRE(pydantic.find("class") != std::string::npos);
+
+  const std::string ts =
+      scraper::eidos_api::export_schema(rules, "typescript");
+  REQUIRE(ts.find("interface") != std::string::npos);
+
+  const std::string jinja =
+      scraper::eidos_api::emit_template(rules, "jinja2");
+  REQUIRE(!jinja.empty());
+
+  const std::string mustache =
+      scraper::eidos_api::emit_template(rules, "mustache");
+  REQUIRE(!mustache.empty());
+
+  const std::string overlay =
+      scraper::eidos_api::inspect_html(rules, kCatalogHtml);
+  REQUIRE(!overlay.empty());
+  REQUIRE(overlay.find("<") != std::string::npos);
+
+  // Pipeline step EidosInspect
+  scraper::ScraperBuilder s;
+  scraper::EidosInspectSpec ispec;
+  ispec.model = rules;
+  ispec.key = "overlay";
+  s.EidosInspect(std::move(ispec));
+  const jsoncons::json out = s.scrape_from_string(kCatalogHtml);
+  REQUIRE(out["overlay"].is_string());
+  REQUIRE(!out["overlay"].as_string().empty());
+
+  REQUIRE_THROWS(scraper::eidos_api::export_schema(rules, "invalid_fmt"));
+  REQUIRE_THROWS(scraper::eidos_api::emit_template(rules, "invalid_dialect"));
+  REQUIRE_THROWS(scraper::eidos_api::fit_documents({}, fs));
+}
+
+TEST_CASE("Eidos DSL eidos_auto, eidos_inspect, and v0.1.2 ablation flags",
+          "[eidos][dsl][v012]") {
+  const std::string dsl = R"(
+    s = Scraper()
+      .eidos_auto(
+        model_id="dsl_catalog",
+        key="items",
+        mode="list",
+        refit_on_drift=true,
+        max_refits=2,
+        warmup_docs=1,
+        bipartite_slots=true,
+        ablation={
+          apted: true,
+          apted_max_nodes: 256,
+          disjunctive_schemas: true,
+          unordered_siblings: true,
+          robust_locators: true,
+          bipartite_slots: true,
+          sais: true,
+          hdbscan: true,
+          multipage_exalg_trinity: false,
+          cetd: true
+        }
+      )
+      .eidos_inspect(model_id="dsl_catalog", key="overlay")
+      .eidos_distill(key="summary", format="overlay_html", cetd=true)
+  )";
+  scraper::dsl::DslParser parser;
+  auto scrapers = parser.parse(dsl);
+  REQUIRE(scrapers.contains("s"));
+
+  const jsoncons::json out1 = scrapers["s"].scrape_from_string(kCatalogHtml);
+  REQUIRE(out1["items"].size() == 3);
+  REQUIRE(out1["overlay"].is_string());
+  REQUIRE(!out1["overlay"].as_string().empty());
+  REQUIRE(out1["summary"].is_string());
+  REQUIRE(scrapers["s"].metrics().eidos_cache_misses == 1);
+
+  const jsoncons::json out2 = scrapers["s"].scrape_from_string(kCatalogHtml);
+  REQUIRE(out2["items"].size() == 3);
+  REQUIRE(scrapers["s"].metrics().eidos_cache_hits >= 1);
+}

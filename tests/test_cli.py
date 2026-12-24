@@ -1032,5 +1032,40 @@ def test_cli_pack_warc_and_warc_filter_output_modes(tmp_path):
     assert res_strict.returncode != 0
 
 
+def test_cli_eidos_fit_batch_and_exports(tmp_path):
+    html = """<!DOCTYPE html><html><body><ul>
+      <li class="card"><h2 class="title">Alpha</h2><span class="price">$10.00</span></li>
+      <li class="card"><h2 class="title">Beta</h2><span class="price">$20.00</span></li>
+      <li class="card"><h2 class="title">Gamma</h2><span class="price">$30.00</span></li>
+    </ul></body></html>"""
+    p1 = tmp_path / "p1.html"
+    p2 = tmp_path / "p2.html"
+    p1.write_text(html, encoding="utf-8")
+    p2.write_text(html, encoding="utf-8")
+
+    model_out = tmp_path / "models" / "catalog.json"
+    xsel2_out = tmp_path / "catalog.xsel2.json"
+    inspect_out = tmp_path / "inspect.html"
+
+    res = run_cli([
+        "--eidos-fit-batch", str(p1), str(p2),
+        "--eidos-model-out", str(model_out),
+        "--eidos-export-xsel2", str(xsel2_out),
+        "--eidos-export-schema", "typescript",
+        "--eidos-emit-template", "jinja2",
+        "--eidos-inspect", str(inspect_out),
+    ])
+    assert res.returncode == 0, res.stderr
+    assert model_out.is_file()
+    assert json.loads(model_out.read_text(encoding="utf-8"))
+    assert xsel2_out.is_file()
+    assert inspect_out.is_file()
+    assert "<" in inspect_out.read_text(encoding="utf-8")
+    out = json.loads(res.stdout)
+    assert "interface" in out["schema"]
+    assert len(out["template"]) > 0
+
+
+
 
 

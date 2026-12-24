@@ -51,6 +51,13 @@ struct CliOptions {
   bool strict_js = false;
   bool strict_eidos = false;
   std::vector<std::string> eidos_context_files;
+  bool has_eidos_fit_batch = false;
+  std::vector<std::string> eidos_fit_files;
+  std::string eidos_model_out;
+  std::string eidos_export_xsel2;
+  std::string eidos_export_schema;
+  std::string eidos_emit_template;
+  std::string eidos_inspect_out;
   size_t max_scan_bytes = 0;
   size_t max_digger_tokens = 0;
   size_t js_timeout_ms = 0;

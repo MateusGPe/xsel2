@@ -129,19 +129,38 @@ Induces a structural template from the current document or selected subtree, ext
   - `context=null`, `context_merge=true` — `RuntimeContext` JSON object or file path overlay.
   - `strict=false`, `diag_key=""`, `diag=null` — Exam Gate configuration (see below).
   - `css=null` — CSS canonicalization options (see below).
-  - `ablation=null` — Optional ablation flags (`wrapper_contraction`, `dbscan`, `token_lcs`, `pta`, `minhash_lsh`, `weighted_stm`, `landmark_anchoring`, `context_propagation`).
+  - `ablation=null` — Optional ablation & algorithm flags:
+    - Core: `wrapper_contraction`, `dbscan`, `token_lcs`, `pta`, `minhash_lsh`, `weighted_stm`, `landmark_anchoring`, `context_propagation`
+    - Eidos v0.1.2: `apted`, `apted_max_nodes` (`512`), `disjunctive_schemas`, `unordered_siblings`, `robust_locators`, `bipartite_slots`, `sais`, `hdbscan`, `multipage_exalg_trinity`, `cetd`
+  - `bipartite_slots=false` — Enable Hungarian bipartite slot matching during extraction.
   - `save_model_key=""` — If set, stores the induced model JSON under `dict[save_model_key]`.
+  - `model_path=""`, `model_meta_path=""` — Atomically persist pure Eidos rules JSON to disk (auto-creating parent directories), with an optional metadata sidecar (`xsel2_meta_version`, `fit_mode`, `doc_count`, `created_at`).
 
-### `eidos_extract(model, ...)`
+### `eidos_auto(...)`
 
-Applies a compiled Eidos model (JSON string or object/dict) to extract structured records.
+Stateful, thread-safe in-memory auto fit/extract step backed by a named cache on the `Scraper` instance (shared across repeated calls and batch threads), with optional disk persistence (`model_path`) and drift recovery.
+
+- **Cold cache**: loads from `model_path` if it exists; otherwise fits on the first document (or accumulates up to `warmup_docs` documents before freezing the model).
+- **Warm cache**: extracts with diagnostics enabled.
+- **Drift recovery**: when an Exam Gate fails and `refit_on_drift=true` (up to `max_refits`), re-fits on the current page and replaces the cached model (and atomically updates `model_path` if configured) **only if the re-fitted model passes gates**, preventing cache poisoning. Under `--strict-eidos` / `set_strict_eidos(true)`, an error is thrown only if drift recovery fails or `max_refits` is exhausted.
+- **Additional parameters** (beyond `eidos_fit`): `model_id=""`, `refit_on_drift=true`, `max_refits=3`, `warmup_docs=1`.
+
+### `eidos_extract(model=..., model_path=..., ...)`
+
+Applies a compiled Eidos model (inline JSON string/object or `model_path`) to extract structured records.
 
 - **Key parameters**:
-  - `model` *(required)* — Compiled Eidos model (JSON object/dict or serialized JSON string).
+  - `model` / `model_path` — Compiled Eidos model (JSON object/dict, serialized JSON string, or file path).
   - `key=""` — Destination key in `dict`.
-  - `normalize=false`, `base_url=""`, `include_regions=false`, `bind=null` — Normalization, URL resolution, region metadata, and slot bindings.
+  - `normalize=false`, `base_url=""`, `include_regions=false`, `bipartite_slots=false`, `bind=null` — Normalization, URL resolution, region metadata, bipartite slot matching, and slot bindings.
   - `strict=false`, `diag_key=""`, `diag=null` — Exam Gate configuration.
   - `css=null` — CSS canonicalization options.
+
+### `eidos_inspect(...)`
+
+Produces a visual HTML debug overlay highlighting detected containers, records, SimHash outliers, and slots using `model`, `model_path`, or a cached `model_id` from `eidos_auto`.
+
+- **Key parameters**: `model`, `model_id=""`, `model_path=""`, `key=""`, `normalize=false`, `base_url=""`, `bipartite_slots=false`, `css=null`.
 
 ### `eidos_distill(...)`
 
@@ -149,11 +168,34 @@ Distills the current document or subtree into a compact representation by collap
 
 - **Key parameters**:
   - `key=""` — Destination key in `dict`.
-  - `format="html"` — Output format (`"html"` or `"json"`).
+  - `format="html"` — Output format (`"html"`, `"json"`, or `"overlay_html"`).
   - `top_k=3`, `max_instances=2`, `max_text=120`, `max_bytes=16384` — Distillation budget and repetition limits.
-  - `ignore_hashed_classes=true` — Strip unstable hashed CSS classes.
+  - `ignore_hashed_classes=true`, `cetd=false` — Strip unstable hashed CSS classes / enable CETD boilerplate removal.
   - `context=null`, `context_merge=true` — `RuntimeContext` overrides.
   - `css=null` — CSS canonicalization options.
+
+---
+
+## Multi-Document Fit, Export & CLI Tools
+
+### Standalone Helpers (C++ `scraper::eidos_api` & Python `scraperpy`)
+
+- `eidos_fit_documents(html_docs, ...)` — Induce one model across multiple HTML documents (supports `multipage_exalg_trinity` and `model_path`/`model_meta_path`).
+- `eidos_export_xsel2_spec(model)` — Export an induced model as an `xsel2`-compatible spec JSON string.
+- `eidos_export_schema(model, format="json_schema")` — Export `"json_schema"`, `"pydantic"`, or `"typescript"`.
+- `eidos_emit_template(model, dialect="jinja2")` — Emit a reduced `"jinja2"` or `"mustache"` HTML template.
+- `eidos_inspect(model, html, ...)` — Generate a visual HTML inspection overlay.
+
+### CLI Batch Fitting & Exports
+
+```bash
+xsel2 --eidos-fit-batch page1.html page2.html \
+  --eidos-model-out models/catalog.json \
+  --eidos-export-xsel2 catalog.xsel2.json \
+  --eidos-export-schema typescript \
+  --eidos-emit-template jinja2 \
+  --eidos-inspect inspect.html
+```
 
 ---
 
@@ -185,9 +227,12 @@ Optional CSS canonicalization settings: `canonicalize` (`false`), `files` (`[]`)
 
 ## Metrics & Degradation Detection
 
-`ExtractionMetrics` tracks 10 dedicated Eidos counters (visible via `--metrics`, `s.metrics()`, or `metrics()`):
+`ExtractionMetrics` tracks 16 dedicated Eidos counters (visible via `--metrics`, `s.metrics()`, or `metrics()`):
 
 - `eidos_fit_attempts`, `eidos_fit_failures`
 - `eidos_extract_attempts`, `eidos_distill_attempts`
 - `eidos_gate_failures`, `eidos_container_misses`
 - `eidos_simhash_drifts`, `eidos_slot_fill_failures`, `eidos_slot_type_drifts`, `eidos_cardinality_drops`
+- `eidos_cache_hits`, `eidos_cache_misses`
+- `eidos_refits`, `eidos_refit_failures`
+- `eidos_model_saves`, `eidos_model_loads`

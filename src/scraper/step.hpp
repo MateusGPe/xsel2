@@ -36,6 +36,7 @@ struct ExecutionContext {
   bool strict_eidos = false;
   const Document *source_doc = nullptr;
   const std::vector<std::string> *eidos_context_files = nullptr;
+  void *eidos_model_cache = nullptr;
   size_t max_scan_bytes = 0;
   size_t max_digger_tokens = 0;
   js::JsConfig js_config;

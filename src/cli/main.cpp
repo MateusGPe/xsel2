@@ -83,6 +83,14 @@ int main(int argc, char *argv[]) {
           "xsel2 was built without WARC support (XSEL_USE_WARC=OFF).");
 #endif
     }
+    if (opts.has_eidos_fit_batch) {
+#if defined(XSEL_USE_EIDOS) && XSEL_USE_EIDOS
+      return xsel::cli::run_eidos_fit_batch(opts);
+#else
+      throw std::runtime_error(
+          "xsel2 was built without Eidos support (XSEL_USE_EIDOS=OFF).");
+#endif
+    }
     xsel::cli::ScraperTemplate tpl = xsel::cli::build_template(opts);
 
     if (opts.has_batch) {

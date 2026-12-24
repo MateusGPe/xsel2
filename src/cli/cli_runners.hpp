@@ -29,6 +29,9 @@ void emit_metrics_if_requested(const CliOptions &opts,
 void emit_js_debug_if_requested(const CliOptions &opts,
                                 const ScraperTemplate &tpl);
 int run_batch(const CliOptions &opts, const ScraperTemplate &tpl);
+#if defined(XSEL_USE_EIDOS) && XSEL_USE_EIDOS
+int run_eidos_fit_batch(const CliOptions &opts);
+#endif
 #ifdef XSEL_USE_WARC
 int run_warc(const CliOptions &opts, const ScraperTemplate &tpl);
 int run_pack_warc(const CliOptions &opts);

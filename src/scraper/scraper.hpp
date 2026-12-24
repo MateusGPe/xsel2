@@ -222,6 +222,10 @@ protected:
   bool strict_js_ = false;
   bool strict_eidos_ = false;
   std::vector<std::string> eidos_context_files_;
+#if defined(XSEL_USE_EIDOS) && XSEL_USE_EIDOS
+  std::shared_ptr<EidosModelCache> eidos_model_cache_ =
+      std::make_shared<EidosModelCache>();
+#endif
   size_t max_scan_bytes_ = 0;
   size_t max_digger_tokens_ = 0;
   js::JsConfig js_config_;
@@ -864,6 +868,16 @@ public:
 
   Derived &EidosDistill(EidosDistillSpec spec, InsertOptions opts = {}) {
     add_step(std::make_shared<EidosDistillStep>(std::move(spec), opts));
+    return self();
+  }
+
+  Derived &EidosAuto(EidosAutoSpec spec, InsertOptions opts = {}) {
+    add_step(std::make_shared<EidosAutoStep>(std::move(spec), opts));
+    return self();
+  }
+
+  Derived &EidosInspect(EidosInspectSpec spec, InsertOptions opts = {}) {
+    add_step(std::make_shared<EidosInspectStep>(std::move(spec), opts));
     return self();
   }
 #endif

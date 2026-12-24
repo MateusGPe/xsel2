@@ -41,6 +41,7 @@ struct ExtractionOptions {
   bool strict_eidos = false;
   const Document *source_doc = nullptr;
   const std::vector<std::string> *eidos_context_files = nullptr;
+  void *eidos_model_cache = nullptr;
 #ifdef XSEL_ENABLE_DEBUG_TRACE
   void *step_debug = nullptr;
   StepDebugObserver *step_observer = nullptr;
@@ -62,6 +63,7 @@ struct ExtractionOptions {
     ctx.strict_eidos = strict_eidos;
     ctx.source_doc = source_doc;
     ctx.eidos_context_files = eidos_context_files;
+    ctx.eidos_model_cache = eidos_model_cache;
 #ifdef XSEL_ENABLE_DEBUG_TRACE
     ctx.step_debug = step_debug;
 #endif
@@ -82,6 +84,7 @@ struct ExtractionOptions {
     strict_eidos = ctx.strict_eidos;
     source_doc = ctx.source_doc;
     eidos_context_files = ctx.eidos_context_files;
+    eidos_model_cache = ctx.eidos_model_cache;
 #ifdef XSEL_ENABLE_DEBUG_TRACE
     step_debug = ctx.step_debug;
 #endif

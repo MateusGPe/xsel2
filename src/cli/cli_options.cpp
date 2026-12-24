@@ -54,6 +54,12 @@ void print_usage() {
       << "      --strict-js        Fail visibly on js_block/parse_js degradation\n"
       << "      --strict-eidos     Fail visibly on Eidos exam gate failures\n"
       << "      --eidos-context <f> Apply Eidos RuntimeContext JSON overlay (repeatable)\n"
+      << "      --eidos-fit-batch <files...> Fit one Eidos model across batch HTML files\n"
+      << "      --eidos-model-out <p> Save fitted Eidos rules JSON to file\n"
+      << "      --eidos-export-xsel2 <p> Export fitted model as xsel2 spec JSON\n"
+      << "      --eidos-export-schema <fmt> Export schema (json_schema|pydantic|typescript)\n"
+      << "      --eidos-emit-template <d> Emit HTML template (jinja2|mustache)\n"
+      << "      --eidos-inspect <p> Write visual Eidos HTML inspection overlay\n"
       << "      --max-scan-bytes <N>    Cap bytes scanned by js_block (0 = unlimited)\n"
       << "      --max-digger-tokens <N> Cap tokens parsed by parse_js (0 = unlimited)\n"
       << "      --js-debug         Enable JS debug tracing (calls, DOM mutations, missing access, console)\n"
@@ -229,6 +235,21 @@ CliOptions parse_args(const std::vector<std::string_view> &args) {
       opts.strict_eidos = true;
     } else if (arg == "--eidos-context") {
       opts.eidos_context_files.push_back(require_flag_value(args, i));
+    } else if (arg == "--eidos-fit-batch") {
+      opts.has_eidos_fit_batch = true;
+      while (i + 1 < args.size() && !args[i + 1].starts_with('-')) {
+        opts.eidos_fit_files.emplace_back(args[++i]);
+      }
+    } else if (arg == "--eidos-model-out") {
+      opts.eidos_model_out = require_flag_value(args, i);
+    } else if (arg == "--eidos-export-xsel2") {
+      opts.eidos_export_xsel2 = require_flag_value(args, i);
+    } else if (arg == "--eidos-export-schema") {
+      opts.eidos_export_schema = require_flag_value(args, i);
+    } else if (arg == "--eidos-emit-template") {
+      opts.eidos_emit_template = require_flag_value(args, i);
+    } else if (arg == "--eidos-inspect") {
+      opts.eidos_inspect_out = require_flag_value(args, i);
     } else if (arg == "--max-scan-bytes") {
       opts.max_scan_bytes =
           parse_non_negative_size(require_flag_value(args, i), arg);
@@ -313,6 +334,13 @@ void validate_options(const CliOptions &opts) {
         opts.has_batch_format || opts.threads != 1) {
       throw std::runtime_error(
           "--pack-warc cannot be combined with --html, --batch, --warc, or extraction/batch flags.");
+    }
+    return;
+  }
+  if (opts.has_eidos_fit_batch) {
+    if (opts.eidos_fit_files.empty()) {
+      throw std::runtime_error(
+          "--eidos-fit-batch requires at least one input file.");
     }
     return;
   }

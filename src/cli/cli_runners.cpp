@@ -769,4 +769,66 @@ int run_pack_warc(const CliOptions &opts) {
 }
 #endif
 
+#if defined(XSEL_USE_EIDOS) && XSEL_USE_EIDOS
+int run_eidos_fit_batch(const CliOptions &opts) {
+  std::vector<std::string> docs;
+  docs.reserve(opts.eidos_fit_files.size());
+  for (const auto &path : opts.eidos_fit_files) {
+    docs.push_back(read_file_strict(path));
+  }
+
+  scraper::EidosFitSpec spec;
+  spec.mode = "list";
+  spec.model_path = opts.eidos_model_out;
+  spec.context.overlay_files = opts.eidos_context_files;
+
+  const std::string rules = scraper::eidos_api::fit_documents(docs, spec);
+
+  auto write_text_file = [](const std::string &path,
+                            const std::string &content) {
+    const fs::path target(path);
+    if (target.has_parent_path() && !target.parent_path().empty()) {
+      fs::create_directories(target.parent_path());
+    }
+    std::ofstream out(target, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+      throw std::runtime_error("Cannot open output file: " + path);
+    }
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+  };
+
+  jsoncons::json result = jsoncons::json::object();
+  result.insert_or_assign("doc_count", docs.size());
+  if (!opts.eidos_model_out.empty()) {
+    result.insert_or_assign("model_path", opts.eidos_model_out);
+  } else {
+    result.insert_or_assign("model", jsoncons::json::parse(rules));
+  }
+  if (!opts.eidos_export_xsel2.empty()) {
+    const std::string xsel_spec = scraper::eidos_api::export_xsel2_spec(rules);
+    write_text_file(opts.eidos_export_xsel2, xsel_spec);
+    result.insert_or_assign("xsel2_spec_path", opts.eidos_export_xsel2);
+  }
+  if (!opts.eidos_export_schema.empty()) {
+    result.insert_or_assign(
+        "schema",
+        scraper::eidos_api::export_schema(rules, opts.eidos_export_schema));
+  }
+  if (!opts.eidos_emit_template.empty()) {
+    result.insert_or_assign(
+        "template",
+        scraper::eidos_api::emit_template(rules, opts.eidos_emit_template));
+  }
+  if (!opts.eidos_inspect_out.empty()) {
+    const std::string overlay =
+        scraper::eidos_api::inspect_html(rules, docs.front());
+    write_text_file(opts.eidos_inspect_out, overlay);
+    result.insert_or_assign("inspect_path", opts.eidos_inspect_out);
+  }
+
+  print_json(result, opts.compact);
+  return 0;
+}
+#endif
+
 } // namespace xsel::cli
